@@ -1245,9 +1245,12 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
 
         tractor_dr9 = Table(fitsio.read(tractorfile, rows=I, upper=True))
 
-        # sort explicitly in order to ensure order
-        srt = match_to(tractor_dr9['OBJID'], input_cat['BRICK_OBJID'][idr9])
-        tractor_dr9 = tractor_dr9[srt]
+        # Sort explicitly in order to ensure order. Several input rows (e.g.,
+        # per-exposure spectra) can share one Tractor source, so match on the
+        # unique BRICK_OBJID values and broadcast.
+        uobjid, inv = np.unique(input_cat['BRICK_OBJID'][idr9], return_inverse=True)
+        srt = match_to(tractor_dr9['OBJID'], uobjid)
+        tractor_dr9 = tractor_dr9[srt][inv]
         assert(np.all((tractor_dr9['BRICKID'] == input_cat['BRICKID'][idr9])*(tractor_dr9['OBJID'] == input_cat['BRICK_OBJID'][idr9])))
 
         tractor_dr9['LS_ID'] = np.int64(0) # will be filled in at the end
