@@ -166,8 +166,11 @@ global:
 # Per-group final_pass fields:
 #   free_vshift     [bool]    : release vshift ties for all members in the final pass
 #   free_sigma      [bool]    : release sigma ties for all members in the final pass
-#   delta_vshift_max [float|null] : max vshift deviation from the warm-start value (null = no tightening)
-#   delta_sigma_max  [float|null] : max sigma deviation from the warm-start value (null = no tightening)
+#   delta_vshift_max [float|null] : max deviation of every free vshift in the group
+#                                   (anchor included, and even when free_vshift is
+#                                   false) from its warm-start value in the final
+#                                   pass; null = no tightening
+#   delta_sigma_max  [float|null] : same, for sigma
 #
 # Amplitude bounds (min: 0, max: data-derived) are set in _initial_guesses_and_bounds
 # and are not specified here.

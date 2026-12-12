@@ -180,6 +180,32 @@ class TestConsistencyCheck:
             EmlineConstraints(constraints_file=str(bad_yaml), line_table=line_table)
 
 
+    def test_split_doublet_raises(self, tmp_path):
+        import yaml
+        from fastspecfit.emlines import EmlineConstraints, _getlist
+
+        with open(EmlineConstraints().file) as fh:
+            raw = yaml.safe_load(fh)
+
+        # Move [OIII] 4959 out of its kinematic group and make it a free line.
+        profile = raw['profiles']['narrow_only']
+        for g in _getlist(profile, 'kinematic_groups') + _getlist(raw['global'], 'kinematic_groups'):
+            if 'oiii_4959' in _getlist(g, 'members'):
+                g['members'].remove('oiii_4959')
+                break
+        else:
+            pytest.fail('oiii_4959 is not a group member in narrow_only')
+        profile.setdefault('free_lines', [])
+        profile['free_lines'].append('oiii_4959')
+
+        bad_yaml = tmp_path / 'split_doublet.yaml'
+        with open(bad_yaml, 'w') as fh:
+            yaml.dump(raw, fh)
+
+        with pytest.raises(ValueError, match='same kinematic group'):
+            EmlineConstraints(constraints_file=str(bad_yaml))
+
+
 class TestHIIConsistencyCheck:
     """The HII-region maximal line list (data/emlines-hii.ecsv) and its
     constraints file (data/emline-constraints-hii.yaml) must be consistent

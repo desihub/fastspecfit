@@ -89,6 +89,9 @@ class EmlineConstraints:
         # named profiles + per-profile final_pass strategy
         self.profiles = raw['profiles']
 
+        # fail fast on an unphysical file: doublets must share kinematics
+        self._check_doublet_kinematics()
+
         # Lines that are members of amplitude-constrained doublets (both fixed
         # ratios and free doublet ratios). These must never receive independent
         # kinematics in the final pass: releasing them individually would give
@@ -224,6 +227,49 @@ class EmlineConstraints:
         sb, vb, ig = g['bounds']['sigma'], g['bounds']['vshift'], g['initial']
         return (float(sb['min']), float(sb['max']), float(vb['max']),
                 float(ig['sigma']), float(ig['vshift']))
+
+
+    def _check_doublet_kinematics(self):
+        """Require both lines of every doublet to share one kinematic group.
+
+        Doublet partners (``amplitude_constraints.fixed`` and
+        ``amplitude_constraints.doublet_ratios``) are physically the same gas,
+        so in every profile they must belong to the same kinematic group
+        (global or profile-specific), or both be listed in ``fixed_lines``.
+        A partner placed in another group or in ``free_lines`` would receive
+        an independent velocity and line width. Lines with no placement at
+        all are left to :meth:`_check_consistency`.
+
+        Raises
+        ------
+        ValueError
+            If any doublet is split across kinematic placements.
+
+        """
+        pairs = [(entry['line'], entry['ref'])
+                 for entry in self.amplitude_fixed + self.doublet_ratios]
+
+        for profile_name, profile in self.profiles.items():
+            placement = {}
+            for prefix, groups in (('global.', self.global_kinematic_groups),
+                                   (f'{profile_name}.', _getlist(profile, 'kinematic_groups'))):
+                for g in groups:
+                    for line_name in [g['anchor']] + _getlist(g, 'members'):
+                        placement[line_name] = f'kinematic group {prefix}{g["name"]}'
+            for line_name in list(self.global_free_lines) + _getlist(profile, 'free_lines'):
+                placement[line_name] = f'free line {line_name}'
+            for line_name in _getlist(profile, 'fixed_lines'):
+                placement[line_name] = 'fixed_lines'
+
+            for line, ref in pairs:
+                if line not in placement or ref not in placement:
+                    continue
+                if placement[line] != placement[ref] or placement[line].startswith('free line'):
+                    errmsg = (f"Constraint file {self.file}, profile '{profile_name}': "
+                              f"doublet lines '{line}' ({placement[line]}) and '{ref}' "
+                              f"({placement[ref]}) must belong to the same kinematic group.")
+                    log.critical(errmsg)
+                    raise ValueError(errmsg)
 
 
     def _check_consistency(self, line_table):
@@ -1866,8 +1912,13 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
             init_relax = (linemodel_pref['value'].value
                           if fp['warm_start'] else initial_guesses)
 
-            # Tighten bounds for freed parameters around their warm-start values
-            # using per-group delta_vshift_max / delta_sigma_max.
+            # Tighten bounds around the warm-start values using per-group
+            # delta_vshift_max / delta_sigma_max. This applies to *every* free
+            # vshift/sigma parameter in a group -- the anchor as well as newly
+            # untied members, and also in groups whose free_vshift/free_sigma
+            # is false -- so the relaxed fit acts as a trust region around the
+            # pass-1 solution. Windowing only the freed members would let the
+            # anchor drift while its members stay pinned near its old value.
             #
             # Guardrails:
             #   - Skip tightening if the warm-start is at (or within 1 km/s of)
@@ -1951,6 +2002,11 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
 
         def get_results(emlineflux):
             linemodel = linemodel_pref.copy() # avoid stepping on original line model
+
+            # Intentional: the MC refits use the original param_bounds, not the
+            # final-pass param_bounds_relax, even when the relaxed model was
+            # adopted. This trades exact consistency with the best-fit bounds
+            # for speed and stability across realizations.
 
             # updates linemodel in place
             emlineflux_model, _, _ = linefit(
