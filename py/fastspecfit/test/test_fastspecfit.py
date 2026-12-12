@@ -53,9 +53,10 @@ def test_stackfit_line_fluxes(filenames, templates, outdir):
     import fitsio
     from shutil import copyfile
     from fastspecfit.fastspecfit import stackfit, parse
+    from fastspecfit.resolution import Resolution
     from fastspecfit.util import C_LIGHT
 
-    sigma_kms, sigma_res = 120., 0.5 # [km/s, Angstrom]
+    sigma_kms = 120.
     lines = {'HBETA': (4862.683, 10.), 'OIII_4959': (4960.295, 30./2.98),
              'OIII_5007': (5008.240, 30.)}
 
@@ -64,10 +65,11 @@ def test_stackfit_line_fluxes(filenames, templates, outdir):
     with fitsio.FITS(stackfile, 'rw') as F:
         wave = F['WAVE'].read()
         flux = F['FLUX'].read()
+        res = Resolution(F['RES'].read()[0].astype('f8'))
         for linewave, lineflux in lines.values():
-            sigma = np.hypot(sigma_kms / C_LIGHT * linewave, sigma_res)
-            flux[0, :] += lineflux / np.sqrt(2. * np.pi) / sigma * \
-                np.exp(-0.5 * ((wave - linewave) / sigma)**2)
+            sigma = sigma_kms / C_LIGHT * linewave
+            flux[0, :] += res.dot(lineflux / np.sqrt(2. * np.pi) / sigma * \
+                                  np.exp(-0.5 * ((wave - linewave) / sigma)**2))
         F['FLUX'].write(flux)
 
     outfile = os.path.join(outdir, 'stackfit-lines.fits')
