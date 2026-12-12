@@ -23,6 +23,9 @@ from fastspecfit.resolution import PIX_SIZE_ANGSTROM, _NDIAG
 from fastspecfit.util import centers2edges
 
 
+# number of pixels to mask at each end of each camera
+NEDGE = 3
+
 # One spectrum on its native pixels, shifted to the redshift of the stack. The
 # resolution matrix, res, is in the (ndiag, npix) DESI diagonal-storage format.
 StackSpectrum = namedtuple('StackSpectrum', ('wave', 'flux', 'ivar', 'res'))
@@ -31,8 +34,9 @@ StackSpectrum = namedtuple('StackSpectrum', ('wave', 'flux', 'ivar', 'res'))
 def prepare_spectra(spectra, redshift, stack_redshift=0., ebv=None):
     """Prepare DESI spectra for stacking.
 
-    Coadd across cameras, correct for Galactic extinction, and shift each
-    spectrum to the redshift of the stack. The spectra are not resampled.
+    Mask the edges of each camera, coadd across cameras, correct for Galactic
+    extinction, and shift each spectrum to the redshift of the stack. The
+    spectra are not resampled.
 
     Parameters
     ----------
@@ -68,11 +72,16 @@ def prepare_spectra(spectra, redshift, stack_redshift=0., ebv=None):
     if ebv is None:
         ebv = SFDMap().ebv(spectra.fibermap['TARGET_RA'], spectra.fibermap['TARGET_DEC'])
 
-    # Apply the mask first because coadd_cameras unmasks pixels with ivar>0.
-    if spectra.mask is not None:
-        spectra = copy(spectra)
-        spectra.ivar = {band: np.where(spectra.mask[band] == 0, spectra.ivar[band], 0.)
-                        for band in spectra.bands}
+    # Mask the edges of each camera, where the resolution matrix is truncated,
+    # as in fastspec. Also apply the mask here because coadd_cameras unmasks
+    # pixels with ivar>0.
+    spectra = copy(spectra)
+    spectra.ivar = {band: ivar.copy() for band, ivar in spectra.ivar.items()}
+    for band, ivar in spectra.ivar.items():
+        ivar[:, :NEDGE] = 0.
+        ivar[:, -NEDGE:] = 0.
+        if spectra.mask is not None:
+            ivar[spectra.mask[band] != 0] = 0.
 
     coadd = coadd_cameras(spectra)
     band = coadd.bands[0]
@@ -166,6 +175,21 @@ class MeanCoadd(object):
     weighting : :class:`str`, optional
         Weight each pixel by its inverse variance (``'ivar'``, the default) or
         equally (``'uniform'``).
+
+    Notes
+    -----
+    Rebinning correlates the noise in adjacent pixels (by 10-25%), which is not
+    recorded in the output. Because the total inverse variance is conserved,
+    the uncertainties of quantities measured over several pixels, like line
+    fluxes, are correct, but the variance of a single pixel is overestimated
+    by 20-50%. Consequently, the expected reduced chi2 of a perfect model is
+    approximately 0.7-0.8, not unity.
+
+    All the spectra are held in memory, roughly 1 MB per object. Since the
+    flux, inverse variance, and resolution matrix are ratios of sums over
+    objects, much larger samples could be stacked by accumulating the sums
+    from subsets of the objects (e.g., healpixels), which could also be the
+    units of the bootstrap.
 
     """
     # minimum unmasked fraction of a stacked pixel
@@ -316,7 +340,10 @@ def stack_spectra(spectra, stackwave=None, weights=None, normwave=None, nboot=0,
     nboot : :class:`int`, optional
         Number of bootstrap samples of the objects used to estimate the
         uncertainties, which then include the object-to-object scatter. If
-        zero (the default), use the formal uncertainties.
+        zero (the default), use the formal uncertainties. Note that the
+        scatter can be strongly correlated with wavelength (e.g., differences
+        in continuum shape), which a per-pixel inverse variance cannot
+        represent.
     seed : :class:`int`, optional
         Random seed for the bootstrap. Defaults to 1.
     coadder : :class:`type`, optional

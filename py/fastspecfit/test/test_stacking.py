@@ -186,9 +186,9 @@ class TestPrepareSpectra:
             assert np.allclose(spec.wave, obswave * (1. + zstack) / (1. + z))
             assert spec.res.shape == (11, 380)
             factor = (1. + z) / (1. + zstack) / dust_transmission(obswave, oneebv)
-            assert spec.ivar[50] == 0.
+            # the masked pixel and the edges which are not covered by the other camera
             good = spec.ivar > 0.
-            assert np.sum(~good) == 1
+            assert np.array_equal(np.where(~good)[0], [0, 1, 2, 50, 377, 378, 379])
             assert np.allclose(spec.flux[good], factor[good])
             assert np.allclose(spec.ivar[20:40], 1. / factor[20:40]**2)
 
