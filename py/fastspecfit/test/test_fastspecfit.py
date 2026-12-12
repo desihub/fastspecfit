@@ -48,6 +48,39 @@ def test_stackfit(stackfit_output):
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_stackfit_line_fluxes(filenames, templates, outdir):
+    """stackfit recovers the fluxes and widths of lines added to the LRG stack."""
+    import fitsio
+    from shutil import copyfile
+    from fastspecfit.fastspecfit import stackfit, parse
+    from fastspecfit.util import C_LIGHT
+
+    sigma_kms, sigma_res = 120., 0.5 # [km/s, Angstrom]
+    lines = {'HBETA': (4862.683, 10.), 'OIII_4959': (4960.295, 30./2.98),
+             'OIII_5007': (5008.240, 30.)}
+
+    stackfile = os.path.join(outdir, 'stack-lines.fits')
+    copyfile(filenames['stackfile'], stackfile)
+    with fitsio.FITS(stackfile, 'rw') as F:
+        wave = F['WAVE'].read()
+        flux = F['FLUX'].read()
+        for linewave, lineflux in lines.values():
+            sigma = np.hypot(sigma_kms / C_LIGHT * linewave, sigma_res)
+            flux[0, :] += lineflux / np.sqrt(2. * np.pi) / sigma * \
+                np.exp(-0.5 * ((wave - linewave) / sigma)**2)
+        F['FLUX'].write(flux)
+
+    outfile = os.path.join(outdir, 'stackfit-lines.fits')
+    cmd = f'stackfit {stackfile} -o {outfile} --templates {templates}'
+    stackfit(args=parse(options=cmd.split()[1:]))
+
+    data = fitsio.read(outfile, ext='FASTSPEC')
+    for line in ('HBETA', 'OIII_5007'):
+        assert np.isclose(data[f'{line}_FLUX'][0], lines[line][1], rtol=0.05)
+        assert np.isclose(data[f'{line}_SIGMA'][0], sigma_kms, rtol=0.05)
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_fastspec(fastspec_output):
     """Test that fastspec produces a valid output file."""
     import fitsio

@@ -70,6 +70,26 @@ def templates(templatedir, template_version):
         os.remove(templates)
 
 
+def add_stack_resolution(infile, outfile, sigma=0.5, ndiag=11):
+    """Copy a stack, adding a Gaussian resolution matrix of width ``sigma``
+    (Angstrom); the default is roughly the rest-frame DESI resolution of the
+    z~0.4 LRG stack."""
+    import fitsio
+    import numpy as np
+    from shutil import copyfile
+
+    wave = fitsio.read(infile, 'WAVE')
+    nobj = fitsio.read(infile, 'FLUX').shape[0]
+    offsets = (np.arange(ndiag) - ndiag // 2) * np.median(np.diff(wave))
+    kernel = np.exp(-0.5 * (offsets / sigma)**2)
+    kernel /= np.sum(kernel)
+    res = np.tile(kernel[np.newaxis, :, np.newaxis], (nobj, 1, len(wave)))
+
+    copyfile(infile, outfile)
+    with fitsio.FITS(outfile, 'rw') as F:
+        F.write(res.astype('f4'), extname='RES')
+
+
 @pytest.fixture(scope='session')
 def filenames(outdir):
     from importlib import resources
@@ -78,7 +98,8 @@ def filenames(outdir):
     mapdir       = resources.files('fastspecfit').joinpath('test/data')
     fphotodir    = resources.files('fastspecfit').joinpath('test/data')
     redrockfile  = resources.files('fastspecfit').joinpath('test/data/redrock-4-80613-thru20210324.fits')
-    stackfile    = resources.files('fastspecfit').joinpath('test/data/stack-LRG.fits')
+    stackfile    = os.path.join(outdir, 'stack-LRG.fits')
+    add_stack_resolution(resources.files('fastspecfit').joinpath('test/data/stack-LRG.fits'), stackfile)
     yield {
         'redux_dir':        redux_dir,
         'specprod':         specprod,
