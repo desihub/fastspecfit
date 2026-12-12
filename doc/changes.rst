@@ -6,7 +6,7 @@ Change Log
 ------------------------
 
 * New ``fastspecfit.stacking`` module for generating stacked spectra
-  [`PR #XXX`_]:
+  [`PR #305`_]:
 
   * Weighted-mean stacks, including their resolution matrix, in the format
     expected by ``stackfit``.
