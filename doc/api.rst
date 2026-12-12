@@ -49,6 +49,9 @@ API
 .. automodule:: fastspecfit.singlecopy
    :members:
 
+.. automodule:: fastspecfit.stacking
+   :members:
+
 .. automodule:: fastspecfit.templates
    :members:
 
