@@ -250,6 +250,11 @@ def one_spectrum(specdata, meta, uncertainty_floor=0.01, RV=3.1,
             log.critical(errmsg)
             raise ValueError(errmsg)
 
+        # correct the camera-coadded spectrum for Galactic extinction, too
+        mw_transmission_coadd = dust_transmission(specdata['coadd_wave'], meta['EBV'], Rv=RV)
+        specdata['coadd_flux'] = specdata['coadd_flux'] / mw_transmission_coadd
+        specdata['coadd_ivar'] = specdata['coadd_ivar'] * mw_transmission_coadd**2
+
         # clean up unused items in data dictionary and
         # freeze lists that will not be further modified
         for key in ('wave', 'flux', 'ivar', 'mask', 'res'):

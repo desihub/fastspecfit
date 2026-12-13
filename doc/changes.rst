@@ -5,8 +5,10 @@ Change Log
 3.7.0 (not released yet)
 ------------------------
 
-* Fix ``DN4000_IVAR`` in the camera overlaps and its overall normalization; do
-  not require the MgII afterburner file to update QSO redshifts [`PR #306`_].
+* Fix ``DN4000_IVAR`` in the camera overlaps and its overall normalization;
+  correct the camera-coadded spectrum (and thereby ``DN4000`` and
+  ``FLUX_SYNTH_*``) for Galactic extinction; do not require the MgII
+  afterburner file to update QSO redshifts [`PR #306`_].
 * New ``fastspecfit.stacking`` module for generating stacked spectra
   [`PR #305`_]:
 

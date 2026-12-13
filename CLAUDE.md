@@ -33,7 +33,7 @@ sphinx-build -W --keep-going -b html doc doc/_build/html
 Technical notes (LaTeX) are in `doc/technote/`. Build with `make` in that directory.
 
 ### Style check
-CI runs `flake8` with custom ignores defined in `pyproject.toml` under `[tool.flake8]`.
+CI runs `pycodestyle --count py/fastspecfit` (failures allowed); install with `python -m pip install pycodestyle`. The `[tool.flake8]` section in `pyproject.toml` is not used by CI.
 
 ## Required Environment Variables
 
