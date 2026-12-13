@@ -241,7 +241,7 @@ Name                          Type         Units                         Descrip
                   DN4000_IVAR      float32                               Inverse variance of DN4000_OBS and of DN4000.
                  DN4000_MODEL      float32                               Narrow 4000-A break index measured from the best-fitting continuum model.
             DN4000_MODEL_IVAR      float32                               Inverse variance of DN4000_MODEL.
-                 FLUX_SYNTH_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the observed spectrum.
+                 FLUX_SYNTH_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the observed spectrum (corrected for Galactic extinction).
                  FLUX_SYNTH_R      float32                          nmgy Like FLUX_SYNTH_G but for the *r*-band.
                  FLUX_SYNTH_Z      float32                          nmgy Like FLUX_SYNTH_G but for the *z*-band.
        FLUX_SYNTH_SPECMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the best-fitting spectroscopic model.

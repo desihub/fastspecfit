@@ -77,7 +77,7 @@ def expected(phot, data):
                       -6.31308290e-02, -9.37527202e-02, -4.43827450e-01, -7.01527417e-02,
                       -9.00627082e-03])
     dn4000 = 1.078368181
-    dn4000_ivar = 4298.47424
+    dn4000_ivar = 1201.979596
 
     expected = {'synth_absmag': synth_absmag, 'rest_nanomaggies': rest_nanomaggies,
                 'kcorr': kcorr, 'dn4000': dn4000, 'dn4000_ivar': dn4000_ivar}
@@ -142,6 +142,44 @@ def test_dn4000(phot, data, expected):
         flam_ivar=data['zivar'][I] / (1. + data['redshift'])**2, redshift=None, rest=True)
     assert(dn4000_3 == 0.)
     assert(dn4000_ivar_3 == 0.)
+
+
+def test_dn4000_camera_overlap(phot):
+    """Concatenated cameras give the same answer as the equivalent sorted
+    spectrum when a Dn(4000) band lands on the R/Z overlap."""
+    redshift = 0.94
+    wave = np.arange(5760., 9824., 0.8)
+    rng = np.random.default_rng(1)
+    flux = 1. + 0.1 * rng.standard_normal(len(wave))
+    ivar = np.full(len(wave), 100.)
+
+    # Split the spectrum into overlapping cameras, each with half the
+    # inverse variance in the overlap. The grids differ by round-off.
+    R, Z = wave < 7620., wave > 7520.
+    ivar_cam = np.where(R & Z, ivar / 2., ivar)
+    dn4000, dn4000_ivar = phot.get_dn4000(
+        np.hstack((wave[R], wave[Z] + 4e-10)), np.hstack((flux[R], flux[Z])),
+        flam_ivar=np.hstack((ivar_cam[R], ivar_cam[Z])), redshift=redshift, rest=False)
+
+    expected, expected_ivar = phot.get_dn4000(
+        wave, flux, flam_ivar=ivar, redshift=redshift, rest=False)
+    assert(expected_ivar > 0.)
+    assert(np.isclose(dn4000, expected, rtol=1e-6))
+    assert(np.isclose(dn4000_ivar, expected_ivar, rtol=1e-6))
+
+
+@pytest.mark.parametrize('redshift', [0.2, 0.8])
+def test_dn4000_ivar_matches_scatter(phot, redshift):
+    """DN4000_IVAR agrees with the scatter among noise realizations."""
+    wave = np.arange(3600., 9824., 0.8)
+    sigma = 0.1
+    ivar = np.full(len(wave), 1. / sigma**2)
+    rng = np.random.default_rng(1)
+    dn4000, dn4000_ivar = np.array([
+        phot.get_dn4000(wave, 1. + sigma * rng.standard_normal(len(wave)),
+                        flam_ivar=ivar, redshift=redshift, rest=False)
+        for _ in range(1000)]).T
+    assert(np.isclose(np.median(1. / np.sqrt(dn4000_ivar)), np.std(dn4000), rtol=0.1))
 
 
 # ---------------------------------------------------------------------------

@@ -326,3 +326,37 @@ class TestReadStacked:
         bad[0, 10] = np.nan
         with pytest.raises(ValueError, match=f'Non-finite values in the {ext.upper()}'):
             self._read(filename, res=res, **{ext: bad})
+
+
+# ── DESISpectra.update_qso_redshifts ──────────────────────────────────────────
+
+def test_update_qso_redshifts(tmp_path):
+    """Only confident QuasarNet redshifts of QSO and WISE_VAR_QSO targets are
+    adopted; no MgII afterburner file is needed."""
+    import fitsio
+    from desitarget.targetmask import desi_mask, scnd_mask
+    from fastspecfit.io import DESISpectra, QNLINES
+
+    # QSO, WISE_VAR_QSO, low-confidence WISE_VAR_QSO, and LRG
+    nobj = 4
+    targetid = np.arange(nobj)
+    meta = Table({
+        'TARGETID': targetid,
+        'DESI_TARGET': np.array([desi_mask.QSO, desi_mask.SCND_ANY, desi_mask.SCND_ANY, desi_mask.LRG]),
+        'BGS_TARGET': np.zeros(nobj, int),
+        'MWS_TARGET': np.zeros(nobj, int),
+        'SCND_TARGET': np.array([0, scnd_mask.WISE_VAR_QSO, scnd_mask.WISE_VAR_QSO, 0]),
+    })
+    zb = Table({'TARGETID': targetid, 'Z': np.ones(nobj), 'ZWARN': np.zeros(nobj, int),
+                'SPECTYPE': ['GALAXY'] * nobj})
+
+    qn = Table({'TARGETID': targetid, 'Z_NEW': np.full(nobj, 2.), 'ZWARN_NEW': np.full(nobj, 4),
+                'IS_QSO_QN_NEW_RR': np.ones(nobj, bool)})
+    for line in QNLINES:
+        qn[line] = np.array([0.999, 0.999, 0.5, 0.999])
+    qnfile = str(tmp_path / 'qso_qn-test.fits')
+    fitsio.write(qnfile, qn.as_array(), extname='QN_RR')
+
+    DESISpectra.update_qso_redshifts(zb, meta, qnfile, np.arange(nobj), 'loa')
+    assert np.all(zb['Z'] == [2., 2., 1., 1.])
+    assert np.all(zb['ZWARN'] == [4, 4, 0, 0])

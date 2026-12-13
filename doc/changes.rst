@@ -5,6 +5,10 @@ Change Log
 3.7.0 (not released yet)
 ------------------------
 
+* Fix ``DN4000_IVAR`` in the camera overlaps and its overall normalization;
+  correct the camera-coadded spectrum (and thereby ``DN4000`` and
+  ``FLUX_SYNTH_*``) for Galactic extinction; do not require the MgII
+  afterburner file to update QSO redshifts [`PR #306`_].
 * New ``fastspecfit.stacking`` module for generating stacked spectra
   [`PR #305`_]:
 
@@ -53,6 +57,7 @@ Change Log
 .. _`PR #281`: https://github.com/desihub/fastspecfit/pull/281
 .. _`PR #297`: https://github.com/desihub/fastspecfit/pull/297
 .. _`PR #305`: https://github.com/desihub/fastspecfit/pull/305
+.. _`PR #306`: https://github.com/desihub/fastspecfit/pull/306
 
 3.6.1 (2026-08-07)
 ------------------
