@@ -727,6 +727,8 @@ class Photometry(object):
             #index = trapz(flux*ivar, x=wave) * index_var
             index_var = 1. / integrate.simpson(y=ivar, x=wave)
             index = integrate.simpson(y=flux*ivar, x=wave) * index_var
+            # variance of the weighted mean: 1/sum(ivar), not 1/integral(ivar)
+            index_var *= (w2 - w1) / np.sum(I) # mean pixel width
             return index, index_var
 
         blufactor = 3950. - 3850.
