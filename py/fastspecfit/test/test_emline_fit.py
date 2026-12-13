@@ -319,7 +319,7 @@ class TestFluxRecovery:
                                    flux_grid['log_centers'], redshift, SIGMA_G, vals)
 
         sigma            = sigma_kms / C_LIGHT
-        shifted_line     = rest_wave * (1. + redshift + vshift / C_LIGHT)
+        shifted_line     = rest_wave * (1. + redshift) * (1. + vshift / C_LIGHT)
         log_shifted_line = np.log(shifted_line)
         sigma_G_log      = SIGMA_G / shifted_line
         sigma_eff        = np.sqrt(sigma**2 + sigma_G_log**2)

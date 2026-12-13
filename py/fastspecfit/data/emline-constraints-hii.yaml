@@ -10,6 +10,8 @@
 # verifies that the union of placements equals the emlines.ecsv line list.
 #
 # Units:  sigma  [km/s],  vshift [km/s],  amplitude [10^-17 erg/s/cm^2/A]
+# vshift (including its bounds and delta_vshift_max) is the rest-frame
+# velocity, so the observed line center is restwave*(1+z)*(1+vshift/c).
 #
 # Schema rules (enforced at startup):
 #   - Every key under kinematic_groups.members, free_lines, and fixed_lines
