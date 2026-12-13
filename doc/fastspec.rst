@@ -228,7 +228,7 @@ Name                          Type         Units                         Descrip
                    VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP.
                          TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
                     TAUV_IVAR      float32                               Inverse variance of TAUV.
-                          AGE      float32                           Gyr Light-weighted age.
+                          AGE      float32                           Gyr Light-weighted age (at rest-frame 5500 Angstrom).
                      AGE_IVAR      float32                      1 / Gyr2 Inverse variance of AGE.
                         ZZSUN      float32                               Logarithmic stellar metallicity relative to solar.
                    ZZSUN_IVAR      float32                               Inverse variance of ZZSUN.

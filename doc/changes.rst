@@ -7,6 +7,12 @@ README.
 
 .. _`versioning policy`: https://github.com/desihub/fastspecfit#versioning
 
+3.7.1 (unreleased)
+------------------
+
+* Compute ``AGE`` as a light-weighted (at rest-frame 5500 Angstrom) age, as
+  documented; add unit tests for merging catalogs.
+
 3.7.0 (2026-12-13)
 ------------------
 
