@@ -5,6 +5,17 @@ Change Log
 3.7.0 (not released yet)
 ------------------------
 
+* New ``fastspecfit.stacking`` module for generating stacked spectra
+  [`PR #305`_]:
+
+  * Weighted-mean stacks, including their resolution matrix, in the format
+    expected by ``stackfit``.
+  * ``stackfit`` now requires a resolution matrix (``RES``) with at least 11
+    diagonals; previously, the emission-line fluxes of stacks without one
+    were underestimated by 36%.
+  * ``stackfit`` raises an exception if the input spectra have non-finite values.
+  * Document ``stackfit`` and fix the axis labels of its ``fastqa`` figures.
+
 * Optionally allow negative emission lines; fix template convolution
   edge effects [`PR #297`_].
 * Replace the sliding-window smooth continuum with a per-camera cubic
@@ -41,6 +52,7 @@ Change Log
 .. _`PR #289`: https://github.com/desihub/fastspecfit/pull/289
 .. _`PR #281`: https://github.com/desihub/fastspecfit/pull/281
 .. _`PR #297`: https://github.com/desihub/fastspecfit/pull/297
+.. _`PR #305`: https://github.com/desihub/fastspecfit/pull/305
 
 3.6.1 (2026-08-07)
 ------------------

@@ -419,13 +419,155 @@ straightforward to generate custom figures:
    spectra, so the observed data must be dereddened before plotting, as shown
    above.
 
+.. _`stackfit example`:
+
 Generating and Fitting Stacked Spectra
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+``stackfit`` models one or more stacked spectra using the same algorithms as
+``fastspec`` but without broadband photometry. The input spectra can be generated
+using the ``fastspecfit.stacking`` module or any other code which writes the
+:ref:`file format<stackfit input>` described below.
+
+The following example stacks five luminous red galaxies (LRGs) at
+:math:`z\approx0.4` from the *loa* spectroscopic production:
+
+.. code-block:: python
+
+  import numpy as np
+  from astropy.table import Table
+  from desispec.io.spectra import read_spectra_parallel
+  from fastspecfit.stacking import prepare_spectra, stack_spectra, write_stacks
+
+  targets = Table({
+      'TARGETID': [39627763635720044, 39627829507262695, 39627921001810574,
+                   39633290050669693, 39627775727900698],
+      'SURVEY': ['sv3'] * 5,
+      'PROGRAM': ['dark'] * 5,
+      'HEALPIX': [26275, 27247, 26091, 11425, 26276],
+      'Z': [0.4052904, 0.4115871, 0.4462854, 0.4474019, 0.4263607],
+  })
+
+  spectra = read_spectra_parallel(targets, specprod='loa', nproc=1)
+
+  # correct for Galactic extinction and shift to the rest frame
+  prepared = prepare_spectra(spectra, targets['Z'].value)
+
+  # normalize at 4500 Angstrom and stack
+  stack = stack_spectra(prepared, normwave=(4475., 4525.))
+
+  stackinfo = Table({'STACKID': [0], 'Z': [0.], 'NOBJ': [stack['nobj']]})
+  write_stacks('stack-example.fits', [stack], stackinfo)
+
+By default, ``stack_spectra`` computes the inverse-variance weighted mean on a
+grid of 0.8 Angstrom pixels and propagates the individual resolution matrices
+into the resolution matrix of the stack. Some of the optional arguments are:
+
+* ``weighting='uniform'`` — weight every object equally.
+* ``weights`` — relative weight of each object.
+* ``nboot`` — number of bootstrap samples used to estimate the uncertainties,
+  which then include the object-to-object scatter.
+
+To model the stacked spectrum, provide ``stackfit`` the name of the input file
+and an output filename::
+
+  stackfit ./stack-example.fits --outfile ./stackfit-example.fits
+
+.. dropdown:: Click to view the logging output.
+
+    .. code-block:: none
+
+        INFO:fastspecfit.py:144:parse: fastspec stack-example.fits --outfile ./stackfit-example.fits
+        INFO:fastspecfit.py:381:fastspec: fsftime 0.46 sec for sc_data_init at 2026-12-12T17:17:12.897
+        INFO:fastspecfit.py:394:fastspec: Cached stellar templates /path/to/templates/2.2.0/ftemplates-chabrier-2.2.0.fits
+        INFO:fastspecfit.py:395:fastspec: Cached emission-line table /path/to/fastspecfit/py/fastspecfit/data/emlines.ecsv
+        INFO:fastspecfit.py:396:fastspec: Cached photometric filters and parameters /path/to/fastspecfit/py/fastspecfit/data/stacked-phot.yaml
+        INFO:fastspecfit.py:397:fastspec: Cached cosmology TabulatedDESI(file=/path/to/fastspecfit/py/fastspecfit/data/desi_fiducial_cosmology.dat)
+        INFO:fastspecfit.py:398:fastspec: Cached Inoue+2014 IGM attenuation parameters.
+        INFO:io.py:1297:read_stacked: specprod=stacked, coadd_type=stacked, survey=stacked, program=stacked, healpix=0
+        INFO:io.py:1352:read_stacked: Reading 1 spectrum from stack-example.fits
+        WARNING:io.py:1361:read_stacked: 1/1 input redshifts are zero or negative; setting to 1e-8!
+        INFO:fastspecfit.py:242:fastspec_one: Continuum- and emission-line fitting object 0 [stackid 0, seed 2032329983, z=0.000000].
+        INFO:continuum.py:1919:continuum_fastspec: Median spectral S/N_brz=15.99
+        INFO:continuum.py:1782:vdisp_by_chi2scan: Initial velocity dispersion fit succeeded: delta-chi2=984>25, vdisp_init=230 km/s
+        INFO:continuum.py:2099:continuum_fastspec: Skipping aperture correction since no bands were fit.
+        INFO:continuum.py:2390:continuum_specfit: Smooth continuum (delta-chi2, ndof, rms): brz=(327.8, 8, 1.454%)
+        INFO:continuum.py:2589:continuum_specfit: vdisp=232.53+/-9.38 km/s log(M/Msun)=11.61+/-0.02 tau(V)=0.00+/-0.01 Age=7.93+/-0.58 Gyr SFR=0.00+/-0.00 Msun/yr Z/Zsun=0.00
+        INFO:emlines.py:2050:emline_specfit: delta(v) UV=-0.0 km/s Balmer broad=-0.0 km/s narrow=-19.6+/-18.6 km/s
+        INFO:emlines.py:2060:emline_specfit: sigma UV=0 km/s Balmer broad=0 km/s narrow=112+/-15 km/s
+        INFO:emlines.py:2094:emline_specfit: Dn(4000)=1.731 in the emission-line subtracted spectrum.
+        INFO:fastspecfit.py:290:fastspec_one: fsftime 8.34 sec for fastspec_one [stackid=0] at 2026-12-12T17:17:21.313
+        INFO:fastspecfit.py:534:fastspec: fsftime 8.42 sec for fit_all [nobj=1,8.42s/obj/core] at 2026-12-12T17:17:21.391
+        INFO:io.py:1832:write: Writing 1 object to ./stackfit-example.fits
+        INFO:io.py:1911:write_fastspecfit: fsftime 0.51 sec for write_fastspecfit [file=stackfit-example.fits] at 2026-12-12T17:17:22.142
+
+|
+
+The output file has the same :ref:`data model<fastspec datamodel>` as
+``fastspec``, except that objects are identified by ``STACKID`` instead of
+``TARGETID``. Generate the QA figure with::
+
+  fastqa ./stackfit-example.fits --redrockfiles ./stack-example.fits --outdir ./
+
+.. dropdown:: Click to view the logging output.
+
+    .. code-block:: none
+
+        INFO:qa.py:2014:parse: /path/to/fastspecfit/bin/fastqa ./stackfit-example.fits --redrockfiles ./stack-example.fits --outdir ./ --overwrite
+        INFO:io.py:1672:read_fastspecfit: Read 1 object(s) from ./stackfit-example.fits
+        INFO:qa.py:2114:fastqa: Building QA for 1 objects.
+        INFO:qa.py:2177:fastqa: Cached stellar templates /path/to/templates/2.2.0/ftemplates-chabrier-2.2.0.fits
+        INFO:qa.py:2178:fastqa: Cached emission-line table /path/to/fastspecfit/py/fastspecfit/data/emlines.ecsv
+        INFO:qa.py:2179:fastqa: Cached photometric filters and parameters /path/to/fastspecfit/py/fastspecfit/data/stacked-phot.yaml
+        INFO:qa.py:2180:fastqa: Cached cosmology TabulatedDESI(file=/path/to/fastspecfit/py/fastspecfit/data/desi_fiducial_cosmology.dat)
+        INFO:qa.py:2181:fastqa: Cached Inoue+2014 IGM attenuation parameters.
+        INFO:io.py:1297:read_stacked: specprod=stacked, coadd_type=stacked, survey=stacked, program=stacked, healpix=0
+        INFO:io.py:1352:read_stacked: Reading 1 spectrum from ./stack-example.fits
+        WARNING:io.py:1361:read_stacked: 1/1 input redshifts are zero or negative; setting to 1e-8!
+        INFO:qa.py:1942:qa_fastspec: Writing ./fastspec-stacked-0.png
+
+|
+
+.. figure:: _static/fastspec-stacked-0.png
+   :target: _static/fastspec-stacked-0.png
+
+
+The large panel shows the stacked spectrum (light purple) and best-fitting model
+(dark purple), and the smaller panels show the data and best-fit model for the
+emission lines within the spectral range.
+
 .. note::
 
-   Documentation and examples for generating and fitting stacked spectra
-   with ``stackfit`` will be added here.
+   Quantities which depend on the absolute flux or luminosity distance, like the
+   stellar mass, star-formation rate, and absolute magnitudes, are not meaningful
+   for stacks which have been normalized or shifted to the rest frame.
+
+.. _`stackfit input`:
+
+Input File Format
+^^^^^^^^^^^^^^^^^
+
+The input file must contain the following extensions, where *nstack* is the
+number of stacked spectra, *npix* is the number of pixels, and *ndiag* is the
+number of diagonals of the resolution matrix:
+
+* ``FLUX`` — flux density, with dimensions [*nstack*, *npix*], corrected for
+  Galactic extinction.
+* ``IVAR`` — inverse variance, with dimensions [*nstack*, *npix*].
+* ``RES`` — resolution matrix, with dimensions [*nstack*, *ndiag*, *npix*], in the
+  same format as the DESI coadded spectra. At least 11 diagonals are required.
+* ``WAVE`` — wavelength in Angstroms, with dimensions [*npix*], common to all the
+  spectra. We recommend 0.8 Angstrom pixels, which is the pixel size assumed
+  when fitting the emission lines.
+* ``STACKINFO`` — binary table with one row per stack and, at minimum, a unique
+  ``STACKID`` and the redshift of the stack, ``Z``.
+
+.. note::
+
+   Pixels with no information should have zero flux and inverse variance;
+   ``stackfit`` will not fit spectra with non-finite values. In addition, the
+   emission-line widths are only corrected for the instrumental resolution
+   represented by ``RES``.
 
 .. _fitting_at_scale:
 

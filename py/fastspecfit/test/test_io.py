@@ -266,3 +266,63 @@ class TestLegacyColumns:
         with fitsio.FITS(legacy_file) as F:
             fastfit = read_fastspec_table(F, columns=[f'{prefix}_BROAD_FLUX'])
         assert fastfit.colnames == ['H8_BROAD_FLUX']
+
+
+# ── DESISpectra.read_stacked() ────────────────────────────────────────────────
+
+class TestReadStacked:
+    """Stacks must have a usable resolution matrix and only finite values."""
+
+    def _read(self, filename, res=None, flux=None, ivar=None):
+        import fitsio
+        from fastspecfit.cosmo import TabulatedDESI
+        from fastspecfit.io import DESISpectra
+        from fastspecfit.photometry import Photometry
+
+        npix = 50
+        with fitsio.FITS(filename, 'rw', clobber=True) as F:
+            F.write(np.ones((1, npix)) if flux is None else flux, extname='FLUX')
+            F.write(np.ones((1, npix)) if ivar is None else ivar, extname='IVAR')
+            F.write(4000. + 0.8 * np.arange(npix), extname='WAVE')
+            if res is not None:
+                F.write(res, extname='RES')
+            F.write(np.array([(0, 0.1)], dtype=[('STACKID', 'i8'), ('Z', 'f8')]),
+                    extname='STACKINFO')
+
+        Spec = DESISpectra(phot=Photometry(fitstack=True), cosmo=TabulatedDESI())
+        return Spec.read_stacked([filename])
+
+    @pytest.fixture
+    def filename(self, tmp_path):
+        return str(tmp_path / 'stack.fits')
+
+    @pytest.fixture
+    def res(self):
+        res = np.zeros((1, 11, 50))
+        res[:, 5, :] = 1.
+        return res
+
+    def test_valid(self, filename, res):
+        data, meta = self._read(filename, res=res)
+        assert len(data) == len(meta) == 1
+
+    def test_zero_ivar_allowed(self, filename, res):
+        ivar = np.ones((1, 50))
+        ivar[0, :10] = 0.
+        data, _ = self._read(filename, res=res, ivar=ivar)
+        assert np.all(data[0]['ivar0'][0][:10] == 0.)
+
+    def test_missing_resolution_raises(self, filename):
+        with pytest.raises(ValueError, match='no resolution matrix'):
+            self._read(filename)
+
+    def test_too_few_diagonals_raises(self, filename):
+        with pytest.raises(ValueError, match='diagonal'):
+            self._read(filename, res=np.ones((1, 1, 50)))
+
+    @pytest.mark.parametrize('ext', ['flux', 'ivar'])
+    def test_nonfinite_raises(self, filename, res, ext):
+        bad = np.ones((1, 50))
+        bad[0, 10] = np.nan
+        with pytest.raises(ValueError, match=f'Non-finite values in the {ext.upper()}'):
+            self._read(filename, res=res, **{ext: bad})

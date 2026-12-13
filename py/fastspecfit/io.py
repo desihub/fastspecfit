@@ -1228,6 +1228,13 @@ class DESISpectra(object):
                      stackids=None, synthphot=True, constrain_age=False):
         """Read one or more stacked DESI spectra.
 
+        Each file must contain ``FLUX``, ``IVAR``, ``WAVE``, ``RES``, and
+        ``STACKINFO`` extensions. The resolution matrix, ``RES``, has shape
+        (nspec, ndiag, npix) in the DESI diagonal-storage format, with at
+        least 11 diagonals. The fitted line-widths are only corrected for the
+        instrumental broadening represented by ``RES``. Pixels with no
+        information should have ``IVAR=0``; non-finite values are not allowed.
+
         Parameters
         ----------
         stackfiles : str or array-like
@@ -1254,7 +1261,7 @@ class DESISpectra(object):
 
         """
         from astropy.table import vstack
-        from fastspecfit.resolution import Resolution
+        from fastspecfit.resolution import Resolution, _NDIAG as MIN_NDIAG
 
         if stackfiles is None:
             errmsg = 'At least one stackfiles file is required.'
@@ -1371,14 +1378,30 @@ class DESISpectra(object):
             ivar = fitsio.read(stackfile, 'IVAR')
             ivar = ivar[fitindx, :].astype('f8')
 
-            # Check if the file contains a resolution matrix, if it does not
-            # then use an identity matrix.
-            if 'RES' in fitsio.FITS(stackfile):
-                res = fitsio.read(stackfile, 'RES')
-                res = res[fitindx, :, :]
-            else:
-                log.warning('No resolution matrix found; using identity matrix.')
-                res = np.ones((nobj, 1, npix)) # Hack!
+            # A resolution matrix is required.
+            if 'RES' not in fitsio.FITS(stackfile):
+                errmsg = f'Stackfile {stackfile} has no resolution matrix (RES extension), which is required.'
+                log.critical(errmsg)
+                raise ValueError(errmsg)
+
+            res = fitsio.read(stackfile, 'RES')
+            res = res[fitindx, :, :]
+
+            # With fewer diagonals the deconvolution is inaccurate and the
+            # emission-line fluxes are biased.
+            ndiag = res.shape[1]
+            if ndiag < MIN_NDIAG:
+                errmsg = f'Resolution matrix in {stackfile} has {ndiag} diagonal(s); at least {MIN_NDIAG} are required.'
+                log.critical(errmsg)
+                raise ValueError(errmsg)
+
+            # Pixels with no information should have ivar=0, not NaN.
+            for extname, data in zip(('FLUX', 'IVAR', 'RES'), (flux, ivar, res)):
+                if not np.all(np.isfinite(data)):
+                    errmsg = f'Non-finite values in the {extname} extension of {stackfile}; ' + \
+                        'pixels with no information should have FLUX=0 and IVAR=0.'
+                    log.critical(errmsg)
+                    raise ValueError(errmsg)
 
             # Ppack the data into a simple dictionary.
             for iobj in range(nobj):

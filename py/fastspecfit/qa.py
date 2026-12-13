@@ -1772,7 +1772,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
             ulpos = ax[0].get_position()
             lpos = ax[nline-1].get_position()
-            urpos = ax[2].get_position()
+            urpos = ax[min(nlinecols, len(ax))-1].get_position()
             xpos = (urpos.x1 - ulpos.x0) / 2 + ulpos.x0# + 0.03
 
             ypos = lpos.y0 - 0.04
