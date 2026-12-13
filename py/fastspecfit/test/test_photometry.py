@@ -144,6 +144,30 @@ def test_dn4000(phot, data, expected):
     assert(dn4000_ivar_3 == 0.)
 
 
+def test_dn4000_camera_overlap(phot):
+    """Concatenated cameras give the same answer as the equivalent sorted
+    spectrum when a Dn(4000) band lands on the R/Z overlap."""
+    redshift = 0.94
+    wave = np.arange(5760., 9824., 0.8)
+    rng = np.random.default_rng(1)
+    flux = 1. + 0.1 * rng.standard_normal(len(wave))
+    ivar = np.full(len(wave), 100.)
+
+    # Split the spectrum into overlapping cameras, each with half the
+    # inverse variance in the overlap. The grids differ by round-off.
+    R, Z = wave < 7620., wave > 7520.
+    ivar_cam = np.where(R & Z, ivar / 2., ivar)
+    dn4000, dn4000_ivar = phot.get_dn4000(
+        np.hstack((wave[R], wave[Z] + 4e-10)), np.hstack((flux[R], flux[Z])),
+        flam_ivar=np.hstack((ivar_cam[R], ivar_cam[Z])), redshift=redshift, rest=False)
+
+    expected, expected_ivar = phot.get_dn4000(
+        wave, flux, flam_ivar=ivar, redshift=redshift, rest=False)
+    assert(expected_ivar > 0.)
+    assert(np.isclose(dn4000, expected, rtol=1e-6))
+    assert(np.isclose(dn4000_ivar, expected_ivar, rtol=1e-6))
+
+
 # ---------------------------------------------------------------------------
 # gather_tractorphot
 # ---------------------------------------------------------------------------

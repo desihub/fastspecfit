@@ -664,6 +664,10 @@ class Photometry(object):
         frame), following eq. 11 of Bruzual (1983). Returns zeros when
         wavelength coverage is insufficient or integration fails.
 
+        ``wave`` does not have to be sorted (e.g., the concatenated camera
+        spectra); pixels at the same wavelength are combined with
+        inverse-variance weights.
+
         """
         dn4000, dn4000_ivar = 0., 0.
 
@@ -687,6 +691,8 @@ class Photometry(object):
         else:
             fnu_ivar = np.ones_like(flam) # uniform weights
 
+        dwavemin = 1e-4 # minimum separation of distinct pixels [Angstrom]
+
         def _integrate(wave, flux, ivar, w1, w2):
             from scipy import integrate
             # trim for speed
@@ -699,10 +705,19 @@ class Photometry(object):
             wave = wave[J]
             flux = flux[J]
             ivar = ivar[J]
-            srt = np.argsort(wave)
+            # Sort, and combine pixels at the same wavelength (to within
+            # round-off), as in the camera overlaps.
+            if np.any(np.diff(wave) < dwavemin):
+                srt = np.argsort(wave)
+                wave, flux, ivar = wave[srt], flux[srt], ivar[srt]
+                group = np.hstack((0, np.cumsum(np.diff(wave) > dwavemin)))
+                wave = np.bincount(group, weights=wave) / np.bincount(group)
+                fluxivar = np.bincount(group, weights=flux*ivar)
+                ivar = np.bincount(group, weights=ivar)
+                flux = fluxivar / ivar
             # should never have to extrapolate
-            f1, f2 = np.interp((w1, w2), wave[srt], flux[srt])
-            i1, i2 = np.interp((w1, w2), wave[srt], ivar[srt])
+            f1, f2 = np.interp((w1, w2), wave, flux)
+            i1, i2 = np.interp((w1, w2), wave, ivar)
             # insert the boundary wavelengths then integrate
             I = ((wave > w1) & (wave < w2))
             wave = np.hstack((w1, wave[I], w2))
