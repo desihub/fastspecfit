@@ -63,6 +63,31 @@ If you use the ``FastSpecFit`` code itself, please cite `Moustakas et al.
      adsnote = {Provided by the SAO/NASA Astrophysics Data System}
    }
 
+Versioning
+----------
+
+``FastSpecFit`` follows `semantic versioning`_ (MAJOR.MINOR.PATCH). The public
+interface includes the command-line interface, the documented Python API, and
+the output data model, by which we mean the HDUs, columns, and header keywords
+and the meaning and units of each column.
+
+* A patch release (e.g., 3.7.1) fixes bugs so that the code behaves as
+  documented, without adding, removing, renaming, or redefining any
+  command-line argument or output column.
+* A minor release (e.g., 3.8.0) adds backward-compatible functionality, such as
+  new columns, optional arguments, or modules, or changes an algorithm such
+  that the output values change but their meaning does not.
+* A major release (e.g., 4.0.0) makes a backward-incompatible change, such as
+  removing or renaming a command-line argument, entry point, output column, or
+  HDU; changing the meaning or units of an existing column; changing the
+  default output format; or no longer reading existing constraints or template
+  files.
+
+Releases before 3.7.1 did not always follow this policy. In particular, 3.1.1
+and 3.7.0 include backward-incompatible changes to the data model (and, in
+3.7.0, to the command-line interface), and 3.4.2 and 3.6.1 add new features in
+patch releases. See the `change log`_ for details.
+
 John Moustakas gratefully acknowledges funding support for this work from the
 U.S. Department of Energy, Office of Science, Office of High Energy Physics
 under Award Number DE-SC0020086.
@@ -75,3 +100,5 @@ under Award Number DE-SC0020086.
 .. _`latest documentation`: http://fastspecfit.readthedocs.org/en/latest/
 .. _`Moustakas et al. (2026)`: https://scixplorer.org/abs/2026arXiv261122914M/abstract
 .. _`ASCL software citation`: https://ui.adsabs.harvard.edu/abs/2023ascl.soft08005M/abstract
+.. _`semantic versioning`: https://semver.org
+.. _`change log`: https://fastspecfit.readthedocs.io/en/latest/changes.html

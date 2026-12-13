@@ -2,6 +2,11 @@
 Change Log
 ==========
 
+Starting with 3.7.1, version numbers follow the `versioning policy`_ in the
+README.
+
+.. _`versioning policy`: https://github.com/desihub/fastspecfit#versioning
+
 3.7.0 (2026-12-13)
 ------------------
 
