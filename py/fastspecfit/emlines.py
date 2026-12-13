@@ -1087,6 +1087,27 @@ class EMFitTools(object):
             specflux_nolines_monte_s = specflux_nolines_monte[:, Wsrt]
 
 
+        # Unit-amplitude, resolution-convolved profile of each in-range line at
+        # its fitted kinematics (or the default width if the line was dropped),
+        # used to compute FLUX_LIMIT.
+        limit_parameters = np.zeros_like(values)
+        limit_fluxnorm = np.zeros(nline)
+        for iline, (restwave, isbroad, isbalmer) in \
+            enumerate(self.line_table.iterrows('restwave', 'isbroad', 'isbalmer')):
+            if not self.line_in_range[iline]:
+                continue
+            line_amp, line_vshift, line_sigma = self.line_table['params'][iline]
+            linezwave = restwave * (1. + redshift + values[line_vshift] / C_LIGHT)
+            linesigma, _, _ = preprocess_linesigma(values[line_sigma], linezwave, isbroad, isbalmer)
+            limit_parameters[line_amp] = 1.
+            limit_parameters[line_vshift] = values[line_vshift]
+            limit_parameters[line_sigma] = linesigma
+            # integrated flux of a unit-amplitude line
+            limit_fluxnorm[iline] = np.sqrt(2. * np.pi) * linezwave * linesigma / C_LIGHT
+        limit_lines = EMLine_MultiLines(limit_parameters, emlinewave, redshift,
+                                        self.line_table['restwave'].value,
+                                        resolution_matrices, camerapix)
+
         # initialize the line-stats table
         line_stats = Table()
         for stat in ['Z', 'SIGMA']:
@@ -1173,6 +1194,16 @@ class EMFitTools(object):
                 values[line_vshift] = 0.
                 values[line_sigma] = 0.
                 continue
+
+            # One-sigma flux uncertainty at fixed kinematics,
+            # sigma_F = 1/sqrt(sum_i ivar_i phi_i^2), where phi_i is the
+            # resolution-convolved line profile per unit flux.
+            (ls, le), lineprofile = limit_lines.getLine(iline)
+            if le > ls:
+                phi = lineprofile / limit_fluxnorm[iline]
+                limit_ivar = np.sum(oemlineivar[ls:le] * phi**2)
+                if limit_ivar > 0.:
+                    fastfit[f'{linename}_FLUX_LIMIT'] = 1. / np.sqrt(limit_ivar)
 
             # Special-case: populate the results table with the 'free' doublet
             # ratio parameters.
@@ -1308,13 +1339,6 @@ class EMFitTools(object):
                     fastfit[f'{linename}_CONT_IVAR'] = cont_ivar
 
             if cont != 0. and cont_ivar > 0.:
-                # 1-sigma upper limit on the flux is defined as cont_err*sqrt(2*pi)*linesigma
-                fluxlimit = np.sqrt(2. * np.pi) * linesigma_ang / np.sqrt(cont_ivar) # * u.erg/(u.second*u.cm**2)
-                fastfit[f'{linename}_FLUX_LIMIT'] = fluxlimit
-
-                #ewlimit = fluxlimit / cont / (1.+redshift)
-                #fastfit[f'{linename}_EW_LIMIT'] = ewlimit
-
                 if flux != 0. and flux_ivar > 0.:
                     # add the uncertainties in the flux and continuum in quadrature
                     ew = flux / cont / (1. + redshift) # rest frame [A]
