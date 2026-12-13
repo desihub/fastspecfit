@@ -2,8 +2,8 @@
 Change Log
 ==========
 
-3.7.0 (not released yet)
-------------------------
+3.7.0 (2026-12-13)
+------------------
 
 * Fix ``DN4000_IVAR`` in the camera overlaps and its overall normalization;
   correct the camera-coadded spectrum (and thereby ``DN4000`` and
