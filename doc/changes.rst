@@ -7,6 +7,20 @@ README.
 
 .. _`versioning policy`: https://github.com/desihub/fastspecfit#versioning
 
+3.7.1 (unreleased)
+------------------
+
+* Miscellaneous bug fixes [`PR #309`_]:
+
+  * Compute ``AGE`` as a light-weighted (at rest-frame 5500 Angstrom) age, as
+    documented.
+  * Compute ``FLUX_LIMIT`` as the one-sigma flux uncertainty at fixed line
+    kinematics, which was underestimated by a factor of several, and fix its
+    units (``1e-17 erg / (cm2 s)``).
+  * Add unit tests for merging catalogs.
+
+.. _`PR #309`: https://github.com/desihub/fastspecfit/pull/309
+
 3.7.0 (2026-12-13)
 ------------------
 

@@ -31,7 +31,8 @@ does not need its own copy):
 
 - ``DL07_MW3.1_{00,10,20,30,40,50,60}.dat`` — Draine & Li (2007) dust
   emission grids (Table 3 of https://arxiv.org/pdf/astro-ph/0608003).
-  Always required.
+  Always required. FSPS-compatible versions of these files are available at
+  https://github.com/cconroy20/fsps/tree/master/dust/dustem.
 - ``fetemplates-1.0.fits`` — Vestergaard & Wilkes (2001) UV Fe emission
   template (``VW01ALT`` extension). Not needed with ``--no-agn``.
 - ``Nenkova08_y010_torusg_n10_q2.0.dat`` — Nenkova et al. (2008) clumpy

@@ -2039,7 +2039,8 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
                     templates.flux_nolines[agekeep, :], fit_vdisp=True,
                     conv_pre=input_conv_pre_nolines, specflux=specflux,
                     specistd=specistd*fitmask, dust_emission=False, synthspec=True)
-                age = coeff.dot(templates.info['age']) / np.sum(coeff) / 1e9 # luminosity-weighted [Gyr]
+                agelum = templates.agelum[agekeep]
+                age = coeff.dot(agelum * templates.info['age'][agekeep]) / coeff.dot(agelum) / 1e9 # light-weighted [Gyr]
                 return (tauv, vdisp, coeff, age, resid)
 
             input_conv_pre_nolines = templates.conv_pre_select(
@@ -2498,12 +2499,13 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         def _get_sps_properties(coeff):
             tinfo = templates.info[CTools.agekeep]
             mstars = tinfo['mstar'] # [current mass in stars, Msun]
+            agelum = templates.agelum[CTools.agekeep] # [flux density near 5500 A]
             masstot = coeff.dot(mstars)
             coefftot = np.sum(coeff)
             if masstot > 0. and coefftot > 0.:
                 logmstar = np.log10(CTools.massnorm * masstot)
                 zzsun = np.log10(coeff.dot(mstars * 10.**tinfo['zzsun']) / masstot) # mass-weighted
-                age = coeff.dot(tinfo['age']) / coefftot / 1e9           # luminosity-weighted [Gyr]
+                age = coeff.dot(agelum * tinfo['age']) / coeff.dot(agelum) / 1e9 # light-weighted at 5500 A [Gyr]
                 #age = coeff.dot(mstars * tinfo['age']) / masstot / 1e9  # mass-weighted [Gyr]
                 if 'dt' in tinfo.colnames:
                     sfr_dt = 100e6  # [yr]
