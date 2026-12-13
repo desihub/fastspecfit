@@ -2,6 +2,14 @@
 Change Log
 ==========
 
+4.0.0 (unreleased)
+------------------
+
+* ``LINENAME_VSHIFT`` (and the ``vshift`` bounds) are now rest-frame
+  velocities; previously they were larger by a factor of 1+z [`#301`_].
+
+.. _`#301`: https://github.com/desihub/fastspecfit/issues/301
+
 3.7.0 (2026-12-13)
 ------------------
 
