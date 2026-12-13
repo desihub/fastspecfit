@@ -52,7 +52,7 @@ Change Log
 .. _`PR #289`: https://github.com/desihub/fastspecfit/pull/289
 .. _`PR #281`: https://github.com/desihub/fastspecfit/pull/281
 .. _`PR #297`: https://github.com/desihub/fastspecfit/pull/297
-.. _`PR #XXX`: https://github.com/desihub/fastspecfit/pull/XXX
+.. _`PR #305`: https://github.com/desihub/fastspecfit/pull/305
 
 3.6.1 (2026-08-07)
 ------------------
