@@ -52,9 +52,8 @@ REDSHIFTCOLS = ('TARGETID', 'Z', 'ZWARN', 'SPECTYPE', 'SUBTYPE', 'DELTACHI2')
 # tsnr columns to read
 TSNR2COLS = ('TSNR2_BGS', 'TSNR2_LRG', 'TSNR2_ELG', 'TSNR2_QSO', 'TSNR2_LYA')
 
-# quasarnet and MgII afterburner columns to read
+# quasarnet afterburner columns to read
 QNLINES = ['C_LYA', 'C_CIV', 'C_CIII', 'C_MgII', 'C_Hbeta', 'C_Halpha', ]
-MGIICOLS = ['TARGETID', 'IS_QSO_MGII']
 
 # FITS binary tables cap out at 999 columns (TFIELDS). Past that, per-line
 # columns for isstrong=False lines move from FASTSPEC into a MORELINES HDU
@@ -602,7 +601,7 @@ class DESISpectra(object):
                         targetids=None, firsttarget=0, ntargets=None,
                         input_redshifts=None, specprod=None, use_quasarnet=True,
                         redrockfile_prefix='redrock-', specfile_prefix='coadd-',
-                        qnfile_prefix='qso_qn-', mgiifile_prefix='qso_mgii-'):
+                        qnfile_prefix='qso_qn-'):
         """Select targets for fitting and gather spectroscopic metadata.
 
         Parameters
@@ -648,9 +647,6 @@ class DESISpectra(object):
         qnfile_prefix : str, optional
             Filename prefix of the QuasarNet afterburner file. Defaults to
             ``'qso_qn-'``.
-        mgiifile_prefix : str, optional
-            Filename prefix of the MgII afterburner file. Defaults to
-            ``'qso_mgii-'``.
 
         Notes
         -----
@@ -716,8 +712,7 @@ class DESISpectra(object):
 
             # Can we use the quasarnet afterburner file to improve QSO redshifts?
             qnfile = redrockfile.replace(redrockfile_prefix, qnfile_prefix)
-            mgiifile = redrockfile.replace(redrockfile_prefix, mgiifile_prefix)
-            if os.path.isfile(qnfile) and os.path.isfile(mgiifile) and use_quasarnet and input_redshifts is None:
+            if os.path.isfile(qnfile) and use_quasarnet and input_redshifts is None:
                 use_qn = True
             else:
                 use_qn = False
@@ -902,7 +897,7 @@ class DESISpectra(object):
             #zb['ZERR_RR'] = zb['ZERR']
             zb['ZWARN_RR'] = zb['ZWARN']
             if use_qn:
-                self.update_qso_redshifts(zb, meta, qnfile, mgiifile, fitindx, self.specprod)
+                self.update_qso_redshifts(zb, meta, qnfile, fitindx, self.specprod)
                 # now apply zmin
                 keep = (zb['Z'] > zmin)
                 if not np.any(keep):
@@ -1004,7 +999,7 @@ class DESISpectra(object):
 
 
     @staticmethod
-    def update_qso_redshifts(zb, meta, qnfile, mgiifile, fitindx, specprod):
+    def update_qso_redshifts(zb, meta, qnfile, fitindx, specprod):
         """Update QSO redshifts using the afterburners.
 
         Updates Z, ZERR, and (for modern specprods) ZWARN from the QN afterburner
@@ -1054,15 +1049,14 @@ class DESISpectra(object):
                 if new_zwarn:
                     zb['ZWARN'][iqso] = qn['ZWARN_NEW'][iqso]
             if np.sum(IWISE_VAR_QSO) > 0:
-                mgii = Table(fitsio.read(mgiifile, 'MGII', rows=fitindx, columns=MGIICOLS))
-                assert(np.all(mgii['TARGETID'] == meta['TARGETID']))
-                iwise_var_qso = (((zb['SPECTYPE'] == 'QSO') | mgii['IS_QSO_MGII'] | qn['IS_QSO_QN_099']) & (IWISE_VAR_QSO & qn['IS_QSO_QN_NEW_RR'] & qn['IS_QSO_QN_099']))
+                # qso_catalog_maker also requires SPECTYPE=='QSO', IS_QSO_MGII,
+                # or IS_QSO_QN_099, which IS_QSO_QN_099 always satisfies.
+                iwise_var_qso = IWISE_VAR_QSO & qn['IS_QSO_QN_NEW_RR'] & qn['IS_QSO_QN_099']
                 if np.sum(iwise_var_qso) > 0:
                     zb['Z'][iwise_var_qso] = qn['Z_NEW'][iwise_var_qso]
                     #zb['ZERR'][iwise_var_qso] = qn['ZERR_NEW'][iwise_var_qso]
                     if new_zwarn:
                         zb['ZWARN'][iwise_var_qso] = qn['ZWARN_NEW'][iwise_var_qso]
-                del mgii
             del qn
 
 
