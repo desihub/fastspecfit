@@ -287,6 +287,32 @@ v4.0 (latest release)
     (cm2 s)`` rather than ``erg / (cm2 s)`` as recorded in the data model. This
     applies to this and previous versions of this VAC (fixed in ``3.7.1``; see
     `issue/#300`_ and `PR/#309`_).
+  * **Bug**: ``LINENAME_VSHIFT`` is ``1+Z`` times the rest-frame velocity
+    shift, so it must be divided by ``1+Z`` (and ``LINENAME_VSHIFT_IVAR``
+    multiplied by ``(1+Z)**2``) to obtain rest-frame velocities. The effect is
+    small for most galaxies but a factor of 3-4 for QSOs at z~2-3, for which the
+    allowed range of velocity shifts is correspondingly narrower in the rest
+    frame. This applies to this and previous versions of this VAC and is not
+    yet fixed (see `issue/#301`_).
+  * **Bug**: For faint emission lines, ``LINENAME_AMP_IVAR``,
+    ``LINENAME_FLUX_IVAR``, and ``LINENAME_EW_IVAR`` are too large (i.e., the
+    uncertainties are too small) because the Monte Carlo realizations of the
+    line amplitudes cannot be negative; ``LINENAME_BOXFLUX_IVAR`` is
+    unaffected. This applies to this version and since v3.0 of this VAC and is
+    not yet fixed (see `issue/#296`_).
+  * **Warning**: Compared with other QSO spectral-fitting codes, the Mg II
+    2796,2803 line widths (e.g., ``MGII_2796_SIGMA``) are systematically larger
+    and have more scatter, with a redshift-dependent feature near z~1.6, and the
+    3000-Angstrom continuum luminosities (``LOGL_3000``) are systematically
+    lower by about 0.2-0.3 dex. The continuum model consists of stellar
+    population synthesis templates only (with no power-law or Fe II
+    templates), so these and other QSO measurements should be used with
+    caution. This applies to this and previous versions of this VAC (see
+    `issue/#233`_ and `issue/#238`_).
+  * **Warning**: Narrow He II 4686 emission is sometimes missed and fitted
+    instead as a spurious broad line, so the He II 4686 measurements (e.g.,
+    ``HEII_4686_FLUX``) are not reliable, for example for AGN diagnostics. This
+    applies to this version and since v3.0 of this VAC (see `issue/#288`_).
 
 v3.0
 ~~~~
@@ -436,11 +462,16 @@ v1.0
 .. _`issue/#172`: https://github.com/desihub/fastspecfit/issues/172
 .. _`issue/#173`: https://github.com/desihub/fastspecfit/issues/173
 .. _`issue/#174`: https://github.com/desihub/fastspecfit/issues/174
+.. _`issue/#233`: https://github.com/desihub/fastspecfit/issues/233
 .. _`issue/#237`: https://github.com/desihub/fastspecfit/issues/237
+.. _`issue/#238`: https://github.com/desihub/fastspecfit/issues/238
 .. _`issue/#240`: https://github.com/desihub/fastspecfit/issues/240
 .. _`issue/#263`: https://github.com/desihub/fastspecfit/issues/263
 .. _`issue/#284`: https://github.com/desihub/fastspecfit/issues/284
+.. _`issue/#288`: https://github.com/desihub/fastspecfit/issues/288
+.. _`issue/#296`: https://github.com/desihub/fastspecfit/issues/296
 .. _`issue/#300`: https://github.com/desihub/fastspecfit/issues/300
+.. _`issue/#301`: https://github.com/desihub/fastspecfit/issues/301
 .. _`issue/#303`: https://github.com/desihub/fastspecfit/issues/303
 .. _`PR/#120`: https://github.com/desihub/fastspecfit/pull/120
 .. _`PR/#132`: https://github.com/desihub/fastspecfit/pull/132
