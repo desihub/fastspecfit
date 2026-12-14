@@ -189,7 +189,10 @@ v2.0 (latest release)
 * Templates: ``ftemplates-chabrier-2.2.0.fits``  (see `README.txt`_).
 * Known issues:
 
-  * None at this time.
+  * **Bug**: ``AGE`` is not the light-weighted age given in the data model but
+    an average weighted by the stellar mass formed in each template, which lies
+    between the mass- and light-weighted ages, in this and previous versions of
+    this VAC (fixed in ``3.7.1``; see `issue/#284`_ and `PR/#309`_).
 
 v1.0
 ~~~~
@@ -203,10 +206,27 @@ v1.0
 
 * Known issues:
 
-  * None at this time.
+  * **Bug**: ``FIBERFLUX_G``, ``FIBERFLUX_R``, and ``FIBERFLUX_Z`` are not
+    corrected for Galactic extinction (contrary to the data model) in this
+    version of this VAC; dividing them by ``MW_TRANSMISSION_G``,
+    ``MW_TRANSMISSION_R``, and ``MW_TRANSMISSION_Z`` corrects them. In
+    addition, ``FIBERTOTFLUX_G``, ``FIBERTOTFLUX_R``, and ``FIBERTOTFLUX_Z``
+    erroneously hold the extinction-corrected ``FIBERFLUX`` values; the correct
+    values must be retrieved from the Legacy Surveys catalogs and corrected the
+    same way (fixed in ``3.3.0``; see `issue/#237`_ and `PR/#249`_).
+  * **Bug**: The QuasarNet-based update of ``Z`` for ``WISE_VAR_QSO``
+    secondary targets does not match the logic of the official DESI QSO
+    catalogs for a small fraction of objects, and ``ZWARN`` is never updated
+    (fixed in ``3.5.0``; see `issue/#263`_ and `PR/#264`_).
 
 .. _`DESI Data Release 1 (DESI/DR1)`: https://data.desi.lbl.gov/doc/releases/dr1
 .. _`NERSC`: https://nersc.gov
 .. _`open a ticket`: https://github.com/desihub/fastspecfit/issues
 .. _`change log`: https://github.com/desihub/fastspecfit/blob/main/doc/changes.rst
 .. _`README.txt`: https://data.desi.lbl.gov/public/external/templates/fastspecfit/README.txt
+.. _`issue/#237`: https://github.com/desihub/fastspecfit/issues/237
+.. _`issue/#263`: https://github.com/desihub/fastspecfit/issues/263
+.. _`issue/#284`: https://github.com/desihub/fastspecfit/issues/284
+.. _`PR/#249`: https://github.com/desihub/fastspecfit/pull/249
+.. _`PR/#264`: https://github.com/desihub/fastspecfit/pull/264
+.. _`PR/#309`: https://github.com/desihub/fastspecfit/pull/309

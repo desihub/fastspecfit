@@ -176,6 +176,45 @@ v3.2 (latest release)
     this and previous versions of this VAC; for example, ``H6_FLUX`` and
     ``H6_BROAD_FLUX`` should be ``H8_FLUX`` and ``H8_BROAD_FLUX``. The
     measurements themselves are unaffected (column names fixed in ``3.6.2``).
+  * **Bug**: ``FLUX_SYNTH_G``, ``FLUX_SYNTH_R``, and ``FLUX_SYNTH_Z`` are not
+    corrected for Galactic extinction in this and previous versions of this
+    VAC; dividing them by ``MW_TRANSMISSION_G``, ``MW_TRANSMISSION_R``, and
+    ``MW_TRANSMISSION_Z`` corrects them to good approximation. The
+    emission-line subtracted ``DN4000`` is also affected (fixed in ``3.7.0``;
+    see `PR/#306`_).
+  * **Bug**: ``FIBERFLUX_G``, ``FIBERFLUX_R``, and ``FIBERFLUX_Z`` are not
+    corrected for Galactic extinction (contrary to the data model) in this and
+    previous versions of this VAC; dividing them by ``MW_TRANSMISSION_G``,
+    ``MW_TRANSMISSION_R``, and ``MW_TRANSMISSION_Z`` corrects them. In
+    addition, starting with v2.0 of this VAC, ``FIBERTOTFLUX_G``,
+    ``FIBERTOTFLUX_R``, and ``FIBERTOTFLUX_Z`` erroneously hold the
+    extinction-corrected ``FIBERFLUX`` values; the correct values must be
+    retrieved from the Legacy Surveys catalogs and corrected the same way (fixed in ``3.3.0``; see `issue/#237`_ and `PR/#249`_).
+  * **Bug**: ``AGE`` is not the light-weighted age given in the data model but
+    an average weighted by the stellar mass formed in each template, which lies
+    between the mass- and light-weighted ages, in this version (fixed in
+    ``3.7.1``; see `issue/#284`_ and `PR/#309`_).
+  * **Bug**: ``DN4000_IVAR`` is far too large for about half the objects at
+    0.92<z<0.96, where the Dn(4000) blue band falls in the camera overlap, and
+    ``DN4000_OBS`` is unreliable there; at other redshifts, the uncertainties
+    implied by ``DN4000_IVAR`` are 15-40% too large. This applies to this and
+    previous versions of this VAC (fixed in ``3.7.0``; see `issue/#303`_ and
+    `PR/#306`_).
+  * **Bug**: ``LINENAME_FLUX_LIMIT`` underestimates the one-sigma flux limit by
+    a factor of several (2-7 in our tests), and its units are ``1e-17 erg /
+    (cm2 s)`` rather than ``erg / (cm2 s)`` as recorded in the data model. This
+    applies to this and previous versions of this VAC (fixed in ``3.7.1``; see
+    `issue/#300`_ and `PR/#309`_).
+  * **Bug**: If one line of a doublet (e.g., [OII] 3726) is dropped during the
+    fit, its companion is not necessarily dropped; this affects less than 0.1%
+    of the [OII] measurements (fixed in ``3.0.0``; see `issue/#172`_).
+  * **Bug**: The observed peak amplitude, ``LINENAME_AMP``, is grossly
+    incorrect for some lines because the code looks for the line in the wrong
+    camera; affected objects have very different values of ``LINENAME_AMP`` and
+    ``LINENAME_MODELAMP`` (fixed in ``3.0.0``; see `issue/#173`_).
+  * **Bug**: Contrary to the notes above, the line-widths and velocity shifts of
+    the forbidden lines are not tied together (fixed in ``3.0.0``; see
+    `issue/#174`_).
 
 v3.1
 ~~~~
@@ -236,7 +275,16 @@ v2.0
   * **Bug**: Artificial redshift dependence in derived stellar masses due to age
     prior (fixed in `PR/#132`_). 
   * **Bug**: Emission-line subtracted Dn(4000) values incorrectly computed
-    (fixed in `PR/#135`_). 
+    (fixed in `PR/#135`_).
+  * **Bug**: The broadband imaging photometry (e.g., ``FLUX_G``) is missing from
+    the ``METADATA`` table for 0.93% of the objects (fixed in v3.0 of this
+    VAC; see `issue/#121`_).
+  * **Bug**: The inverse variances of the emission-line fluxes and equivalent
+    widths are too large, leading to spurious detections (fixed in v3.0 of
+    this VAC; see `issue/#127`_).
+  * **Bug**: In some cases, the smooth-continuum correction erroneously changes
+    the flux of the spectrum substantially (fixed in v3.0 of this VAC; see
+    `issue/#128`_).
 
 v1.0
 ~~~~
@@ -254,7 +302,17 @@ v1.0
 .. _`change log`: https://github.com/desihub/fastspecfit/blob/main/doc/changes.rst
 .. _`README.txt`: https://data.desi.lbl.gov/public/external/templates/fastspecfit/README.txt
 .. _`SSP-CKC14z/v1.0`: https://data.desi.lbl.gov/public/external/templates/SSP-CKC14z/README.txt
+.. _`issue/#121`: https://github.com/desihub/fastspecfit/issues/121
+.. _`issue/#127`: https://github.com/desihub/fastspecfit/issues/127
+.. _`issue/#128`: https://github.com/desihub/fastspecfit/issues/128
 .. _`issue/#159`: https://github.com/desihub/fastspecfit/issues/159
+.. _`issue/#172`: https://github.com/desihub/fastspecfit/issues/172
+.. _`issue/#173`: https://github.com/desihub/fastspecfit/issues/173
+.. _`issue/#174`: https://github.com/desihub/fastspecfit/issues/174
+.. _`issue/#237`: https://github.com/desihub/fastspecfit/issues/237
+.. _`issue/#284`: https://github.com/desihub/fastspecfit/issues/284
+.. _`issue/#300`: https://github.com/desihub/fastspecfit/issues/300
+.. _`issue/#303`: https://github.com/desihub/fastspecfit/issues/303
 .. _`PR/#120`: https://github.com/desihub/fastspecfit/pull/120
 .. _`PR/#132`: https://github.com/desihub/fastspecfit/pull/132
 .. _`PR/#135`: https://github.com/desihub/fastspecfit/pull/135
@@ -264,3 +322,6 @@ v1.0
 .. _`PR/#157`: https://github.com/desihub/fastspecfit/pull/157
 .. _`PR/#158`: https://github.com/desihub/fastspecfit/pull/158
 .. _`PR/#166`: https://github.com/desihub/fastspecfit/pull/166
+.. _`PR/#249`: https://github.com/desihub/fastspecfit/pull/249
+.. _`PR/#306`: https://github.com/desihub/fastspecfit/pull/306
+.. _`PR/#309`: https://github.com/desihub/fastspecfit/pull/309
