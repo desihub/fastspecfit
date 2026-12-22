@@ -537,3 +537,57 @@ def test_line_snr():
     assert np.isclose(snr[emfit.line_map['oii_3726']], np.sqrt(np.sum(ivar * model**2)))
     assert snr[emfit.line_map['oiii_5007']] == 0. # zero amplitude
     assert snr[emfit.line_map['siii_9532']] == 0. # out of range
+
+
+# ── line_flux_error ───────────────────────────────────────────────────────────
+
+def _flux_error_inputs():
+    """Two overlapping cameras with wavelength-dependent noise."""
+    from fastspecfit.resolution import Resolution
+    waves = [np.arange(3600., 5800., 0.8), np.arange(5760., 7620., 0.8)]
+    camerapix = np.array([[0, len(waves[0])], [len(waves[0]), sum(map(len, waves))]])
+    profile = np.exp(-0.5 * (np.arange(-5, 6) / 1.1)**2)
+    profile /= profile.sum()
+    res = tuple(Resolution(np.repeat(profile[:, np.newaxis], len(w), axis=1)) for w in waves)
+    wave = np.hstack(waves)
+    return wave, np.linspace(1., 4., len(wave)), res, camerapix
+
+
+def test_line_flux_error():
+    """Agrees with the scatter in the best-fitting flux of a line of known shape."""
+    from fastspecfit.emline_fit import EMLine_build_model
+    from fastspecfit.emlines import line_flux_error
+
+    wave, ivar, res, camerapix = _flux_error_inputs()
+    ivar[::9] = 0.
+    good = ivar > 0.
+    linewaves, sigma = np.array([4500., 5780., 6800.]), 120. # the second is covered by both cameras
+    fluxerr = line_flux_error(linewaves, sigma, wave, ivar, res, camerapix)
+
+    rng = np.random.default_rng(1)
+    noise = np.zeros((4000, len(wave)))
+    noise[:, good] = rng.normal(size=(4000, good.sum())) / np.sqrt(ivar[good])
+    for linewave, err in zip(linewaves, fluxerr):
+        model = EMLine_build_model(0., np.array([1., 0., sigma]), np.array([linewave]),
+                                   wave, res, camerapix)
+        flux = np.sum(model) * 0.8
+        if linewave == 5780.:
+            flux /= 2. # covered by both cameras
+        amps = noise @ (ivar * model) / np.sum(ivar * model**2)
+        assert np.isclose(err, np.std(amps) * flux, rtol=0.05)
+
+
+def test_line_flux_error_edge_cases():
+    from fastspecfit.emlines import line_flux_error
+    wave, ivar, res, camerapix = _flux_error_inputs()
+
+    # wider lines have larger uncertainties; per-line widths are allowed
+    err = line_flux_error(4500., np.array([75., 150., 1200.]), wave, ivar, res, camerapix)
+    assert err.shape == (3,) and np.all(np.diff(err) > 0.)
+
+    # no good pixels: out of range and fully masked
+    ivar[(wave > 4400.) & (wave < 4600.)] = 0.
+    assert np.all(np.isinf(line_flux_error([9000., 4500.], 100., wave, ivar, res, camerapix)))
+
+    with pytest.raises(ValueError, match='positive'):
+        line_flux_error(4500., 0., wave, ivar, res, camerapix)

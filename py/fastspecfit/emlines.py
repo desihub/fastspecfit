@@ -1153,27 +1153,6 @@ class EMFitTools(object):
             specflux_nolines_monte_s = specflux_nolines_monte[:, Wsrt]
 
 
-        # Unit-amplitude, resolution-convolved profile of each in-range line at
-        # its fitted kinematics (or the default width if the line was dropped),
-        # used to compute FLUX_LIMIT.
-        limit_parameters = np.zeros_like(values)
-        limit_fluxnorm = np.zeros(nline)
-        for iline, (restwave, isbroad, isbalmer) in \
-            enumerate(self.line_table.iterrows('restwave', 'isbroad', 'isbalmer')):
-            if not self.line_in_range[iline]:
-                continue
-            line_amp, line_vshift, line_sigma = self.line_table['params'][iline]
-            linezwave = restwave * (1. + redshift + values[line_vshift] / C_LIGHT)
-            linesigma, _, _ = preprocess_linesigma(values[line_sigma], linezwave, isbroad, isbalmer)
-            limit_parameters[line_amp] = 1.
-            limit_parameters[line_vshift] = values[line_vshift]
-            limit_parameters[line_sigma] = linesigma
-            # integrated flux of a unit-amplitude line
-            limit_fluxnorm[iline] = np.sqrt(2. * np.pi) * linezwave * linesigma / C_LIGHT
-        limit_lines = EMLine_MultiLines(limit_parameters, emlinewave, redshift,
-                                        self.line_table['restwave'].value,
-                                        resolution_matrices, camerapix)
-
         # initialize the line-stats table
         line_stats = Table()
         for stat in ['Z', 'SIGMA']:
@@ -1261,16 +1240,6 @@ class EMFitTools(object):
                 values[line_vshift] = 0.
                 values[line_sigma] = 0.
                 continue
-
-            # One-sigma flux uncertainty at fixed kinematics,
-            # sigma_F = 1/sqrt(sum_i ivar_i phi_i^2), where phi_i is the
-            # resolution-convolved line profile per unit flux.
-            (ls, le), lineprofile = limit_lines.getLine(iline)
-            if le > ls:
-                phi = lineprofile / limit_fluxnorm[iline]
-                limit_ivar = np.sum(emlineivar[ls:le] * phi**2)
-                if limit_ivar > 0.:
-                    fastfit[f'{linename}_FLUX_LIMIT'] = 1. / np.sqrt(limit_ivar)
 
             # Special-case: populate the results table with the 'free' doublet
             # ratio parameters.
@@ -1803,6 +1772,72 @@ def chi2_improves(delta_chi2, delta_ndof, pvalue=0.01):
 
     """
     return bool(delta_ndof > 0 and delta_chi2 > chdtri(delta_ndof, pvalue))
+
+
+def line_flux_error(linewave, linesigma, wave, ivar, resolution_matrix, camerapix):
+    """One-sigma uncertainty in the flux of an emission line with known kinematics.
+
+    This is the formal uncertainty of an isolated line at each observed
+    wavelength, 1/sqrt(sum_i ivar_i phi_i^2), where phi_i is the line profile per
+    unit flux after convolution with the resolution matrix. It only depends on
+    the noise, so it can be used to estimate, e.g., the flux limit of an
+    undetected (or unfitted) line of any assumed width, or as a function of
+    wavelength. It does not include uncertainties in the line kinematics or the
+    continuum model.
+
+    Parameters
+    ----------
+    linewave : float or :class:`numpy.ndarray`
+        Observed-frame line wavelength(s) [Angstrom].
+    linesigma : float or :class:`numpy.ndarray`
+        Intrinsic Gaussian line width(s) [km/s].
+    wave : :class:`numpy.ndarray`
+        Observed-frame wavelengths of all the cameras, concatenated [Angstrom].
+    ivar : :class:`numpy.ndarray`
+        Inverse variance corresponding to ``wave``.
+    resolution_matrix : sequence of :class:`fastspecfit.resolution.Resolution`
+        Resolution matrix of each camera.
+    camerapix : :class:`numpy.ndarray`
+        Starting and ending pixel of each camera, shape ``(ncamera, 2)``.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Flux uncertainty of each line, in the units of the spectrum times
+        Angstrom; infinite where there are no good pixels.
+
+    Examples
+    --------
+    With the ``data`` dictionary of an object read by
+    :class:`fastspecfit.io.DESISpectra`, the three-sigma flux limit of a line
+    with a width of 100 km/s as a function of wavelength is::
+
+        linewave = np.arange(3700., 9700., 10.)
+        limit = 3. * line_flux_error(linewave, 100., np.hstack(data['wave']),
+                                     np.hstack(data['ivar']), data['res'],
+                                     data['camerapix'])
+
+    """
+    linewave, linesigma = [np.array(x, dtype=np.float64) for x in
+                           np.broadcast_arrays(np.atleast_1d(linewave), linesigma)]
+    if np.any(linesigma <= 0.):
+        errmsg = 'Line widths must be positive.'
+        log.critical(errmsg)
+        raise ValueError(errmsg)
+
+    # unit-amplitude lines at zero redshift and velocity shift
+    params = np.hstack((np.ones(len(linewave)), np.zeros(len(linewave)), linesigma))
+    lines = EMLine_MultiLines(params, wave, 0., linewave, resolution_matrix, camerapix)
+    fluxnorm = np.sqrt(2. * np.pi) * linewave * linesigma / C_LIGHT
+
+    fluxerr = np.full(len(linewave), np.inf)
+    for iline in range(len(linewave)):
+        (s, e), model = lines.getLine(iline)
+        fluxivar = np.sum(ivar[s:e] * model**2) / fluxnorm[iline]**2
+        if fluxivar > 0.:
+            fluxerr[iline] = 1. / np.sqrt(fluxivar)
+
+    return fluxerr
 
 
 def linefit(EMFit, linemodel, initial_guesses, param_bounds,
