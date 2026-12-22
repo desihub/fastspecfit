@@ -5,7 +5,6 @@ source =
 omit =
     py/fastspecfit/_version.py
     py/fastspecfit/test/*
-    py/fastspecfit/webapp/*
     */fastspecfit/test/*
 
 [report]
