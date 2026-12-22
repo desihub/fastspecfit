@@ -179,10 +179,15 @@ def run_fastspecfit(args, comm=None, fastphot=False, specprod_dir=None, makeqa=F
             log.warning(f'Rank {rank} raised an exception')
             import traceback
             traceback.print_exc()
+            # if a worker died, replace the pool now, while stdout is not
+            # redirected to the log file of a single redrockfile
+            if shared_pool is not None:
+                shared_pool.restart_if_broken()
             return False
         return True
 
     # loop on each file
+    nfailed = 0
     if mp_per_file:
         pool_init = dict(init_sc_args=init_sc_args, sample=sample, rank=rank,
                          fastphot=fastphot, input_redshifts=input_redshifts)
@@ -191,10 +196,17 @@ def run_fastspecfit(args, comm=None, fastphot=False, specprod_dir=None, makeqa=F
             _perfile_init(**pool_init)
         task_args = [{'redrockfile': r, 'outfile': o, 'ntarget': n, 'args': args}
                      for r, o, n in zip(redrockfiles, outfiles, ntargets)]
-        perfile_pool.starmap(_perfile_run, task_args)
+        try:
+            # step through the output, since starmap is lazy if mp=1
+            for _ in perfile_pool.starmap(_perfile_run, task_args): pass
+        except Exception:
+            # do not raise, or the other ranks will wait forever at the barrier
+            log.warning(f'Rank {rank} raised an exception')
+            import traceback
+            traceback.print_exc()
+            nfailed = sum(not os.path.exists(outfile) for outfile in outfiles)
         perfile_pool.close()
     else:
-        nfailed = 0
         for redrockfile, outfile, ntarget in zip(redrockfiles, outfiles, ntargets):
             if not run_one_file(redrockfile, outfile, ntarget):
                 nfailed += 1
@@ -212,11 +224,11 @@ def run_fastspecfit(args, comm=None, fastphot=False, specprod_dir=None, makeqa=F
             if not os.path.exists(outfile):
                 log.warning(f'Missing {outfile}')
 
-        if not mp_per_file and nfailed > 0:
+        if nfailed > 0:
             log.warning(f'{nfailed}/{len(redrockfiles)} file(s) failed on rank {rank}.')
         log.info(f'All done at {time.asctime()}')
 
-    if not mp_per_file and nfailed > 0:
+    if nfailed > 0:
         return nfailed
     return 0
 

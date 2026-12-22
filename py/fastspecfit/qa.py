@@ -1075,7 +1075,7 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
     from fastspecfit.io import one_spectrum, one_stacked_spectrum
 
     if fitstack:
-        one_stacked_spectrum(data, metadata, synthphot=False)
+        one_stacked_spectrum(data, metadata)
     else:
         # To reproduce the emission-line mask (and, therefore, the smooth
         # continuum) of the original fit, refit the lines from the default
@@ -2167,10 +2167,6 @@ def fastqa(args=None, comm=None):
 
     # if multiprocessing, create a pool of worker processes
     # and initialize single-copy objects in each worker
-    if args.mp > 1 and not 'NERSC_HOST' in os.environ:
-        import multiprocessing
-        multiprocessing.set_start_method('fork')
-
     mp_pool = MPPool(args.mp,
                      initializer=_qa_worker_init,
                      init_argdict=dict(cutout_unreachable=_cutout_unreachable, **init_sc_args))

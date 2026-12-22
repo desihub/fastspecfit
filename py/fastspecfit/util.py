@@ -131,11 +131,46 @@ class BoxedScalar(object):
         self.value[key] = v
 
 
+def spawn_executor(nworkers, **kwargs):
+    """Return a :class:`~concurrent.futures.ProcessPoolExecutor` of spawned workers.
+
+    Always use this function (or :class:`MPPool`) rather than
+    :class:`multiprocessing.Pool`, for two reasons:
+
+    * Workers must be spawned, not forked (either directly or via a fork
+      server, the default on Linux since Python 3.14). Forked workers can share
+      the memory which libffi uses for its callbacks, and so crash one another
+      when numba compiles or loads code. This happens at NERSC, where ctypes is
+      imported whenever Python starts. See also
+      https://docs.nersc.gov/development/languages/python/parallel-python/#use-the-spawn-start-method
+    * If a worker dies, :class:`multiprocessing.Pool` waits forever for its
+      results, whereas the executor raises
+      :class:`~concurrent.futures.process.BrokenProcessPool`.
+
+    Parameters
+    ----------
+    nworkers : :class:`int`
+        Number of worker processes.
+    **kwargs
+        Additional arguments for the executor.
+
+    """
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+    return ProcessPoolExecutor(nworkers, mp_context=get_context('spawn'), **kwargs)
+
+
+def _noop():
+    """Trivial task used to start the workers of a pool."""
+    pass
+
+
 class MPPool(object):
     """Parallel execution pool that falls back to sequential for a single worker.
 
     Unlike :class:`multiprocessing.Pool`, :meth:`starmap` accepts a list of
-    keyword-argument dictionaries rather than positional arguments.
+    keyword-argument dictionaries rather than positional arguments, and it
+    raises an exception if a worker dies.
 
     Parameters
     ----------
@@ -148,39 +183,70 @@ class MPPool(object):
 
     """
     def __init__(self, nworkers, initializer=None, init_argdict=None):
-        initfunc = None if initializer is None else self.apply_to_dict
+        self.nworkers = nworkers
+        self.initfunc = None if initializer is None else self.apply_to_dict
+        self.initargs = (initializer, init_argdict,)
+        self.pool = None
+        self.broken = False
 
         # If multiprocessing, create a pool of worker processes and initialize
         # single-copy objects in each worker.
         if nworkers > 1:
-            from multiprocessing import Pool
-            self.pool = Pool(nworkers,
-                             initializer=initfunc,
-                             initargs=(initializer, init_argdict,))
-        else:
-            self.pool = None
+            self._start()
+
+
+    def _start(self):
+        """Create the pool and start all the workers."""
+        self.pool = spawn_executor(self.nworkers, initializer=self.initfunc,
+                                   initargs=self.initargs)
+        self.broken = False
+        # The executor only starts a worker when there is a task for it, so
+        # start them all now. Otherwise, they would inherit whichever log file
+        # stdout is redirected to when the first real task is submitted.
+        for _ in range(self.nworkers):
+            self.pool.submit(_noop)
+
+
+    def restart_if_broken(self):
+        """Replace the pool if one of its workers died."""
+        if self.broken:
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            self._start()
 
 
     def starmap(self, func, argdicts):
-        """Apply ``func`` to each keyword-argument dict in ``argdicts``."""
-        # we cannot pickle a local function, so we must pass
-        # both func and the argument dictionary to the subprocess
-        # worker and have it apply one to the other.
-        wrapped_args = [ ( func, a, ) for a in argdicts ]
+        """Apply ``func`` to each keyword-argument dict in ``argdicts``.
 
-        if self.pool is not None:
-            out = self.pool.starmap(self.apply_to_dict, wrapped_args)
-        else:
+        Raises
+        ------
+        :class:`~concurrent.futures.process.BrokenProcessPool`
+            If a worker dies. The pool is replaced the next time it is used.
+
+        """
+        if self.pool is None:
             from itertools import starmap
-            out = starmap(self.apply_to_dict, wrapped_args)
+            return starmap(self.apply_to_dict, [(func, argdict) for argdict in argdicts])
 
-        return out
+        from concurrent.futures.process import BrokenProcessPool
+
+        self.restart_if_broken()
+        try:
+            # we cannot pickle a local function, so we must pass
+            # both func and the argument dictionary to the subprocess
+            # worker and have it apply one to the other.
+            return list(self.pool.map(self.apply_to_dict, [func] * len(argdicts), argdicts))
+        except BrokenProcessPool:
+            self.broken = True
+            log.critical('A multiprocessing worker died unexpectedly (e.g., a segmentation '
+                         'fault or out of memory) or could not be initialized; set '
+                         'PYTHONFAULTHANDLER=1 or use --mp=1 to investigate.')
+            raise
+
 
     def close(self):
         """Close the multiprocessing pool if one was created."""
         if self.pool is not None:
-            self.pool.close()
-            self.pool.join()
+            self.pool.shutdown()
 
     @staticmethod
     def apply_to_dict(f, argdict):

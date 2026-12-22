@@ -228,7 +228,7 @@ Name                          Type         Units                         Descrip
                    VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP.
                          TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
                     TAUV_IVAR      float32                               Inverse variance of TAUV.
-                          AGE      float32                           Gyr Light-weighted age.
+                          AGE      float32                           Gyr Light-weighted age (at rest-frame 5500 Angstrom).
                      AGE_IVAR      float32                      1 / Gyr2 Inverse variance of AGE.
                         ZZSUN      float32                               Logarithmic stellar metallicity relative to solar.
                    ZZSUN_IVAR      float32                               Inverse variance of ZZSUN.
@@ -241,7 +241,7 @@ Name                          Type         Units                         Descrip
                   DN4000_IVAR      float32                               Inverse variance of DN4000_OBS and of DN4000.
                  DN4000_MODEL      float32                               Narrow 4000-A break index measured from the best-fitting continuum model.
             DN4000_MODEL_IVAR      float32                               Inverse variance of DN4000_MODEL.
-                 FLUX_SYNTH_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the observed spectrum (corrected for Galactic extinction).
+                 FLUX_SYNTH_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the observed spectrum (corrected for Galactic extinction), using the best-fitting model in masked pixels.
                  FLUX_SYNTH_R      float32                          nmgy Like FLUX_SYNTH_G but for the *r*-band.
                  FLUX_SYNTH_Z      float32                          nmgy Like FLUX_SYNTH_G but for the *z*-band.
        FLUX_SYNTH_SPECMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the best-fitting spectroscopic model.
@@ -437,9 +437,9 @@ Name                        Type         Units                         Descripti
     LINENAME_CONT_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance in LINENAME_CONT.
            LINENAME_EW [6]_      float32                      Angstrom Rest-frame emission-line equivalent width.
       LINENAME_EW_IVAR [6]_      float32                 1 / Angstrom2 Inverse variance in LINENAME_EW.
-   LINENAME_FLUX_LIMIT [6]_      float32                 erg / (cm2 s) One-sigma upper-limit on the emission line flux.
+   LINENAME_FLUX_LIMIT [6]_      float32           1e-17 erg / (cm2 s) One-sigma emission-line flux uncertainty at fixed line kinematics (velocity shift and width).
          LINENAME_CHI2 [6]_      float32                               Chi-squared of the line-fit.
-         LINENAME_NPIX [6]_        int32                               Number of pixels attributed to the emission line.
+         LINENAME_NPIX [6]_        int32                               Number of unmasked pixels attributed to the emission line.
      LINENAME2_MOMENT1 [7]_      float32                      Angstrom First moment of the continuum-subtracted pixel values within +/- 5-sigma of the Gaussian line-center.
 LINENAME2_MOMENT1_IVAR [7]_      float32                 1 / Angstrom2 Inverse variance in LINENAME2_MOMENT1.
      LINENAME2_MOMENT2 [7]_      float32                     Angstrom2 Second moment of the flux relative to LINENAME2_MOMENT1.

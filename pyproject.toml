@@ -6,6 +6,7 @@ authors = [
 ]
 description = "Fast spectrophotometric modeling of DESI data."
 readme = {file="README.rst", content-type="text/x-rst"}
+requires-python = ">=3.10"
 license = {text="BSD 3-Clause"}
 classifiers = [
     "Programming Language :: Python :: 3",

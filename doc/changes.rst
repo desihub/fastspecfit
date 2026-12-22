@@ -2,13 +2,41 @@
 Change Log
 ==========
 
+Starting with 3.7.1, version numbers follow the `versioning policy`_ in the
+README.
+
+.. _`versioning policy`: https://github.com/desihub/fastspecfit#versioning
+
 4.0.0 (unreleased)
 ------------------
 
 * ``LINENAME_VSHIFT`` (and the ``vshift`` bounds) are now rest-frame
-  velocities; previously they were larger by a factor of 1+z [`#301`_].
+  velocities [`#307`_].
 
-.. _`#301`: https://github.com/desihub/fastspecfit/issues/301
+
+.. _`PR #307`: https://github.com/desihub/fastspecfit/pull/307
+
+3.8.0 (2026-12-22)
+------------------
+
+* Fix ``--mp`` runs which could hang forever at NERSC, and raise an
+  exception if a multiprocessing worker dies; require Python 3.10 or
+  later [`PR #312`_].
+* Fix systematic errors in the emission-line measurements, model
+  spectra, synthesized photometry, and ``DN4000`` due to masked pixels
+  [`PR #311`_].
+* Miscellaneous bug fixes [`PR #309`_]:
+
+  * Compute ``AGE`` as a light-weighted (at rest-frame 5500 Angstrom) age, as
+    documented.
+  * Compute ``FLUX_LIMIT`` as the one-sigma flux uncertainty at fixed line
+    kinematics, which was underestimated by a factor of several, and fix its
+    units (``1e-17 erg / (cm2 s)``).
+  * Add unit tests for merging catalogs.
+
+.. _`PR #309`: https://github.com/desihub/fastspecfit/pull/309
+.. _`PR #311`: https://github.com/desihub/fastspecfit/pull/311
+.. _`PR #312`: https://github.com/desihub/fastspecfit/pull/312
 
 3.7.0 (2026-12-13)
 ------------------

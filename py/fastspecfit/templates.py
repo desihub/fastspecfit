@@ -73,6 +73,9 @@ class Templates(object):
     # Gaussian sigma of C3K templates: σ = c/(R·2√(2 ln 2))
     SIGMA_C3K = C_LIGHT / (R_C3K * np.sqrt(8. * np.log(2.))) # 42.3 [km/s]
 
+    # rest-frame wavelength window [Angstrom] used to light-weight AGE
+    AGE_LUMWAVE = (5450., 5550.)
+
     AGN_PIXKMS = 75.  # [km/s]
     AGN_PIXKMS_BOUNDS = (1075., 3090.)
 
@@ -177,6 +180,15 @@ class Templates(object):
         self.flux_nolines_nomvdisp = self.convolve_vdisp(self.flux_nolines, self.vdisp_nominal_kernel)
 
         self.info = Table(templateinfo)
+
+        # intrinsic (dust- and line-free) flux density of each template near
+        # rest-frame 5500 Angstrom, used to compute the light-weighted age
+        I = (self.wave >= self.AGE_LUMWAVE[0]) * (self.wave <= self.AGE_LUMWAVE[1])
+        if not np.any(I):
+            errmsg = f'Templates do not span {self.AGE_LUMWAVE} Angstrom, which is needed to compute AGE.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+        self.agelum = np.mean(self.flux_nolines[:, I], axis=1)
 
         if 'dt' not in self.info.colnames:
             log.warning('Template file lacks dt column; SFR will be averaged over ~30 Myr instead of 100 Myr.')
