@@ -6,8 +6,9 @@ compute_inrange_lines, build_linemodels, the chi2 static method,
 and the build_coadded_models module-level function.
 
 Methods requiring real spectra, resolution matrices, or templates
-(optimize, bestfit, populate_emtable, emline_specfit, etc.) are
-covered indirectly by the integration tests in test_fastspecfit.py.
+(optimize, bestfit, emline_specfit, etc.) are covered indirectly by the
+integration tests in test_fastspecfit.py; populate_emtable is only tested
+here for its handling of masked pixels.
 """
 import numpy as np
 import pytest
@@ -301,3 +302,118 @@ class TestBuildCoaddedModels:
         from fastspecfit.emlines import build_coadded_models
         _, cont_out, _, _ = build_coadded_models(*inputs)
         assert np.allclose(cont_out, 2., atol=1e-4)
+
+
+# ── populate_emtable: masked pixels ───────────────────────────────────────────
+
+class TestPopulateEmtableMasking:
+    """Regression tests for https://github.com/desihub/fastspecfit/issues/283."""
+
+    HALPHA_AMP, NII_AMP, SIGMA = 20., 9., 120.
+
+    def _populate(self, maskline=None, masklimits=None):
+        """Populate the table for noiseless narrow H-alpha+[NII], masking pixels
+        within `masklimits` (in units of the line-width) of `maskline`.
+
+        """
+        from fastspecfit.emlines import ParamType
+        from fastspecfit.emline_fit import EMLine_find_peak_amplitudes_and_fluxes
+        from fastspecfit.resolution import Resolution
+        from fastspecfit.util import C_LIGHT
+
+        redshift = 0.
+        wave = np.arange(6300., 6800., 0.8)
+        npix = len(wave)
+        camerapix = np.array([[0, npix]])
+        resolution = np.exp(-0.5 * (np.arange(-5, 6) / 0.9)**2)
+        resolution = np.tile(resolution / resolution.sum(), (npix, 1)).T
+        resolution_matrices = (Resolution(resolution),)
+
+        emfit = _make_emfit()
+        emfit.compute_inrange_lines(redshift, wavelims=(wave[0], wave[-1]))
+        _, linemodel = emfit.build_linemodels()
+        line_params = emfit.line_table['params'].value
+        restwave = emfit.line_table['restwave'].value
+
+        def get_values(scale):
+            values = np.zeros(len(linemodel))
+            for name, amp in (('halpha', self.HALPHA_AMP),
+                              ('nii_6584', self.NII_AMP),
+                              ('nii_6548', self.NII_AMP * 0.32975)):
+                iamp, _, isigma = line_params[emfit.line_map[name]]
+                values[iamp] = amp * scale
+                values[isigma] = self.SIGMA
+            obsamps, line_fluxes = EMLine_find_peak_amplitudes_and_fluxes(
+                values, wave, redshift, restwave, resolution_matrices, camerapix)
+            return values, obsamps, line_fluxes
+
+        values, obsamps, line_fluxes = get_values(1.)
+        linemodel['value'] = values
+        linemodel.meta['obsamps'] = obsamps
+        linemodel.meta['line_fluxes'] = line_fluxes
+        model = emfit.bestfit(linemodel, redshift, wave, resolution_matrices, camerapix)
+
+        # the original inverse variance is zero in masked pixels but the
+        # inverse variance used in the fitting is interpolated
+        ivar = np.ones(npix)
+        oivar = np.ones(npix)
+        if maskline is not None:
+            linewave = restwave[emfit.line_map[maskline]]
+            nsig = (wave - linewave) / (linewave * self.SIGMA / C_LIGHT)
+            oivar[(nsig > masklimits[0]) & (nsig < masklimits[1])] = 0.
+
+        # Monte Carlo realizations with a 5% scatter in the amplitudes
+        scales = 1. + 0.05 * np.array([-1., 1., -1., 1.])
+        monte = [np.array(arr) for arr in zip(*[get_values(scale) for scale in scales])]
+        flux_monte = np.tile(model, (len(scales), 1))
+        nolines_monte = np.ones_like(flux_monte) * scales[:, np.newaxis] # continuum
+        results_monte = (*monte, flux_monte, nolines_monte)
+
+        fastfit = {}
+        emfit.populate_emtable(
+            fastfit, linemodel, model, wave, model, ivar, oivar, np.ones(npix),
+            redshift, resolution_matrices, camerapix, results_monte=results_monte)
+
+        return fastfit
+
+    def _check_model_columns(self, fastfit, reference, line):
+        for col in ('AMP', 'MODELAMP', 'SIGMA', 'FLUX', 'FLUX_IVAR', 'AMP_IVAR'):
+            assert reference[f'{line}_{col}'] > 0.
+            assert np.isclose(fastfit[f'{line}_{col}'], reference[f'{line}_{col}'])
+        assert np.isclose(fastfit[f'{line}_FLUX'] * np.sqrt(fastfit[f'{line}_FLUX_IVAR']), 20.)
+
+        # no pixel-level measurements
+        assert fastfit[f'{line}_NPIX'] == 0
+        for col in ('BOXFLUX', 'CONT', 'EW', 'CHI2'):
+            assert f'{line}_{col}' in reference
+            assert f'{line}_{col}' not in fastfit
+
+    def test_partly_masked_anchor_is_kept(self):
+        """A kinematic anchor with one side of its profile masked is not dropped."""
+        reference = self._populate()
+        fastfit = self._populate('halpha', (-0.3, 2.3))
+        self._check_model_columns(fastfit, reference, 'HALPHA')
+        # the neighboring, unmasked line is unaffected
+        assert np.isclose(fastfit['NII_6584_FLUX'], reference['NII_6584_FLUX'])
+        assert fastfit['NII_6584_NPIX'] > 0
+
+    def test_masked_core_is_dropped(self):
+        """A line with a free amplitude is dropped if nearly all its profile is masked."""
+        fastfit = self._populate('halpha', (-1.8, 1.8))
+        assert fastfit['HALPHA_NPIX'] == 0
+        for col in ('AMP', 'MODELAMP', 'FLUX', 'FLUX_IVAR', 'SIGMA'):
+            assert f'HALPHA_{col}' not in fastfit
+        assert fastfit['NII_6584_FLUX'] > 0.
+
+    def test_fully_tied_line_is_kept(self):
+        """A fully tied line is kept (with FLUX_IVAR) even if it is entirely masked."""
+        reference = self._populate()
+        fastfit = self._populate('nii_6548', (-3.5, 3.5))
+        self._check_model_columns(fastfit, reference, 'NII_6548')
+
+    def test_lightly_masked_line(self):
+        """Pixel-level measurements are reported below the masking threshold."""
+        fastfit = self._populate('halpha', (0., 1.))
+        assert fastfit['HALPHA_NPIX'] > 0
+        for col in ('FLUX', 'FLUX_IVAR', 'BOXFLUX', 'CONT', 'EW'):
+            assert fastfit[f'HALPHA_{col}'] > 0.

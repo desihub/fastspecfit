@@ -990,8 +990,17 @@ class EMFitTools(object):
                          emlinewave, emlineflux, emlineivar, oemlineivar,
                          specflux_nolines, redshift, resolution_matrices, camerapix,
                          results_monte=None, nminpix=7, nsigma=3., moment_nsigma=5.,
-                         limitsigma_narrow_default=75., limitsigma_broad_default=1200.):
-        """Populate the output table with per-line flux measurements and uncertainties."""
+                         limitsigma_narrow_default=75., limitsigma_broad_default=1200.,
+                         min_profile_frac=0.25):
+        """Populate the output table with per-line flux measurements and uncertainties.
+
+        If more than 30% of the pixels within ``nsigma`` of a line are masked,
+        its pixel-level measurements are not reported, and its model-derived
+        quantities are only reported if its parameters are all tied to other
+        lines or if at least ``min_profile_frac`` of its (intrinsic) profile
+        falls on unmasked pixels; otherwise, the line is dropped.
+
+        """
         from math import erf
         from fastspecfit.util import (centers2edges, sigmaclip, quantile,
                                       median, trapz)
@@ -1050,6 +1059,19 @@ class EMFitTools(object):
             borderindx = np.hstack((slo + np.where(oemlineivar_s[slo:elo] > 0.)[0],
                                     shi + np.where(oemlineivar_s[shi:ehi] > 0.)[0]))
             return borderindx
+
+
+        def get_profile_frac(linezwave, linesigma_ang_window):
+            """Compute the fraction of the integrated (Gaussian) line-profile which
+            falls on pixels which are not masked in the original spectrum.
+
+            """
+            lo, hi = get_boundaries(emlinewave_s,
+                                    linezwave - 5. * linesigma_ang_window,
+                                    linezwave + 5. * linesigma_ang_window)
+            good = lo + np.where(oemlineivar_s[lo:hi] > 0.)[0]
+            profile = np.exp(-0.5 * ((emlinewave_s[good] - linezwave) / linesigma_ang_window)**2)
+            return np.sum(profile * dwaves[good]) / (np.sqrt(2. * np.pi) * linesigma_ang_window)
 
 
         # Where the cameras overlap, we have to account for the
@@ -1232,16 +1254,27 @@ class EMFitTools(object):
             npix = len(patchindx)
             fastfit[f'{linename}_NPIX'] = npix
 
-            # If the local pixel window is too heavily masked, check whether all
-            # three parameters of this line are tied to a kinematic anchor.  For
-            # such fully-tied lines the model-derived quantities (AMP, VSHIFT,
-            # SIGMA, MODELAMP, FLUX) are still valid; only pixel-level measurements
-            # (BOXFLUX, CONT, CHI2, FLUX_IVAR) are unavailable.
+            # If the local pixel window is too heavily masked, the pixel-level
+            # measurements (BOXFLUX, CONT, EW, CHI2) are unavailable. However, the
+            # model-derived quantities (AMP, VSHIFT, SIGMA, MODELAMP, FLUX) are
+            # still valid if all three parameters of this line are tied to other
+            # lines, or if enough of the line-profile is unmasked to constrain
+            # its amplitude (e.g., if the line is itself a kinematic anchor).
             if npix == 0:
                 all_tied = (linemodel['tiedtoparam'][line_amp]    != -1 and
                             linemodel['tiedtoparam'][line_vshift] != -1 and
                             linemodel['tiedtoparam'][line_sigma]  != -1)
                 if all_tied:
+                    keep = True
+                elif np.abs(obsamps[line_amp]) > TINY:
+                    linezwave = restwave * (1. + linez)
+                    _, _, linesigma_ang_window = preprocess_linesigma(
+                        values[line_sigma], linezwave, isbroad, isbalmer)
+                    keep = get_profile_frac(linezwave, linesigma_ang_window) >= min_profile_frac
+                else:
+                    keep = False
+
+                if keep:
                     fastfit[f'{linename}_AMP']      = obsamps[line_amp]
                     fastfit[f'{linename}_VSHIFT']   = values[line_vshift]
                     fastfit[f'{linename}_SIGMA']    = values[line_sigma]
@@ -1257,6 +1290,14 @@ class EMFitTools(object):
                             fastfit[f'{linename}_VSHIFT_IVAR'] = vshift_ivar
                         if sigma_ivar < F32MAX:
                             fastfit[f'{linename}_SIGMA_IVAR']  = sigma_ivar
+                        if np.abs(obsamps[line_amp]) > TINY:
+                            flux_monte = [get_fluxes(vv, pp, oo, fl, lf, sfnl)[1] for vv, pp, oo, fl, lf, sfnl in
+                                          zip(values_monte, parameters_monte, obsamps_monte,
+                                              line_fluxes_monte, emlineflux_monte_s,
+                                              specflux_nolines_monte_s)]
+                            flux_ivar = var2ivar(np.var(flux_monte))
+                            if flux_ivar < F32MAX:
+                                fastfit[f'{linename}_FLUX_IVAR'] = flux_ivar
                 else:
                     obsamps[line_amp] = 0.
                     parameters[line_amp] = 0.
