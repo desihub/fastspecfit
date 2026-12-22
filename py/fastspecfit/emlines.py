@@ -2156,9 +2156,24 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     rchi2 /= np.sum(emlineivar > 0)  # dof??
     specphot['RCHI2'] = rchi2
 
+    # The models are zero in pixels with no resolution data (and the smooth
+    # continuum is also zero in pixels with no data), so fill in these gaps
+    # before building the output model spectra.
+    resgaps = np.hstack([res.gaps() for res in resolution_matrix])
+    datagaps = (specflux == 0.) & (emlineivar == 0.)
+    if np.any(resgaps):
+        emlineflux_model_best = EMFit.emlinemodel_bestfit(
+            fastfit, redshift, emlinewave,
+            tuple([res.interpolate_gaps() for res in resolution_matrix]), camerapix)
+
+    continuummodel_filled = continuummodel.copy()
+    smooth_continuum_filled = smooth_continuum.copy()
+    interpolate_masked_flux(emlinewave, continuummodel_filled, ~resgaps, camerapix)
+    interpolate_masked_flux(emlinewave, smooth_continuum_filled, ~(resgaps | datagaps), camerapix)
+
     # Build the output model spectra.
     wave_out, continuum_out, emlineflux_out, spectra_out = build_coadded_models(
-        data, emlinewave, emlineflux_model_best, continuummodel, smooth_continuum)
+        data, emlinewave, emlineflux_model_best, continuummodel_filled, smooth_continuum_filled)
 
     # Optionally synthesize photometry (excluding the smoothcontinuum!)
     if synthphot:
@@ -2169,7 +2184,10 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     if specphot['DN4000_IVAR'] > 0.:
         flux_out_nolines = data['coadd_flux'] - emlineflux_out
 
+        # use the inverse variance to ignore masked pixels (and for consistency
+        # with DN4000_OBS)
         dn4000_nolines, _ = Photometry.get_dn4000(wave_out, flux_out_nolines,
+                                                  flam_ivar=data['coadd_ivar'],
                                                   redshift=redshift, rest=False,
                                                   uniqueid=_uid(data))
         log.info(f'Dn(4000)={dn4000_nolines:.3f} in the emission-line subtracted spectrum.')
