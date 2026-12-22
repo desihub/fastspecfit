@@ -343,6 +343,16 @@ class TestAmplitudeConstraints:
         assert abs(factors['oiii_4959'] - 1. / 2.9643) < 1e-3
         assert abs(factors['oii_7330']  - 1. / 1.225)  < 1e-3
 
+    @pytest.mark.parametrize('filename', ['emline-constraints.yaml', 'emline-constraints-hii.yaml'])
+    def test_mgii_ratio_is_physical(self, filename):
+        import yaml
+        from importlib import resources
+        with open(resources.files('fastspecfit').joinpath('data', filename)) as fh:
+            ratios = yaml.safe_load(fh)['amplitude_constraints']['doublet_ratios']
+        bounds, = [r['bounds'] for r in ratios if r['param_name'] == 'mgii_doublet_ratio']
+        assert (bounds['min'], bounds['max']) == (1., 2.)
+
+
     def test_kinematic_priors(self, ec, line_table, tmp_path):
         import yaml
         from fastspecfit.emlines import EmlineConstraints, EMFitTools, ParamType

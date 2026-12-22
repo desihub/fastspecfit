@@ -82,7 +82,7 @@ amplitude_constraints:
     - line:       mgii_2796
       ref:        mgii_2803
       param_name: mgii_doublet_ratio
-      bounds:     {min: 0.0, max: 10.0}
+      bounds:     {min: 1.0, max: 2.0}  # optically thick, thin limits
       initial:    1.0
     - line:       nii_6548
       ref:        nii_6584
