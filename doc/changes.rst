@@ -11,7 +11,7 @@ README.
 ------------------
 
 * ``LINENAME_VSHIFT`` (and the ``vshift`` bounds) are now rest-frame
-  velocities [`#307`_].
+  velocities [`PR #307`_].
 
 
 .. _`PR #307`: https://github.com/desihub/fastspecfit/pull/307
