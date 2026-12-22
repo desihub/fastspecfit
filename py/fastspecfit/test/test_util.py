@@ -84,3 +84,71 @@ def test_stats():
         quantile(xx, np.asarray([10., 90.]))
 
     assert(np.isclose(median(xx), 17.))
+
+
+# ── MPPool ────────────────────────────────────────────────────────────────────
+
+# These functions must be at the module level so they can be pickled.
+_offset = 0
+
+def _pool_init(offset, fail=False):
+    global _offset
+    if fail:
+        raise ValueError('failed initialization')
+    _offset = offset
+
+
+def _pool_task(x, crash=False):
+    if crash:
+        os.abort() # simulate a segmentation fault
+    return x + _offset
+
+
+def _pool_callbacks(x):
+    """Create ctypes callbacks which return `x`, wait for the other workers to
+    do the same, then call them."""
+    import time, ctypes
+    callbacks = [ctypes.CFUNCTYPE(ctypes.c_int)(lambda: x) for _ in range(20)]
+    time.sleep(1.)
+    return [callback() for callback in callbacks]
+
+
+@pytest.mark.parametrize('nworkers', [1, 2])
+def test_mppool(nworkers):
+    from fastspecfit.util import MPPool
+    if nworkers == 1:
+        _pool_init(0) # no initializer is called without a pool
+    pool = MPPool(nworkers, initializer=_pool_init, init_argdict={'offset': 10})
+    offset = 0 if nworkers == 1 else 10
+    out = list(pool.starmap(_pool_task, [{'x': x} for x in range(20)]))
+    pool.close()
+    assert out == [x + offset for x in range(20)]
+
+
+def test_mppool_dead_worker():
+    """A dead worker raises an exception (not a hang), and the pool recovers."""
+    from concurrent.futures.process import BrokenProcessPool
+    from fastspecfit.util import MPPool
+    pool = MPPool(2, initializer=_pool_init, init_argdict={'offset': 10})
+    with pytest.raises(BrokenProcessPool):
+        pool.starmap(_pool_task, [{'x': x, 'crash': x == 3} for x in range(6)])
+    assert pool.starmap(_pool_task, [{'x': 1}, {'x': 2}]) == [11, 12]
+    pool.close()
+
+
+def test_mppool_failed_initializer():
+    from concurrent.futures.process import BrokenProcessPool
+    from fastspecfit.util import MPPool
+    pool = MPPool(2, initializer=_pool_init, init_argdict={'offset': 0, 'fail': True})
+    with pytest.raises(BrokenProcessPool):
+        pool.starmap(_pool_task, [{'x': 1}, {'x': 2}])
+    pool.close()
+
+
+def test_mppool_ctypes_callbacks():
+    """Workers must not share (and so corrupt) the memory used for callbacks."""
+    from fastspecfit.util import MPPool
+    pool = MPPool(3)
+    out = pool.starmap(_pool_callbacks, [{'x': x} for x in range(3)])
+    pool.close()
+    assert out == [[x] * 20 for x in range(3)]

@@ -8,14 +8,13 @@ MPI tools.
 import os, time
 import numpy as np
 from glob import glob
-import multiprocessing
 from concurrent.futures import ThreadPoolExecutor
 import fitsio
 from astropy.table import Table, vstack
 
 from fastspecfit.io import get_qa_filename
 from fastspecfit.logger import log
-from fastspecfit.util import SMOOTH_KNOT_SPACING, fsftime
+from fastspecfit.util import SMOOTH_KNOT_SPACING, fsftime, spawn_executor
 
 
 def _get_ntargets_one(args):
@@ -428,8 +427,8 @@ def plan(comm=None, specprod=None, specprod_dir=None, coadd_type='healpix',
                     ntargets = np.hstack(ntargets)
         else:
             if mp > 1:
-                with multiprocessing.Pool(mp) as P:
-                    ntargets = P.map(_get_ntargets_one, ntargs)
+                with spawn_executor(mp) as P:
+                    ntargets = list(P.map(_get_ntargets_one, ntargs, chunksize=max(len(ntargs) // (4 * mp), 1)))
             else:
                 ntargets = [get_ntargets_one(*_ntargs) for _ntargs in ntargs]
             ntargets = np.array(ntargets)
@@ -524,10 +523,9 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
 
     mpargs = [[outfile, fastphot] for outfile in outfiles]
     if mp > 1:
-        # same chunksize as Pool.map
         chunksize = max(nfiles // (4 * mp), 1)
-        with multiprocessing.Pool(mp) as P:
-            out = _read_all(P.imap(_read_to_merge_one, mpargs, chunksize=chunksize))
+        with spawn_executor(mp) as P:
+            out = _read_all(P.map(_read_to_merge_one, mpargs, chunksize=chunksize))
     else:
         out = _read_all(read_to_merge_one(*mparg) for mparg in mpargs)
     out = list(zip(*out))

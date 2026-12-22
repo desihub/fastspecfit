@@ -2166,10 +2166,6 @@ def fastqa(args=None, comm=None):
 
     # if multiprocessing, create a pool of worker processes
     # and initialize single-copy objects in each worker
-    if args.mp > 1 and not 'NERSC_HOST' in os.environ:
-        import multiprocessing
-        multiprocessing.set_start_method('fork')
-
     mp_pool = MPPool(args.mp,
                      initializer=_qa_worker_init,
                      init_argdict=dict(cutout_unreachable=_cutout_unreachable, **init_sc_args))
