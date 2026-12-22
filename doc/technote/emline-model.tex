@@ -654,9 +654,11 @@ two levels of granularity, both defined in \texttt{data/emline-constraints.yaml}
 \begin{itemize}
 \item \textbf{Per kinematic group}: each group carries \texttt{free\_vshift} and
   \texttt{free\_sigma} boolean flags.  When a flag is \texttt{true}, the corresponding
-  parameter type ($\Delta v$ or $s$) is freed for every member of that group in the
-  relaxed model, with one exception: lines that belong to any amplitude-constrained
-  doublet pair (Section~\ref{ssec:amp_constraints}) are never freed kinematically,
+  parameter type ($\Delta v$ or $s$) is freed in the relaxed model for every member of
+  that group which is detected with $S/N>5$ in the primary fit (based on the amplitude
+  uncertainty at fixed kinematics); undetected lines would only fit the noise and dilute
+  the significance of any real improvement.  In addition, lines that belong to any
+  amplitude-constrained doublet pair (Section~\ref{ssec:amp_constraints}) are never freed kinematically,
   because releasing them individually would allow transitions originating from the same
   upper level to acquire different velocity shifts or line widths.  Groups with both
   flags \texttt{false} are not relaxed.
@@ -693,9 +695,11 @@ for narrow-line groups, and $\delta_v = 500$\,km\,s$^{-1}$ and
 $\delta_s = 1{,}000$\,km\,s$^{-1}$ for broad-line groups.
 
 \paragraph{Adoption.}
-The relaxed solution is adopted only if the global $\chi^2$ improvement exceeds the
-number of additional free parameters (\texttt{chi2\_improves}); otherwise the primary
-result is retained.  The adoption decision is a single global comparison rather than
+The relaxed solution is adopted only if the decrease in the global $\chi^2$ is
+significant (\texttt{chi2\_improves}); otherwise the primary result is retained.
+Specifically, we require the probability that noise alone would produce a larger
+decrease, given a $\chi^2$ distribution with as many degrees of freedom as there are
+additional free parameters, to be less than 1\%.  The adoption decision is a single global comparison rather than
 per-group, because the total $\chi^2$ is not decomposable by kinematic group when line
 profiles overlap spectrally.  Monte Carlo realizations use the structure of whichever
 model was adopted for the nominal fit and do not independently re-evaluate the adoption

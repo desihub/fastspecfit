@@ -482,3 +482,58 @@ class TestSynthphotSpectrum:
             assert full[f'FLUX_SYNTH_{band}'] > full[f'FLUX_SYNTH_SPECMODEL_{band}'] > 0.
             for col in (f'FLUX_SYNTH_{band}', f'FLUX_SYNTH_SPECMODEL_{band}'):
                 assert np.isclose(gappy[col], full[col])
+
+
+# ── chi2_improves ─────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('ndof', [1, 5, 15])
+def test_chi2_improves(ndof):
+    """Noise alone passes the test 1% of the time."""
+    from scipy.stats import chi2
+    from fastspecfit.emlines import chi2_improves
+    threshold = chi2.isf(0.01, ndof)
+    assert chi2_improves(threshold + 0.01, ndof)
+    assert not chi2_improves(threshold - 0.01, ndof)
+    assert not chi2_improves(ndof + 1., ndof)
+
+
+def test_chi2_improves_no_new_parameters():
+    from fastspecfit.emlines import chi2_improves
+    assert not chi2_improves(100., 0)
+
+
+# ── EMFitTools.line_snr ───────────────────────────────────────────────────────
+
+def test_line_snr():
+    """S/N matches that of each line's own model, with the sign of the amplitude."""
+    from fastspecfit.resolution import Resolution
+
+    emfit = _make_emfit()
+    wave = np.arange(3600., 7000., 0.8)
+    emfit.compute_inrange_lines(0., wavelims=(wave[0], wave[-1]))
+    args = (0., wave)
+    res = ((Resolution(np.ones((1, len(wave)))),), np.array([[0, len(wave)]]))
+    ivar = np.linspace(1., 4., len(wave))
+    ivar[::7] = 0.
+
+    def _linemodel(**amps):
+        params = emfit.line_table['params'].value
+        values = np.zeros(len(emfit.param_table))
+        values[params[:, 2]] = 150.
+        for line, amp in amps.items():
+            values[params[emfit.line_map[line], 0]] = amp
+        return Table({'value': values})
+
+    # the "amplitude" of oii_3726 is its ratio with respect to oii_3729
+    amps = {'halpha': 2., 'hbeta': -1., 'oii_3729': 3., 'oii_3726': 0.7}
+    snr = emfit.line_snr(_linemodel(**amps), *args, ivar, *res)
+
+    for line in ('halpha', 'hbeta', 'oii_3729'):
+        model = emfit.bestfit(_linemodel(**{line: amps[line]}), *args, *res)
+        expected = np.sign(amps[line]) * np.sqrt(np.sum(ivar * model**2))
+        assert np.isclose(snr[emfit.line_map[line]], expected)
+    model = (emfit.bestfit(_linemodel(oii_3729=3., oii_3726=0.7), *args, *res) -
+             emfit.bestfit(_linemodel(oii_3729=3.), *args, *res))
+    assert np.isclose(snr[emfit.line_map['oii_3726']], np.sqrt(np.sum(ivar * model**2)))
+    assert snr[emfit.line_map['oiii_5007']] == 0. # zero amplitude
+    assert snr[emfit.line_map['siii_9532']] == 0. # out of range

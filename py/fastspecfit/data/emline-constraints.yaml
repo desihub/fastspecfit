@@ -24,7 +24,9 @@
 #   - bounds.sigma.min >= 0; bounds.sigma.min < bounds.sigma.max.
 #   - bounds.vshift.min < bounds.vshift.max.
 #   - Every kinematic group (global and profile-level) must contain a final_pass block.
-#   - profiles.<name>.final_pass.adopt_if in {always, chi2_improves}.
+#   - profiles.<name>.final_pass.adopt_if in {always, chi2_improves}, where
+#     chi2_improves requires a decrease in chi2 which noise alone would produce
+#     less than 1% of the time, given the number of additional free parameters.
 #   - Every profile must contain a final_pass block with all required keys.
 
 
@@ -178,15 +180,16 @@ global:
 #   final_pass      [mapping] : per-group relaxation policy (see below)
 #
 # Per-group final_pass fields:
-#   free_vshift     [bool]    : release vshift ties for all members in the final pass
-#   free_sigma      [bool]    : release sigma ties for all members in the final pass
+#   free_vshift     [bool]    : release vshift ties for all well-detected (S/N>5)
+#                                   members in the final pass
+#   free_sigma      [bool]    : same, for sigma
 #   delta_vshift_max [float|null] : max deviation of every free vshift in the group
 #                                   (anchor included, and even when free_vshift is
 #                                   false) from its warm-start value in the final
 #                                   pass; null = no tightening
 #   delta_sigma_max  [float|null] : same, for sigma
 #
-# Amplitude bounds (min: 0, max: data-derived) are set in _initial_guesses_and_bounds
+# Amplitude bounds (data-derived; see also allow_negative) are set in _initial_guesses_and_bounds
 # and are not specified here.
 
 profiles:
