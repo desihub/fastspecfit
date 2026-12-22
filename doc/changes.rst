@@ -7,7 +7,12 @@ README.
 
 .. _`versioning policy`: https://github.com/desihub/fastspecfit#versioning
 
-3.7.1 (unreleased)
+4.0.0 (unreleased)
+------------------
+
+*
+
+3.8.0 (2026-12-22)
 ------------------
 
 * Fix ``--mp`` runs which could hang forever at NERSC, and raise an
