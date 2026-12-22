@@ -115,6 +115,18 @@ def test_chi2(problem, seed, allow_negative):
     assert chi2 < 2. * fit.cost + 0.1
 
 
+def test_undetected_line_is_unbiased(problem):
+    """Only signed amplitudes average to zero for lines which are not there."""
+    truth = np.array([20., 0., 1., 50., 100.]) # strong line 0 sets the kinematics
+    mean, err = {}, {}
+    for allow_negative in (False, True):
+        amps = np.array([problem(truth, noise=0.5, seed=seed, allow_negative=allow_negative)[0]
+                         .solve(_initials())[0][2] for seed in range(200)])
+        mean[allow_negative], err[allow_negative] = np.mean(amps), np.std(amps) / np.sqrt(len(amps))
+    assert abs(mean[True]) < 3. * err[True]
+    assert mean[False] > 5. * err[False]
+
+
 def test_continuum_patches(problem):
     patches = Table({'endpts': [[100, 400], [800, 1200]], 'pivotwave': [4100., 5500.],
                      'slope_bounds': [[-1e2, 1e2]]*2, 'intercept_bounds': [[-1e5, 1e5]]*2})

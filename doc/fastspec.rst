@@ -519,6 +519,17 @@ Data: FITS image [int32, 7781x3,338]
        lines near their initial values, so these quantities (and their
        inverse variances) are only meaningful for well-detected lines. The
        widths of the priors are set in ``emline-constraints.yaml``.
+       Line amplitudes, fluxes, and equivalent widths can be negative, so those
+       of undetected lines scatter around zero and can be averaged without
+       bias; do not take their logarithm without a signal-to-noise ratio cut. A
+       significantly negative line usually indicates absorption or a problem
+       with the continuum model, and can also affect the fluxes of nearby,
+       blended lines (e.g., the broad UV lines of QSOs). The two lines of a
+       doublet with a fitted amplitude ratio (e.g., [OII] 3726,29) always have
+       the same sign. In catalogs generated with ``FastSpecFit`` versions
+       earlier than ``4.0.0``, the amplitudes cannot be negative, and the
+       uncertainties of faint lines are underestimated. To require non-negative
+       amplitudes, set ``allow_negative: false`` in the constraints file.
 
 .. [7] `LINENAME2` represents the following emission lines: CIV_1549, MGII_2800
        (using the mean wavelength of the doublet), HBETA, and OIII_5007.

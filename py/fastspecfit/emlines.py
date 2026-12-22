@@ -13,6 +13,7 @@ from enum import IntEnum
 from itertools import chain
 
 from astropy.table import Table
+from scipy.special import chdtri
 
 from fastspecfit.logger import log
 from fastspecfit.photometry import Photometry
@@ -71,8 +72,8 @@ class EmlineConstraints:
         self.amplitude_fixed = _getlist(ac, 'fixed')
         self.doublet_ratios  = _getlist(ac, 'doublet_ratios')
 
-        # optionally allow all line amplitudes to go negative
-        allow_negative = ac.get('allow_negative', False)
+        # allow all line amplitudes to go negative, unless told otherwise
+        allow_negative = ac.get('allow_negative', True)
         if not isinstance(allow_negative, bool):
             errmsg = f'amplitude_constraints.allow_negative must be true or false, not {allow_negative!r}.'
             log.critical(errmsg)
@@ -983,6 +984,29 @@ class EMFitTools(object):
         return emlineflux_best
 
 
+    def line_snr(self, linemodel, redshift, emlinewave, emlineivar,
+                 resolution_matrix, camerapix):
+        """Return the (signed) S/N of every line amplitude at fixed kinematics.
+
+        Covariances with neighboring lines are neglected; lines which are out of
+        range or fully masked have zero S/N.
+
+        """
+        line_parameters = linemodel['value'].value.copy()
+        # convert doublet ratios to amplitudes
+        line_parameters[self.doublet_idx] *= line_parameters[self.doublet_src]
+
+        lines = EMLine_MultiLines(line_parameters, emlinewave, redshift,
+                                  self.line_table['restwave'].value,
+                                  resolution_matrix, camerapix)
+        snr = np.zeros(len(self.line_table))
+        for iline in np.where(self.line_in_range)[0]:
+            (s, e), model = lines.getLine(iline)
+            snr[iline] = np.sqrt(np.sum(emlineivar[s:e] * model**2))
+
+        return snr * np.sign(line_parameters[self.line_table['params'].value[:, ParamType.AMPLITUDE]])
+
+
     def emlinemodel_bestfit(self, fastfit, redshift, emlinewave, resolution_matrix,
                             camerapix, snrcut=None):
         """Construct the best-fitting emission-line model
@@ -1760,6 +1784,27 @@ def interpolate_masked_flux(wave, flux, good, camerapix):
             flux[ss:ee] = 0. # fully masked camera
 
 
+def chi2_improves(delta_chi2, delta_ndof, pvalue=0.01):
+    """Test whether additional free parameters significantly improve chi2.
+
+    Parameters
+    ----------
+    delta_chi2 : float
+        Decrease in (total, not reduced) chi-squared.
+    delta_ndof : int
+        Number of additional free parameters.
+    pvalue : float, optional
+        Probability that noise alone would give a larger ``delta_chi2``. Note
+        that ``delta_chi2 > delta_ndof`` corresponds to a ``pvalue`` of just 0.3-0.5.
+
+    Returns
+    -------
+    bool
+
+    """
+    return bool(delta_ndof > 0 and delta_chi2 > chdtri(delta_ndof, pvalue))
+
+
 def linefit(EMFit, linemodel, initial_guesses, param_bounds,
             emlinewave, emlineflux, emlineivar, weights, redshift,
             resolution_matrix, camerapix, prior_mean=None, ftol=1e-6, xtol=1e-4):
@@ -1803,8 +1848,8 @@ def linefit(EMFit, linemodel, initial_guesses, param_bounds,
 
 def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                    phot, emline_table, constraints, minsnr_balmer_broad=2.5,
-                   minsigma_balmer_broad=250., continuummodel_monte=None,
-                   smooth_continuum_monte=None, specflux_monte=None,
+                   minsigma_balmer_broad=250., minsnr_relax=5.,
+                   continuummodel_monte=None, smooth_continuum_monte=None, specflux_monte=None,
                    synthphot=True, broadlinefit=True,
                    debug_plots=False):
     """Fit emission lines in a continuum-subtracted DESI spectrum.
@@ -1835,6 +1880,9 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     minsigma_balmer_broad : float, optional
         Minimum velocity width [km/s] required for a broad Balmer component.
         Defaults to 250.
+    minsnr_relax : float, optional
+        Minimum S/N required to relax the kinematic ties of a line in the final
+        pass. Defaults to 5.
     continuummodel_monte : :class:`numpy.ndarray` or None, optional
         Monte Carlo realizations of the continuum model, shape
         ``(nmonte, nbins)``. Defaults to ``None``.
@@ -1996,6 +2044,10 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     if fp['enabled']:
         t0 = time.time()
         linemodel_relax = linemodel_pref.copy()
+        # Only free well-detected lines; the rest just fit the noise and dilute
+        # the significance of any real improvement.
+        linesnr = EMFit.line_snr(linemodel_pref, redshift, emlinewave, emlineivar,
+                                 resolution_matrix, camerapix)
         nfreed = 0
         for i in range(len(linemodel_relax)):
             if linemodel_relax['fixed'][i] or linemodel_relax['tiedtoparam'][i] == -1:
@@ -2003,8 +2055,9 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
             gfp = constraints.group_final_pass.get(linemodel_relax['group_name'][i])
             if gfp is None:
                 continue
-            line_name = EMFit.line_table['name'][EMFit.param_table['line'][i]]
-            if line_name in gfp['locked_members']:
+            iline = EMFit.param_table['line'][i]
+            if (EMFit.line_table['name'][iline] in gfp['locked_members'] or
+                    linesnr[iline] < minsnr_relax):
                 continue
             param_type = EMFit.param_table['type'][i]
             if ((param_type == ParamType.VSHIFT and gfp['free_vshift']) or
@@ -2082,7 +2135,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                 ndof_relax = nbins - nfree_relax
                 delta_kinechi2 = chi2_pref * ndof_pref - chi2_relax * ndof_relax
                 delta_kinendof = ndof_pref - ndof_relax
-                adopt_relax = (delta_kinendof > 0 and delta_kinechi2 > delta_kinendof)
+                adopt_relax = chi2_improves(delta_kinechi2, delta_kinendof)
 
             if adopt_relax:
                 linemodel_pref        = linemodel_relax
@@ -2092,7 +2145,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                 prior_mean            = prior_mean_relax
                 if fp['adopt_if'] == 'chi2_improves':
                     log.info(f'Adopting relaxed kinematic model ({profile_name}): '
-                             f'delta-chi2={delta_kinechi2:.1f} > delta-ndof={delta_kinendof:.0f}')
+                             f'delta-chi2={delta_kinechi2:.1f} is significant for delta-ndof={delta_kinendof:.0f}')
                 else:
                     log.info(f'Adopting relaxed kinematic model ({profile_name}): adopt_if=always')
             else:
@@ -2102,7 +2155,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                                   f'no additional free parameters (delta-ndof={delta_kinendof:.0f})')
                     else:
                         log.debug(f'Dropping relaxed kinematic model ({profile_name}): '
-                                  f'delta-chi2={delta_kinechi2:.1f} < delta-ndof={delta_kinendof:.0f}')
+                                  f'delta-chi2={delta_kinechi2:.1f} is not significant for delta-ndof={delta_kinendof:.0f}')
             log.debug(fsftime('linefit_final_pass', time.time()-t0,
                               context=f'targetid={data["uniqueid"]}, profile={profile_name}, '
                                       f'nfreed={nfreed}'))

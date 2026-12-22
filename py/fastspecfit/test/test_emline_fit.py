@@ -416,3 +416,17 @@ class TestSignedAmplitudes:
         _, data_pos = EMLine_MultiLines(params_pos, *args).getLine(0)
         _, data_neg = EMLine_MultiLines(params_neg, *args).getLine(0)
         assert np.allclose(data_neg, -data_pos)
+
+    def test_build_model(self, flux_grid, single_line):
+        """The total model spectrum includes negative lines."""
+        from fastspecfit.resolution import Resolution
+        from fastspecfit.emline_fit import EMLine_build_model
+
+        nbin = flux_grid['nbin']
+        line_wavelengths, params = _line_arrays(single_line)
+        args = (line_wavelengths, np.exp(flux_grid['log_centers']),
+                (Resolution(np.ones((1, nbin))),), np.array([[0, nbin]]))
+        model = EMLine_build_model(single_line['redshift'], params, *args)
+        params[0] *= -1.
+        assert np.max(model) > 0.
+        assert np.allclose(EMLine_build_model(single_line['redshift'], params, *args), -model)

@@ -10,18 +10,21 @@ README.
 4.0.0 (unreleased)
 ------------------
 
-* ``LINENAME_VSHIFT`` (and the ``vshift`` bounds) are now rest-frame
-  velocities [`PR #307`_].
-* Move the web-app to `moustakas/fastspecfit-webapp`_ [`PR #313`_].
-* Faster and better-converged emission-line fitting, with weak priors on the
-  line kinematics; limit the MgII doublet ratio to 1-2 [`PR #316`_].
+* Allow emission lines to be negative by default, and only adopt the final
+  line-fitting pass if it significantly improves the fit [`PR #319`_].
 * Much faster velocity dispersion solver; estimate ``VDISP_IVAR`` using
   percentiles; fix the velocity dispersion used in the QA [`PR #318`_].
+* Faster and better-converged emission-line fitting, with weak priors on the
+  line kinematics; limit the MgII doublet ratio to 1-2 [`PR #316`_].
+* Move the web-app to `moustakas/fastspecfit-webapp`_ [`PR #313`_].
+* ``LINENAME_VSHIFT`` (and the ``vshift`` bounds) are now rest-frame
+  velocities [`PR #307`_].
 
 .. _`PR #307`: https://github.com/desihub/fastspecfit/pull/307
 .. _`PR #313`: https://github.com/desihub/fastspecfit/pull/313
 .. _`PR #316`: https://github.com/desihub/fastspecfit/pull/316
 .. _`PR #318`: https://github.com/desihub/fastspecfit/pull/318
+.. _`PR #319`: https://github.com/desihub/fastspecfit/pull/319
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)

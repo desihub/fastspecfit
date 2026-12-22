@@ -384,8 +384,22 @@ class TestAmplitudeConstraints:
             with pytest.raises(ValueError, match='prior'):
                 EmlineConstraints(_write(bad))
 
-    def test_allow_negative_default_false(self, ec):
-        assert ec.allow_negative is False
+    @pytest.mark.parametrize('constraints_file', ['emline-constraints.yaml', 'emline-constraints-hii.yaml'])
+    def test_allow_negative_default(self, constraints_file, tmp_path):
+        """Signed amplitudes are the default, even if the key is missing."""
+        import yaml
+        from importlib import resources
+        from fastspecfit.emlines import EmlineConstraints
+        bundled = str(resources.files('fastspecfit').joinpath(f'data/{constraints_file}'))
+        assert EmlineConstraints(bundled).allow_negative is True
+
+        with open(bundled) as fh:
+            raw = yaml.safe_load(fh)
+        del raw['amplitude_constraints']['allow_negative']
+        outfile = str(tmp_path / constraints_file)
+        with open(outfile, 'w') as fh:
+            yaml.safe_dump(raw, fh)
+        assert EmlineConstraints(outfile).allow_negative is True
 
     @staticmethod
     def _write_allow_negative(ec, tmp_path, value):
@@ -398,20 +412,21 @@ class TestAmplitudeConstraints:
             yaml.safe_dump(raw, fh)
         return outfile
 
-    def test_allow_negative_true(self, ec, line_table, tmp_path):
+    @pytest.mark.parametrize('allow_negative', [True, False])
+    def test_allow_negative_bounds(self, ec, line_table, tmp_path, allow_negative):
         from fastspecfit.emlines import EmlineConstraints, EMFitTools, ParamType
-        outfile = self._write_allow_negative(ec, tmp_path, True)
+        outfile = self._write_allow_negative(ec, tmp_path, allow_negative)
         ec2 = EmlineConstraints(constraints_file=outfile, line_table=line_table)
-        assert ec2.allow_negative is True
+        assert ec2.allow_negative is allow_negative
 
         # every amplitude lower bound (excluding the doublet ratios, which
-        # keep their own bounds) is now negative and symmetric about zero
+        # keep their own bounds) is either zero or symmetric about zero
         emfit2 = EMFitTools(line_table, ec2)
         _, bounds = emfit2._initial_guesses_and_bounds({}, np.zeros(10))
         amp_idx = emfit2.line_table['params'][:, ParamType.AMPLITUDE]
         amp_idx = np.setdiff1d(amp_idx, emfit2.doublet_idx)
-        assert np.all(bounds[amp_idx, 0] < 0.)
-        assert np.all(bounds[amp_idx, 0] == -bounds[amp_idx, 1])
+        assert np.all(bounds[amp_idx, 1] > 0.)
+        assert np.all(bounds[amp_idx, 0] == (-bounds[amp_idx, 1] if allow_negative else 0.))
 
     def test_allow_negative_not_bool_raises(self, ec, tmp_path):
         from fastspecfit.emlines import EmlineConstraints
