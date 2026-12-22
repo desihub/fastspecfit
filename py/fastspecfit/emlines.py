@@ -1795,7 +1795,7 @@ def chi2_improves(delta_chi2, delta_ndof, pvalue=0.01):
         Number of additional free parameters.
     pvalue : float, optional
         Probability that noise alone would give a larger ``delta_chi2``. Note
-        that ``delta_chi2 > delta_ndof`` corresponds to just ``pvalue``~0.3-0.5.
+        that ``delta_chi2 > delta_ndof`` corresponds to a ``pvalue`` of just 0.3-0.5.
 
     Returns
     -------
