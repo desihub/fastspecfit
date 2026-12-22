@@ -532,9 +532,8 @@ Data: FITS image [int32, 7781x3,338]
        The n-sigma flux limit of an undetected line is
        n/sqrt(LINENAME_FLUX_IVAR), which replaces the LINENAME_FLUX_LIMIT column
        in catalogs generated with versions earlier than ``4.0.0``. These
-       uncertainties can be too small for undetected lines with poorly
-       constrained kinematics, i.e., if there are no strong lines in the same
-       kinematic group. For a line which was not fitted (e.g., a broad Balmer line
+       uncertainties do not include systematic errors in the continuum model.
+       For a line which was not fitted (e.g., a broad Balmer line
        in an object without broad lines), or to assume a different line width, use
        ``fastspecfit.emlines.line_flux_error``.
 

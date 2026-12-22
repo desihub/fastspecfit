@@ -10,6 +10,8 @@ README.
 4.0.0 (unreleased)
 ------------------
 
+* Remove the ``LINENAME_FLUX_LIMIT`` columns and add a public function,
+  ``fastspecfit.emlines.line_flux_error`` [`PR #320`_].
 * Allow emission lines to be negative by default, and only adopt the final
   line-fitting pass if it significantly improves the fit [`PR #319`_].
 * Much faster velocity dispersion solver; estimate ``VDISP_IVAR`` using
@@ -25,6 +27,7 @@ README.
 .. _`PR #316`: https://github.com/desihub/fastspecfit/pull/316
 .. _`PR #318`: https://github.com/desihub/fastspecfit/pull/318
 .. _`PR #319`: https://github.com/desihub/fastspecfit/pull/319
+.. _`PR #320`: https://github.com/desihub/fastspecfit/pull/320
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)
