@@ -406,14 +406,17 @@ the functions described here.
 \paragraph{Output for heavily masked lines.}
 When more than 30\% of the pixels in the original inverse-variance spectrum within
 a line's spectral window are masked, the pixel-level measurements (BOXFLUX, CONT,
-CHI2) cannot be computed reliably.  For lines whose amplitude, $\Delta v$, and $s$
-are all tied to a kinematic anchor, however, the model-derived quantities (AMP,
+EW, CHI2) cannot be computed reliably and are set to zero.  For lines whose amplitude, $\Delta v$, and $s$
+are all tied to other lines, however, the model-derived quantities (AMP,
 VSHIFT, SIGMA, MODELAMP, and the analytic flux $\Phi = \sqrt{2\pi}\,A\,\lstar\,s/\C$;
-equation~\ref{eq:flux_phys}) are still valid and are reported with the pixel-level
-fields set to zero.  This primarily benefits the fixed-ratio doublet members such as
+equation~\ref{eq:flux_phys}) and their Monte Carlo uncertainties are still valid and
+are reported.  This primarily benefits the fixed-ratio doublet members such as
 [O\,\textsc{iii}]~$\lambda$4959, [N\,\textsc{ii}]~$\lambda$6548, and
 [O\,\textsc{ii}]~$\lambda$7330 (Table~\ref{tab:amp_constraints}), whose parameters
-are fully determined by their bright reference lines.
+are fully determined by their bright reference lines.  The model-derived quantities are
+also reported for any other line (e.g., a kinematic anchor like H$\alpha$) if at least
+25\% of its integrated intrinsic profile falls on unmasked pixels; otherwise, the line is
+dropped and all its measurements are set to zero.
 
 
 \section{Kinematic Groups and Parameter Constraints}

@@ -243,10 +243,10 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
                  f'{data["uniqueid"]}, seed {seed}, z={data["redshift"]:.6f}].')
 
     if fitstack:
-        one_stacked_spectrum(data, meta, synthphot=True, debug_plots=debug_plots)
+        one_stacked_spectrum(data, meta, debug_plots=debug_plots)
     else:
         one_spectrum(data, meta, uncertainty_floor=uncertainty_floor, fastphot=fastphot,
-                     synthphot=True, debug_plots=debug_plots)
+                     debug_plots=debug_plots)
 
     # Copy parsed photometry from the 'data' dictionary to the 'meta' table.
     if not fitstack:

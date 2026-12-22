@@ -10,6 +10,9 @@ README.
 3.7.1 (unreleased)
 ------------------
 
+* Fix systematic errors in the emission-line measurements, model
+  spectra, synthesized photometry, and ``DN4000`` due to masked pixels
+  [`PR #311`_].
 * Miscellaneous bug fixes [`PR #309`_]:
 
   * Compute ``AGE`` as a light-weighted (at rest-frame 5500 Angstrom) age, as
@@ -20,6 +23,7 @@ README.
   * Add unit tests for merging catalogs.
 
 .. _`PR #309`: https://github.com/desihub/fastspecfit/pull/309
+.. _`PR #311`: https://github.com/desihub/fastspecfit/pull/311
 
 3.7.0 (2026-12-13)
 ------------------
