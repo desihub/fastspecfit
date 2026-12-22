@@ -24,7 +24,7 @@
 \title{FastSpecFit Continuum Model}
 \author{John Moustakas%
   \thanks{Continuum-model derivations and implementation assisted by
-    Claude Code (Claude Sonnet 4.6, Anthropic).}}
+    Claude Code (Claude Sonnet 4.6, Opus 5.5, and Opus 5.6; Anthropic).}}
 \date{\today}
 
 
@@ -49,8 +49,8 @@ The topics covered are: (i)~the stellar population synthesis (SPS) template
 library and how it is constructed; (ii)~the dust attenuation and emission
 models; (iii)~the redshift, IGM, and flux-scaling factors applied to the
 templates; (iv)~velocity-dispersion broadening; (v)~photometric and
-spectroscopic synthesis; (vi)~the fitting algorithms, including the variable
-projection approach used in the primary fits; and (vii)~the nonparametric
+spectroscopic synthesis; (vi)~the fitting algorithms, all of which are based
+on variable projection; and (vii)~the nonparametric
 smooth continuum correction, Monte Carlo uncertainty estimation, and physical
 output quantities.
 
@@ -179,7 +179,8 @@ observed flux density is related to the rest-frame template by
   \flam^{\mathrm{obs}}(\lambda)
   \;=\;
   \Tigm(\lambda,z)\,
-  \frac{\mathcal{F}_0\,\mathcal{M}_0}{4\pi (3.086\times10^{24}\,\DL)^2}
+  \mathcal{F}_0\,\mathcal{M}_0
+  \left(\frac{10\,\mathrm{pc}}{10^6\,\DL}\right)^{\!2}
   \,\frac{\Flam^{\mathrm{tot}}(\lambda/(1+z))}{1+z},
   \label{eq:zfactor}
 \end{equation}
@@ -188,13 +189,15 @@ the Inoue et al.\ (2014) model (Ly$\alpha$ forest and Lyman-limit systems),
 $\mathcal{F}_0 = 10^{17}$ is the flux normalization factor
 (converting erg\,s$^{-1}$\,cm$^{-2}$\,\AA$^{-1}$ to the internal units
 $10^{-17}$\,erg\,s$^{-1}$\,cm$^{-2}$\,\AA$^{-1}$), and
-$\mathcal{M}_0 = 10^{10}\,\Msun$ is the mass normalization.
+$\mathcal{M}_0 = 10^{10}\,\Msun$ is the mass normalization.  The distance
+factor is relative to 10\,pc because the templates are normalized to that
+distance (Section~\ref{ssec:build}).
 
 In practice these factors are combined into a single array,
 \begin{equation}
   Z_i \;=\; \Tigm(\lambda_i,z)\,
-            \frac{\mathcal{F}_0\,\mathcal{M}_0}
-                 {4\pi(3.086\times10^{24}\,\DL)^2\,(1+z)},
+            \frac{\mathcal{F}_0\,\mathcal{M}_0}{1+z}
+            \left(\frac{10\,\mathrm{pc}}{10^6\,\DL}\right)^{\!2},
   \label{eq:zfactors}
 \end{equation}
 evaluated once at object initialization and cached as \texttt{zfactors}.
@@ -215,50 +218,65 @@ corresponds to a kernel of fixed width
   \sigma_{\mathrm{pix}} \;=\; \vdisp / \Delta v,
   \label{eq:sigma_pix}
 \end{equation}
-where $\Delta v = 25$\,km\,s$^{-1}$ is the pixel size.  Convolution is
-performed via FFT over the 2750--9100\,\AA\ subrange; outside this range the
-native (coarser) IR pixels are retained unchanged.
+where $\Delta v = 25$\,km\,s$^{-1}$ is the pixel size.  The convolution is
+performed over the 2750--9100\,\AA\ subrange, which is padded with the
+spectrum just outside it so that the edges are not affected; outside this
+range the native (coarser) pixels are retained unchanged.
 
-\subsection{Pre-computed FFT cache}
-\label{ssec:cache}
-
-To avoid repeated FFT computation during fitting, the code pre-computes and
-caches the Fourier transforms of all templates at velocities up to
-$\vdisp^{\mathrm{max}} = 500$\,km\,s$^{-1}$.  Convolution at a requested
-$\vdisp \leq \vdisp^{\mathrm{max}}$ then requires only a single inverse FFT
-of the product of the cached template transform and the (analytic) Gaussian
-transfer function.  For $\vdisp > \vdisp^{\mathrm{max}}$ the convolution is
-performed directly in pixel space.
+\paragraph{Resolution of the templates.}
+Throughout this note, $\vdisp$ is the width of the convolution \emph{kernel}.
+The templates have a finite resolution, $\sigma_{\mathrm{C3K}} \approx
+42$\,km\,s$^{-1}$ (Section~\ref{ssec:build}), so the velocity dispersion
+reported in the catalogs is
+\begin{equation}
+  \texttt{VDISP} \;=\; \sqrt{\vdisp^2 + \sigma_{\mathrm{C3K}}^2}.
+  \label{eq:vdisp_out}
+\end{equation}
+Consequently, building a model from the cataloged \texttt{VDISP} requires
+subtracting $\sigma_{\mathrm{C3K}}$ in quadrature first.
 
 \subsection{Fitting the velocity dispersion}
 \label{ssec:vdispfit}
 
 The velocity dispersion is fitted only when the spectrum covers a sufficient
 rest-frame wavelength range; specifically, when $\lambda_{\min}^{\mathrm{rest}}
-< 3800$\,\AA\ and $\lambda_{\max}^{\mathrm{rest}} > 4800$\,\AA.  The fit
-uses only the 3800--6000\,\AA\ rest-frame window, which captures the Ca\,H\&K
-break, the $G$-band, Mg\,\textsc{b}, and Fe absorption features sensitive to
-$\vdisp$.
+< 3800$\,\AA\ and $\lambda_{\max}^{\mathrm{rest}} > 4900$\,\AA.  The fit
+uses only the spectroscopic pixels in the 3800--6000\,\AA\ rest-frame window
+(with the emission lines masked), which captures the Ca\,H\&K break, the
+$G$-band, Mg\,\textsc{b}, and Fe absorption features sensitive to $\vdisp$.
+The templates do not include nebular or dust emission.
 
 Fitting proceeds in two stages:
 
 \begin{enumerate}
-  \item \textbf{Chi-squared grid scan.}  Templates (without nebular emission)
-    are convolved at $N_{\mathrm{grid}} = 5$ evenly spaced values of $\vdisp$
-    in the range $[75, 500]$\,km\,s$^{-1}$.  At each grid point a full
-    continuum fit (Section~\ref{sec:fitting}) is performed and the chi-squared
-    is recorded.  A grid result is accepted only if the peak-to-peak
-    $\Delta\chi^2 \geq 25$ and the minimum does not fall at a boundary.
-  \item \textbf{Maximum-likelihood refinement.}  If the grid scan succeeds,
-    the full TRF optimizer (Section~\ref{ssec:trf}) is run with $\vdisp$ as
-    an additional free parameter, initialized at the grid minimum.  If the
-    scan fails, $\vdisp$ is fixed at the nominal value of 250\,km\,s$^{-1}$.
+  \item \textbf{Chi-squared grid scan.}  The templates are convolved at
+    $N_{\mathrm{grid}} = 6$ evenly spaced values of $\vdisp$ in the range
+    $[50, 500]$\,km\,s$^{-1}$.  At each grid point we fit for $\tauv$ and the
+    template coefficients (Section~\ref{ssec:varpro}) and record the
+    chi-squared.  The velocity dispersion is considered measurable only if
+    the peak-to-peak $\Delta\chi^2 \geq 25$ and the minimum does not fall at
+    a boundary.
+  \item \textbf{Maximum-likelihood fit.}  If the grid scan succeeds, $\vdisp$,
+    $\tauv$, and the template coefficients are fitted simultaneously using
+    the solver described in Section~\ref{ssec:vdispsolver}.  The scan only
+    determines whether this fit is performed; the solver chooses its own
+    starting points.
 \end{enumerate}
 
-The nominal dispersion of 250\,km\,s$^{-1}$ is also used whenever wavelength
-coverage is insufficient; in that case the cached \texttt{flux\_nomvdisp}
-templates (pre-convolved to 250\,km\,s$^{-1}$) are used directly without
-additional convolution.
+\paragraph{Fallback values.}
+If the wavelength coverage is insufficient or the scan fails, the spectrum is
+fitted at the nominal velocity dispersion, $\texttt{VDISP} =
+150$\,km\,s$^{-1}$, using templates which have already been convolved to this
+value.  The stellar mass from this preliminary fit then sets the velocity
+dispersion through the scaling relation
+\begin{equation}
+  \log_{10}\!\left(\frac{\texttt{VDISP}}{\mathrm{km\,s^{-1}}}\right)
+  \;=\; 2.30 + 0.25\,\bigl[\log_{10}(\Mstar/\Msun) - 11\bigr],
+  \label{eq:vdisp_mstar}
+\end{equation}
+where the corresponding kernel width is limited to
+$[50, 500]$\,km\,s$^{-1}$.  The nominal value is adopted only if the stellar
+mass cannot be estimated.  In all these cases, \texttt{VDISP\_IVAR} is zero.
 
 
 \section{Photometric and Spectroscopic Synthesis}
@@ -325,7 +343,7 @@ spectra (shape $[N_{\mathrm{age}} \times N_{\mathrm{met}},\,N_\lambda]$),
 $\cc \geq 0$ is the vector of non-negative template coefficients, and the
 superscript ``att'' denotes the attenuation and dust-emission operations of
 Section~\ref{sec:dust}.  The free parameters are $\tauv \in [0, 2]$,
-$\vdisp \in [75, 500]$\,km\,s$^{-1}$ (if fitted), and $\cc \geq 0$.
+$\vdisp \in [50, 500]$\,km\,s$^{-1}$ (if fitted), and $\cc \geq 0$.
 
 The fitting objective is the weighted sum of squared spectroscopic and
 photometric residuals,
@@ -345,14 +363,15 @@ photometric bands with $\sigma_{\!f,k}^2 > 0$.
 \subsection{Variable projection (VARPRO)}
 \label{ssec:varpro}
 
-When $\vdisp$ is fixed (either at its nominal value or after the vdisp fit),
-the model~\eqref{eq:model} is \emph{linear} in $\cc$ for any fixed $\tauv$.
-This separable structure is exploited via variable projection:
+The model~\eqref{eq:model} is \emph{linear} in $\cc$ for any fixed $\tauv$ and
+$\vdisp$.  This separable structure is exploited via variable projection: we
+iterate only on the nonlinear parameters and solve for the coefficients
+exactly at every step.  When $\vdisp$ is fixed, only $\tauv$ is nonlinear:
 
 \begin{enumerate}
   \item \textbf{Outer loop}: a bounded scalar minimization over $\tauv$ using
-    Brent's method (\texttt{scipy.optimize.minimize\_scalar}; typically
-    10--15 function evaluations).
+    Brent's method, as implemented in \textsc{SciPy}
+    (\texttt{minimize\_scalar}); typically 10--15 function evaluations.
   \item \textbf{Inner solve}: for each trial $\tauv$, assemble the weighted
     design matrix
     \begin{equation}
@@ -374,45 +393,91 @@ This separable structure is exploited via variable projection:
     This is solved with \texttt{scipy.optimize.nnls}.
 \end{enumerate}
 
-The VARPRO approach avoids finite-differencing over all $N_{\mathrm{age}}
-+ N_{\mathrm{met}} + 1$ parameters and typically converges $10\times$ faster
-than a direct TRF optimization over the full parameter vector.
+This approach avoids iterating on the template coefficients, which are highly
+degenerate with one another.
 
-\subsection{Trust-region reflective optimizer}
-\label{ssec:trf}
+\subsection{Velocity dispersion solver}
+\label{ssec:vdispsolver}
 
-When $\vdisp$ is a free parameter, the separability is broken and the full
-parameter vector $(\tauv, \vdisp, \cc)$ is passed to
-\texttt{scipy.optimize.least\_squares} with:
-\begin{itemize}
-  \item Method: \texttt{trf} (trust-region reflective).
-  \item Jacobian scaling: \texttt{x\_scale='jac'} (Jacobian-column scaling)
-    to improve conditioning across the disparate parameter scales.
-  \item Solver: \texttt{tr\_solver='exact'} with regularization.
-  \item Bounds: $\tauv \in [0,2]$, $\vdisp \in [75, 500]$\,km\,s$^{-1}$,
-    $c_k \in [0, 10^6]$.
-  \item Tolerances: $f_{\mathrm{tol}} = 10^{-6}$, $x_{\mathrm{tol}} = 10^{-10}$.
-\end{itemize}
+When $\vdisp$ is a free parameter there are two nonlinear parameters,
+$\mathbf{x} = (\ln\vdisp, \tauv)$, each rescaled to $[-1,1]$ over its allowed
+range.  The solver (\texttt{vdisp.py}) minimizes
+\begin{equation}
+  \chi^2(\mathbf{x}) \;=\; \min_{\cc\,\geq\,0}
+  \bigl\|\Psi(\mathbf{x})\,\cc - \mathbf{b}\bigr\|^2,
+  \label{eq:vdispchi2}
+\end{equation}
+where $\Psi$ and $\mathbf{b}$ are defined in Section~\ref{ssec:varpro} but
+include only the spectroscopic pixels used to fit the velocity dispersion
+(Section~\ref{ssec:vdispfit}).
 
-The Jacobian is computed by finite differencing.
+\paragraph{Tabulated templates.}
+Convolving, attenuating, and resampling the templates is by far the most
+expensive part of evaluating equation~\eqref{eq:vdispchi2}, but the result
+varies smoothly with both parameters.  We therefore compute $\Psi$ only once
+on a grid of $12\times7$ Chebyshev nodes in $(\ln\vdisp, \tauv)$ and
+interpolate using Chebyshev polynomials, which also gives the derivatives of
+$\Psi$ analytically.  With the default bounds, the interpolation changes
+$\chi^2$ by less than $10^{-4}$.
+
+\paragraph{Compression.}
+The tabulated templates span a space with many fewer dimensions than there are
+pixels.  Using a pivoted Cholesky decomposition, we find a matrix $\mathbf{Q}$
+whose orthonormal columns span this space, and project both the templates and
+the data onto it,
+\begin{equation}
+  \bigl\|\Psi\,\cc - \mathbf{b}\bigr\|^2
+  \;=\;
+  \bigl\|\mathbf{Q}^T\Psi\,\cc - \mathbf{Q}^T\mathbf{b}\bigr\|^2
+  \;+\; \bigl\|(\mathbf{I} - \mathbf{Q}\mathbf{Q}^T)\,\mathbf{b}\bigr\|^2.
+  \label{eq:compress}
+\end{equation}
+The last term does not depend on any of the parameters, so the minimization is
+unchanged (to within the numerical tolerance of the decomposition).
+
+\paragraph{Minimization.}
+We first evaluate $\chi^2$ at all the nodes, and then refine up to three of its
+lowest local minima using a bounded Levenberg--Marquardt algorithm, adopting
+the best solution.  At each step, the non-negative coefficients are determined
+from the normal equations with an active-set algorithm (Stark \& Parker 1995).
+Let $\Psi_F$ denote the columns of $\Psi$ with nonzero coefficients and
+$P_F$ the projection onto the space they span.  The Jacobian of the
+residuals is then approximately (Kaufman 1975)
+\begin{equation}
+  \mathbf{J}_k \;=\; (\mathbf{I} - P_F)\,
+  \frac{\partial\Psi}{\partial x_k}\,\cc,
+  \label{eq:kaufman}
+\end{equation}
+where the projection accounts for the change in the coefficients with
+$\mathbf{x}$.  The iterations stop when the predicted decrease in $\chi^2$ is
+less than $10^{-7}$.  The final coefficients and model are computed from the
+exact (i.e., not interpolated) templates at the best-fitting $\tauv$ and
+$\vdisp$.
+
+\paragraph{Monte Carlo realizations.}
+The tabulated templates and $\mathbf{Q}$ depend on the uncertainties of the
+spectrum but not on its flux, so they are computed once per object and shared
+by all the Monte Carlo realizations (Section~\ref{sec:monte}).  Each
+realization only requires projecting the data and repeating the minimization,
+including the search for the starting points.
 
 
 \subsection{Aperture correction}
 \label{ssec:apercorr}
 
 DESI fibers subtend a finite sky area and typically capture only a fraction
-of the total galaxy flux.  After the initial spectroscopic vdisp fit (using
-the fiber spectrum), a per-band aperture correction is estimated as
+of the total galaxy flux.  After the initial fit to the fiber spectrum
+(Section~\ref{ssec:vdispfit}), a per-band aperture correction is estimated as
 \begin{equation}
-  \eta_f \;=\; \frac{F_{\lambda,f}^{\mathrm{fiber,obs}}}
-                     {F_{\lambda,f}^{\mathrm{model}}(\lambda_{\mathrm{eff},f})},
+  \eta_f \;=\; \frac{F_{\lambda,f}^{\mathrm{total,obs}}}
+                     {F_{\lambda,f}^{\mathrm{model}}},
   \label{eq:apercorr}
 \end{equation}
-where $F_{\lambda,f}^{\mathrm{fiber,obs}}$ is the observed fiber photometry in
+where $F_{\lambda,f}^{\mathrm{total,obs}}$ is the observed total photometry in
 band $f$ and $F_{\lambda,f}^{\mathrm{model}}$ is the synthesized photometry from
 the initial fit.  The median over bands, $\bar{\eta}$, is applied to the
 spectrum ($\flam \to \bar{\eta}\,\flam$) and to the spectral uncertainties
-($\sigma \to \sigma/\bar{\eta}$) before the full spectrophotometric fit.
+($\sigma \to \bar{\eta}\,\sigma$) before the full spectrophotometric fit.
 This correction brings the spectral flux level into agreement with the total
 broadband photometry.
 
@@ -420,7 +485,7 @@ broadband photometry.
 \label{ssec:fullfit}
 
 The final fit uses the VARPRO solver (Section~\ref{ssec:varpro}) with $\vdisp$
-fixed at the value determined in Section~\ref{ssec:vdispfit}, using templates
+fixed at the value adopted in Section~\ref{ssec:vdispfit}, using templates
 that include stellar continuum $+$ nebular emission.  Spectroscopy
 (aperture-corrected) and photometry are fitted simultaneously, so the
 residual vector stacks spectral and photometric terms.  After convergence,
@@ -477,14 +542,29 @@ deviations equal to the measurement uncertainties:
   f_i^{(m)} \;\sim\; \mathcal{N}(f_i^{\mathrm{obs}},\,\sigma_i^2),
   \qquad m = 1,\ldots,N_{\mathrm{monte}}.
 \end{equation}
-The inverse variance of each fitted quantity $\theta$ is then estimated as
+The inverse variance of each fitted quantity $\theta$ (except the velocity
+dispersion) is then estimated as
 \begin{equation}
   \sigma_\theta^{-2} \;=\; \bigl[\mathrm{Var}(\theta^{(1)},\ldots,\theta^{(N_{\mathrm{monte}})})\bigr]^{-1}.
 \end{equation}
-Uncertainties are reported for $\tauv$, $\vdisp$ (when fitted), Dn(4000),
-rest-frame luminosities, and observed-frame continuum fluxes.  The spectral
-Monte Carlo realizations are drawn once (using a fixed random seed) and
-reused for both the continuum and emission-line fits.
+Uncertainties are reported for $\tauv$, $\vdisp$ (when fitted), the model
+Dn(4000), the stellar mass and other properties of the stellar population,
+synthesized absolute magnitudes, rest-frame luminosities, and observed-frame
+continuum fluxes.  The spectral Monte Carlo realizations are drawn once (using
+a fixed random seed) and reused for both the continuum and emission-line fits.
+
+\paragraph{Velocity dispersion.}
+A few realizations of a noisy spectrum can reach the bounds on $\vdisp$, which
+would dominate the variance.  We therefore use half of the central 68.27\%
+range of the realizations,
+\begin{equation}
+  \sigma_{\vdisp} \;=\; \tfrac{1}{2}\,\bigl[\,q_{0.841}(\vdisp^{(m)}) - q_{0.159}(\vdisp^{(m)})\bigr],
+  \label{eq:vdisp_sigma}
+\end{equation}
+where $q_p$ is the quantile at probability $p$.  For a Gaussian distribution,
+$\sigma_{\vdisp}$ equals the standard deviation.  Propagating this through
+equation~\eqref{eq:vdisp_out} gives
+$\texttt{VDISP\_IVAR} = \sigma_{\vdisp}^{-2}\,(\texttt{VDISP}/\vdisp)^2$.
 
 The smooth continuum (Section~\ref{sec:smooth}) is also recomputed for every
 realization, from the residuals between that realization and its own
@@ -510,9 +590,10 @@ The 4000\,\AA\ break index Dn(4000) is computed from the line-free
 best-fit model following Balogh et al.\ (1999):
 \begin{equation}
   D_n(4000) \;=\;
-  \frac{\int_{4000}^{4100}\!\flam^{\mathrm{model}}\,d\lambda}
-       {\int_{3850}^{3950}\!\flam^{\mathrm{model}}\,d\lambda}.
+  \frac{\int_{4000}^{4100}\!f_\nu^{\mathrm{model}}\,d\lambda}
+       {\int_{3850}^{3950}\!f_\nu^{\mathrm{model}}\,d\lambda},
 \end{equation}
+where $f_\nu = \flam\,\lambda^2/\C$ and the wavelengths are in the rest frame.
 It is also measured directly from the observed spectrum (with inverse-variance
 weighting) as a check on the model.
 
@@ -524,9 +605,11 @@ best-fit SED at 1450, 1500, 1700, 2800, 3000, and 5100\,\AA:
   4\pi\DL^2\,(1+z)\,\flam^{\mathrm{model,nolines}}(\lambda_0(1+z))\,
   \frac{\lambda_0^2}{\C},
 \end{equation}
-measured by a local linear fit to the SED in a $\pm50$\,\AA\ window.
-The values at 1500 and 2800\,\AA\ are expressed as $\nu L_\nu$ to facilitate
-UV SFR estimates.
+where $\flam^{\mathrm{model,nolines}}$ is measured by a local linear fit to the
+SED in a $\pm100$\,\AA\ window (with outliers rejected).  The values at 1500
+and 2800\,\AA\ are reported as $L_\nu$ to facilitate UV SFR estimates; the
+others are reported as $\lambda_0 L_\lambda(\lambda_0) = (\C/\lambda_0)\,
+L_\nu(\lambda_0)$ in solar units.
 
 \paragraph{Continuum fluxes.}
 Observed-frame continuum flux densities are measured adjacent to the
@@ -540,16 +623,20 @@ effective wavelengths; absolute magnitudes follow from the distance modulus
 and K-correction.
 
 \paragraph{Reduced $\chi^2$.}
-Separate reduced chi-squared values are reported for the spectroscopic and
-photometric fits; the degrees of freedom account for the number of non-negative
-template coefficients actually used (i.e., those with $c_k > 0$), plus
-$\tauv$ (and $\vdisp$ when fitted).
+The reduced chi-squared is reported for the photometry alone
+(\texttt{RCHI2\_PHOT}) and for the spectroscopy and photometry together
+(\texttt{RCHI2\_CONT}).  The number of free parameters is the number of
+templates (whether or not their coefficients are zero), plus one for $\tauv$
+if it is fitted; $\vdisp$ is fixed in the final fit and is not counted.  If
+there are not more data points than free parameters, as can happen for the
+photometry, $\chi^2$ is divided by the number of data points instead.
 
 
 \section*{Acknowledgments}
 
 The VARPRO approach to separable least squares follows the classic framework
-of Golub \& Pereyra (1973).  The FSPS code is due to Conroy, Wechsler \&
+of Golub \& Pereyra (1973), with the approximate Jacobian of Kaufman (1975) and
+the bounded least-squares algorithm of Stark \& Parker (1995).  The FSPS code is due to Conroy, Wechsler \&
 van Dokkum (2009) and Conroy \& Gunn (2010); the C3K stellar library and
 MIST isochrones are described in Choi et al.\ (2016) and references therein.
 The Draine \& Li (2007) dust emission templates, the Nenkova et al.\ (2008)

@@ -152,3 +152,15 @@ def test_mppool_ctypes_callbacks():
     out = pool.starmap(_pool_callbacks, [{'x': x} for x in range(3)])
     pool.close()
     assert out == [[x] * 20 for x in range(3)]
+
+
+def test_percentile_sigma():
+    """Matches the standard deviation of a Gaussian but ignores a few outliers."""
+    from fastspecfit.util import percentile_sigma
+    values = np.random.default_rng(1).normal(loc=200., scale=20., size=10000)
+    sigma = percentile_sigma(values)
+    assert np.isclose(sigma, 20., rtol=0.03)
+    values[:100] = 500.
+    assert np.isclose(percentile_sigma(values), sigma, rtol=0.03)
+    assert np.std(values) > 1.5 * sigma
+    assert percentile_sigma([150.]) == 0. # one realization

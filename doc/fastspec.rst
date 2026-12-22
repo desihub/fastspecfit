@@ -225,7 +225,7 @@ Name                          Type         Units                         Descrip
                    RCHI2_CONT      float32                               Reduced chi-squared of the fit to the stellar continuum.
                    RCHI2_PHOT      float32                               Reduced chi-squared of the fit to the broadband photometry.
                         VDISP      float32                        km / s Stellar velocity dispersion.
-                   VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP.
+                   VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP (from the 16-84% range of the Monte Carlo realizations).
                          TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
                     TAUV_IVAR      float32                               Inverse variance of TAUV.
                           AGE      float32                           Gyr Light-weighted age (at rest-frame 5500 Angstrom).

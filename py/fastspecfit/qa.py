@@ -783,7 +783,7 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
 
     contmodel = CTools.build_stellar_continuum(
         templates.flux_nolines, specphot['COEFF'],
-        vdisp=specphot['VDISP'], conv_pre=templates.conv_pre_nolines,
+        vdisp=templates.vdisp_kernel(specphot['VDISP']),
         tauv=specphot['TAUV'])
     _desicontinuum = CTools.continuum_to_spectroscopy(contmodel, interp=True)
     desicontinuum = [_desicontinuum[campix[0]:campix[1]] / apercorr

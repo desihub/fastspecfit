@@ -505,45 +505,6 @@ def test_tauv_bounds_invalid_raises(bounds):
         parse(options=f'redrock.fits -o out.fits --tauv-bounds {bounds}'.split())
 
 
-class TestFixedTauvObjective:
-    """With tau(V) fixed it is dropped from the least_squares parameter vector."""
-
-    def _call(self, params, fit_vdisp, **kwargs):
-        from types import SimpleNamespace
-        from fastspecfit.continuum import ContinuumTools
-        seen = {}
-
-        def build_stellar_continuum(templateflux, templatecoeff, tauv=0., vdisp=None,
-                                    conv_pre=None, dust_emission=True):
-            seen.update(tauv=tauv, vdisp=vdisp, coeff=np.array(templatecoeff))
-            return np.zeros(3)
-
-        mock = SimpleNamespace(
-            build_stellar_continuum=build_stellar_continuum,
-            continuum_to_photometry=lambda model: np.zeros(2))
-        ContinuumTools._stellar_objective(
-            mock, np.array(params), templateflux=None, dust_emission=False,
-            fit_vdisp=fit_vdisp, conv_pre=None, objflam=np.zeros(2),
-            objflamistd=np.ones(2), specflux=None, specistd=None,
-            synthphot=True, synthspec=False, **kwargs)
-        return seen
-
-    def test_free_tauv(self):
-        seen = self._call([0.3, 120., 1., 2.], fit_vdisp=True)
-        assert seen['tauv'] == 0.3 and seen['vdisp'] == 120.
-        assert np.array_equal(seen['coeff'], [1., 2.])
-
-    def test_fixed_tauv_with_vdisp(self):
-        seen = self._call([120., 1., 2.], fit_vdisp=True, tauv_fixed=0.)
-        assert seen['tauv'] == 0. and seen['vdisp'] == 120.
-        assert np.array_equal(seen['coeff'], [1., 2.])
-
-    def test_fixed_tauv_no_vdisp(self):
-        seen = self._call([1., 2.], fit_vdisp=False, tauv_fixed=0.5)
-        assert seen['tauv'] == 0.5 and seen['vdisp'] is None
-        assert np.array_equal(seen['coeff'], [1., 2.])
-
-
 @pytest.mark.parametrize('opts', ['--smooth-knot-spacing 0', '--smooth-knot-spacing -100'])
 def test_smooth_options_invalid_raise(opts):
     """Non-positive --smooth-knot-spacing raises ValueError."""
