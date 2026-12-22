@@ -507,6 +507,8 @@ class LineMasker(object):
                         initial_linevshift_narrow=0.,
                         initial_linevshift_balmer_broad=0.,
                     )
+                    # keep the prior fixed when iterating
+                    prior_mean = initial_guesses.copy()
 
                 # fit!
                 linefit, contfit = EMFit.optimize(linemodel, initial_guesses,
@@ -514,7 +516,7 @@ class LineMasker(object):
                                                   flux, weights, redshift,
                                                   resolution_matrix, camerapix,
                                                   continuum_patches=continuum_patches,
-                                                  ftol=1e-3, xtol=1e-5)
+                                                  prior_mean=prior_mean)
 
                 # Update the initial guesses as well as linesigmas and
                 # linevshifts (for linepix_and_contpix, at the top of the
@@ -551,8 +553,8 @@ class LineMasker(object):
                     linesnrs[lineindx] = lineamps[lineindx] / noise
 
             # Derive the final linesigmas and linevshifts, and the maximum S/N
-            # of each type of line. If the line isn't well-measured, drop the
-            # S/N condition.
+            # of each type of line. If no lines are well-measured, adopt the
+            # initial values.
             strong = linesnrs > minsnr
             Ifree = linefit[EMFit.line_table['params'][:, ParamType.SIGMA]]['free']
             isBroad = EMFit.isBroad * Ifree * strong
@@ -560,19 +562,20 @@ class LineMasker(object):
             isBalmerBroad = EMFit.isBalmerBroad * Ifree * strong
 
             if np.any(isBroad):
-                linesigma_broad = np.atleast_1d(linesigmas[isBroad])[0] # all values should be the same
-                linevshift_broad = np.atleast_1d(linevshifts[isBroad])[0]
-                maxsnr_broad = np.max(linesnrs[isBroad])
+                # The broad lines have independent kinematics but share one
+                # mask, so adopt the width of the best-detected line, but not
+                # one smaller than the initial width: if the mask is too narrow
+                # for any of the lines, their wings are absorbed by the smooth
+                # continuum. For the same reason, do not shift the mask.
+                best = np.where(isBroad)[0][np.argmax(linesnrs[isBroad])]
+                linesigma_broad = max(linesigmas[best], initsigma_broad)
+                linevshift_broad = initvshift_broad
+                maxsnr_broad = linesnrs[best]
             else:
+                linesigma_broad = initsigma_broad
+                linevshift_broad = initvshift_broad
                 isBroad = EMFit.isBroad * Ifree
-                if np.any(isBroad):
-                    linesigma_broad = np.atleast_1d(linesigmas[isBroad])[0]
-                    linevshift_broad = np.atleast_1d(linevshifts[isBroad])[0]
-                    maxsnr_broad = np.max(linesnrs[isBroad])
-                else:
-                    linesigma_broad = initsigma_broad # 0.
-                    linevshift_broad = initvshift_broad
-                    maxsnr_broad = 0.
+                maxsnr_broad = np.max(linesnrs[isBroad]) if np.any(isBroad) else 0.
 
             if np.any(isNarrow):
                 # Use max across narrow groups: with separate forbidden/Balmer
@@ -581,15 +584,10 @@ class LineMasker(object):
                 linevshift_narrow = np.atleast_1d(linevshifts[isNarrow])[0]
                 maxsnr_narrow = np.max(linesnrs[isNarrow])
             else:
+                linesigma_narrow = initsigma_narrow
+                linevshift_narrow = initvshift_narrow
                 isNarrow = EMFit.isNarrow * Ifree
-                if np.any(isNarrow):
-                    linesigma_narrow = np.max(linesigmas[isNarrow])
-                    linevshift_narrow = np.atleast_1d(linevshifts[isNarrow])[0]
-                    maxsnr_narrow = np.max(linesnrs[isNarrow])
-                else:
-                    linesigma_narrow = initsigma_narrow
-                    linevshift_narrow = initvshift_narrow
-                    maxsnr_narrow = 0.
+                maxsnr_narrow = np.max(linesnrs[isNarrow]) if np.any(isNarrow) else 0.
 
             if np.any(isBalmerBroad):
                 linesigma_balmer_broad = np.atleast_1d(linesigmas[isBalmerBroad])[0]

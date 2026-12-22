@@ -343,6 +343,47 @@ class TestAmplitudeConstraints:
         assert abs(factors['oiii_4959'] - 1. / 2.9643) < 1e-3
         assert abs(factors['oii_7330']  - 1. / 1.225)  < 1e-3
 
+    @pytest.mark.parametrize('filename', ['emline-constraints.yaml', 'emline-constraints-hii.yaml'])
+    def test_mgii_ratio_is_physical(self, filename):
+        import yaml
+        from importlib import resources
+        with open(resources.files('fastspecfit').joinpath('data', filename)) as fh:
+            ratios = yaml.safe_load(fh)['amplitude_constraints']['doublet_ratios']
+        bounds, = [r['bounds'] for r in ratios if r['param_name'] == 'mgii_doublet_ratio']
+        assert (bounds['min'], bounds['max']) == (1., 2.)
+
+
+    def test_kinematic_priors(self, ec, line_table, tmp_path):
+        import yaml
+        from fastspecfit.emlines import EmlineConstraints, EMFitTools, ParamType
+
+        assert ec.group_prior['narrow_only.forbidden'] == (100., 100.)
+        assert ec.group_prior[''] == ec.default_prior == (500., 1000.)
+        assert set(ec.group_prior) == set(ec.group_final_pass) | {''}
+
+        emfit = EMFitTools(line_table, ec)
+        emfit.compute_inrange_lines(0.2)
+        for linemodel in emfit.build_linemodels():
+            isamp = emfit.param_table['type'].value == ParamType.AMPLITUDE
+            assert np.all(np.isinf(linemodel['prior_sigma'][isamp]))
+            assert np.all(np.isfinite(linemodel['prior_sigma'][~isamp]))
+
+        # priors are optional, but must be sensible
+        def _write(prior):
+            with open(ec.file) as fh:
+                raw = yaml.safe_load(fh)
+            raw['global']['default_prior'] = prior
+            outfile = str(tmp_path / 'constraints_prior.yaml')
+            with open(outfile, 'w') as fh:
+                yaml.safe_dump(raw, fh)
+            return outfile
+
+        assert EmlineConstraints(_write(None)).default_prior == (np.inf, np.inf)
+        assert EmlineConstraints(_write({'vshift': 50., 'sigma': None})).default_prior == (50., np.inf)
+        for bad in ({'vshift': -1.}, {'width': 100.}):
+            with pytest.raises(ValueError, match='prior'):
+                EmlineConstraints(_write(bad))
+
     def test_allow_negative_default_false(self, ec):
         assert ec.allow_negative is False
 

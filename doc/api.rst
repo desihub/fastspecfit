@@ -73,6 +73,9 @@ API
 .. automodule:: fastspecfit.emline_fit.params_mapping
    :members:
 
+.. automodule:: fastspecfit.emline_fit.solver
+   :members:
+
 .. automodule:: fastspecfit.emline_fit.sparse_rep
    :members:
 

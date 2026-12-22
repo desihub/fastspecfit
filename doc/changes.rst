@@ -13,9 +13,12 @@ README.
 * ``LINENAME_VSHIFT`` (and the ``vshift`` bounds) are now rest-frame
   velocities [`PR #307`_].
 * Move the web-app to `moustakas/fastspecfit-webapp`_ [`PR #313`_].
+* Faster and better-converged emission-line fitting, with weak priors on the
+  line kinematics; limit the MgII doublet ratio to 1-2 [`PR #316`_].
 
 .. _`PR #307`: https://github.com/desihub/fastspecfit/pull/307
 .. _`PR #313`: https://github.com/desihub/fastspecfit/pull/313
+.. _`PR #316`: https://github.com/desihub/fastspecfit/pull/316
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)

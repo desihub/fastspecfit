@@ -18,7 +18,7 @@ from fastspecfit.logger import log
 from fastspecfit.photometry import Photometry
 from fastspecfit.util import (C_LIGHT, TINY, SQTINY, F32MAX,
                               FLUXNORM, var2ivar, fsftime, _uid)
-from fastspecfit.emline_fit import (EMLine_Objective,
+from fastspecfit.emline_fit import (EMLine_Solver,
     EMLine_MultiLines, EMLine_find_peak_amplitudes_and_fluxes,
     EMLine_build_model, EMLine_ParamsMapping)
 
@@ -81,6 +81,7 @@ class EmlineConstraints:
 
         # global placements (shared across all profiles)
         g = raw['global']
+        self.default_prior           = self._parse_prior(g.get('default_prior'), 'global.default_prior')
         self.global_free_lines       = list(_getlist(g, 'free_lines'))
         self.global_kinematic_groups = list(_getlist(g, 'kinematic_groups'))
         self.global_default_bounds   = g['default_bounds']
@@ -125,6 +126,16 @@ class EmlineConstraints:
                 'locked_members':   members & doublet_lines,
             }
 
+        # Priors on the kinematics, keyed by '' (for the free lines),
+        # 'global.<name>', or '<profile>.<name>'.
+        self.group_prior = {'': self.default_prior}
+        for prefix, groups in ([('global', self.global_kinematic_groups)] +
+                               [(pname, _getlist(profile, 'kinematic_groups'))
+                                for pname, profile in self.profiles.items()]):
+            for g in groups:
+                gname = f'{prefix}.{g["name"]}'
+                self.group_prior[gname] = self._parse_prior(g.get('prior'), gname)
+
         # group_final_pass: keyed by 'global.<name>' or '<profile>.<name>'
         self.group_final_pass = {}
         for g in self.global_kinematic_groups:
@@ -158,6 +169,27 @@ class EmlineConstraints:
 
         if line_table is not None:
             self._check_consistency(line_table)
+
+
+    @staticmethod
+    def _parse_prior(prior, context):
+        """Parse an optional kinematic prior block.
+
+        Returns the standard deviations [km/s] of the Gaussian priors on the
+        velocity shift and line width, which are infinite (i.e., no prior) if
+        not specified.
+
+        """
+        prior = prior or {}
+        unknown = set(prior) - {'vshift', 'sigma'}
+        widths = tuple(np.inf if prior.get(key) is None else float(prior[key])
+                       for key in ('vshift', 'sigma'))
+        if unknown or min(widths) <= 0.:
+            errmsg = (f"The prior of '{context}' must only contain positive (or null) "
+                      f"'vshift' and 'sigma' values, not {prior}.")
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+        return widths
 
 
     def ratio_columns(self, line_table):
@@ -516,6 +548,7 @@ class EMFitTools(object):
                 'tiedtoparam': tiedtoparam.copy(), # we reuse these later
                 'tiedfactor':  tiedfactor.copy(),
                 'group_name':  group_name,
+                'prior_sigma': self._prior_sigma(group_name),
             }, copy=False)
 
             return linemodel
@@ -578,6 +611,18 @@ class EMFitTools(object):
         linemodel_nobroad = create_model((tiedtoparam_no, tiedfactor_no, group_name_no), forceFixed)
 
         return linemodel_broad, linemodel_nobroad
+
+
+    def _prior_sigma(self, group_name):
+        """Standard deviation of the prior on each parameter (infinite for amplitudes)."""
+        prior_sigma = np.full(len(self.param_table), np.inf)
+        for iparam, (param_type, gname) in enumerate(zip(self.param_table['type'].value, group_name)):
+            vshift_prior, sigma_prior = self.constraints.group_prior[gname]
+            if param_type == ParamType.VSHIFT:
+                prior_sigma[iparam] = vshift_prior
+            elif param_type == ParamType.SIGMA:
+                prior_sigma[iparam] = sigma_prior
+        return prior_sigma
 
 
     def summarize_linemodel(self, linemodel):
@@ -766,9 +811,13 @@ class EMFitTools(object):
                  resolution_matrices,
                  camerapix,
                  continuum_patches=None,
-                 debug=False,
-                 ftol=1e-5, xtol=1e-10):
-        """Run the least-squares optimizer to fit emission-line parameters.
+                 prior_mean=None,
+                 ftol=1e-6, xtol=1e-4):
+        """Fit the emission-line parameters.
+
+        The amplitudes, doublet ratios, and continuum patches are solved for
+        exactly at each step of an iterative fit of the velocity shifts and
+        line widths; see :mod:`fastspecfit.emline_fit.solver`.
 
         Parameters
         ----------
@@ -792,8 +841,15 @@ class EMFitTools(object):
             Start and end wavelength bin indices for each camera.
         continuum_patches : dict or None, optional
             Patch pedestal parameters, or ``None`` if not used.
-        debug : bool, optional
-            Passed to the optimizer for verbose output. Defaults to ``False``.
+        prior_mean : :class:`numpy.ndarray` or None, optional
+            Mean of the Gaussian prior on each velocity shift and line width;
+            the standard deviations are in the ``'prior_sigma'`` column of
+            ``linemodel``. Defaults to ``initials``.
+        ftol : float, optional
+            Stop when chi2 improves by less than this fraction.
+        xtol : float, optional
+            Stop when every velocity shift and line width changes by less than
+            this many km/s.
 
         Returns
         -------
@@ -805,8 +861,6 @@ class EMFitTools(object):
             was provided).
 
         """
-        from scipy.optimize import least_squares
-
         line_wavelengths = self.line_table['restwave'].value
 
         isFree      = linemodel['free'].value
@@ -835,66 +889,33 @@ class EMFitTools(object):
             linemodel['value'] = 0.
             return linemodel
         else:
-            obj = EMLine_Objective(obs_bin_centers,
-                                   obs_bin_fluxes,
-                                   obs_weights,
-                                   redshift,
-                                   line_wavelengths,
-                                   resolution_matrices,
-                                   camerapix,
-                                   params_mapping,
-                                   continuum_patches=continuum_patches)
+            if prior_mean is None:
+                prior_mean = initials
 
-            objective = obj.objective
-            jac       = obj.jacobian
+            solver = EMLine_Solver(obs_bin_centers, obs_bin_fluxes, obs_weights,
+                                   redshift, line_wavelengths,
+                                   resolution_matrices, camerapix,
+                                   isFree, tiedtoparam, tiedfactor,
+                                   self.doublet_idx, self.doublet_src,
+                                   param_bounds, continuum_patches=continuum_patches,
+                                   prior=(prior_mean, linemodel['prior_sigma'].value))
+            bestparams, bestpatches, converged = solver.solve(initials, ftol=ftol, xtol=xtol)
+            free_params = bestparams[isFree]
 
-            initial_guesses = np.empty(nLineFree + nPatchFree)
-            bounds          = np.empty((nLineFree + nPatchFree, 2))
-
-            # set line initial values and bounds
-            initial_guesses[:nLineFree] = initials[isFree]
-            bounds[:nLineFree] = param_bounds[isFree, :]
-
-            if continuum_patches is not None:
-                # set patch initial values and bounds
-                initial_guesses[nLineFree:nLineFree+nPatches] = continuum_patches['slope']
-                initial_guesses[nLineFree+nPatches:]          = continuum_patches['intercept']
-                bounds[nLineFree:nLineFree+nPatches]          = continuum_patches['slope_bounds']
-                bounds[nLineFree+nPatches:]                   = continuum_patches['intercept_bounds']
-
-            # least_squares wants two arrays, not a 2D array
-            bounds = ( bounds[:, 0], bounds[:, 1] )
-
-            fit_info = least_squares(objective, initial_guesses, jac=jac, args=(),
-                                     max_nfev=5000, xtol=xtol, ftol=ftol, #x_scale='jac' gtol=1e-10,
-                                     tr_solver='lsmr', tr_options={'maxiter': 1000, 'regularize': True},
-                                     method='trf', bounds=bounds)#, verbose=2)
-            free_params = fit_info.x
-
-            if not fit_info.success:
-                errmsg = 'least_squares optimizer failed' + \
-                    (f' for {self.uniqueid}' if self.uniqueid is not None else '')
-                log.critical(errmsg)
-            elif fit_info.status == 0:
+            if not converged:
                 _loguid = f'{self.uniqueid},{self.outfile_base}' if self.outfile_base else str(self.uniqueid)
                 log.warning(f'optimizer failed to converge [{_loguid}]')
 
-            # This should never happen if our optimizer enforces its bounds
-            if np.any((free_params < bounds[0]) | (free_params > bounds[1])):
-                errmsg = "ERROR: final parameters are not within requested bounds"
-                log.critical(errmsg)
-                raise RunTimeError(errmsg)
-
             if continuum_patches is not None:
-                continuum_patches['slope']     = free_params[nLineFree:nLineFree+nPatches]
-                continuum_patches['intercept'] = free_params[nLineFree+nPatches:]
+                continuum_patches['slope']     = bestpatches[:nPatches]
+                continuum_patches['intercept'] = bestpatches[nPatches:]
 
             # translate free parame to full param array, but do NOT turn doublet
             # ratios into amplitudes yet, as out_linemodel needs them to be ratios
-            parameters = params_mapping.mapFreeToFull(free_params[:nLineFree], patchDoublets=False)
+            parameters = params_mapping.mapFreeToFull(free_params, patchDoublets=False)
 
             linemodel['value'] = parameters.copy() # protect from changes below
-            linemodel.meta['nfev'] = fit_info['nfev']
+            linemodel.meta['nfev'] = solver.nfev
 
             if continuum_patches is None:
                 # convert doublet ratios to amplitudes
@@ -1741,7 +1762,7 @@ def interpolate_masked_flux(wave, flux, good, camerapix):
 
 def linefit(EMFit, linemodel, initial_guesses, param_bounds,
             emlinewave, emlineflux, emlineivar, weights, redshift,
-            resolution_matrix, camerapix, debug=False, ftol=1e-5, xtol=1e-10):
+            resolution_matrix, camerapix, prior_mean=None, ftol=1e-6, xtol=1e-4):
     """Fit emission-line parameters and return the model flux and fit statistics.
 
     Thin wrapper around :meth:`EMFitTools.optimize` and
@@ -1749,14 +1770,11 @@ def linefit(EMFit, linemodel, initial_guesses, param_bounds,
 
     Parameters
     ----------
-    ftol : float, optional
-        Relative tolerance on the cost function for convergence. Defaults to
-        ``1e-5``; pass a looser value (e.g. ``1e-3``) for Monte Carlo
-        realizations where only approximate parameter values are needed.
-    xtol : float, optional
-        Relative tolerance on the parameter step for convergence. Defaults to
-        ``1e-10``; pass a looser value (e.g. ``1e-5``) for Monte Carlo
-        realizations.
+    prior_mean : :class:`numpy.ndarray` or None, optional
+        Mean of the prior on the velocity shifts and line widths. Defaults to
+        ``initial_guesses``.
+    ftol, xtol : float, optional
+        Convergence criteria; see :meth:`EMFitTools.optimize`.
 
     Returns
     -------
@@ -1771,7 +1789,7 @@ def linefit(EMFit, linemodel, initial_guesses, param_bounds,
 
     EMFit.optimize(linemodel, initial_guesses, param_bounds,
                    emlinewave, emlineflux, weights, redshift,
-                   resolution_matrix, camerapix, debug=debug,
+                   resolution_matrix, camerapix, prior_mean=prior_mean,
                    ftol=ftol, xtol=xtol)
 
     emlineflux_model = EMFit.bestfit(linemodel, redshift, emlinewave,
@@ -1918,7 +1936,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     emlineflux_model_nobroad, nfree_nobroad, chi2_nobroad = linefit(
         EMFit, linemodel_nobroad, initial_guesses, param_bounds,
         emlinewave, emlineflux, emlineivar, weights, redshift,
-        resolution_matrix, camerapix, debug=False)
+        resolution_matrix, camerapix)
 
     log.debug(fsftime('linefit_nobroad', time.time()-t0,
                       context=f'targetid={data["uniqueid"]}, nfree={nfree_nobroad}, '
@@ -1932,7 +1950,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
         emlineflux_model_broad, nfree_broad, chi2_broad = linefit(
             EMFit, linemodel_broad, initial_guesses, param_bounds,
             emlinewave, emlineflux, emlineivar, weights, redshift,
-            resolution_matrix, camerapix, debug=False)
+            resolution_matrix, camerapix)
 
         log.debug(fsftime('linefit_broad', time.time()-t0,
                           context=f'targetid={data["uniqueid"]}, nfree={nfree_broad}, '
@@ -1967,6 +1985,10 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     # the adoption decision is a single global chi2 comparison.
     profile_name = 'narrow_broad' if adopt_broad else 'narrow_only'
 
+    # The prior on the kinematics is centered on the initial guesses, except for
+    # parameters which are only free in the final pass (see below).
+    prior_mean = initial_guesses.copy()
+
     fp = constraints.final_pass[profile_name]
     delta_kinechi2 = np.float32(0.) # initialize
     delta_kinendof = np.int32(0)
@@ -1997,6 +2019,11 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
         else:
             init_relax = (linemodel_pref['value'].value
                           if fp['warm_start'] else initial_guesses)
+
+            # Center the prior of the newly freed parameters on the solution of
+            # their kinematic group.
+            freed = linemodel_relax['free'].value & ~linemodel_pref['free'].value
+            prior_mean_relax = np.where(freed, linemodel_pref['value'].value, prior_mean)
 
             # Tighten bounds around the warm-start values using per-group
             # delta_vshift_max / delta_sigma_max. This applies to *every* free
@@ -2044,7 +2071,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
             emlineflux_model_relax, nfree_relax, chi2_relax = linefit(
                 EMFit, linemodel_relax, init_relax, param_bounds_relax,
                 emlinewave, emlineflux, emlineivar, weights, redshift,
-                resolution_matrix, camerapix)
+                resolution_matrix, camerapix, prior_mean=prior_mean_relax)
 
             adopt_relax = False
             if fp['adopt_if'] == 'always':
@@ -2062,6 +2089,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                 emlineflux_model_pref = emlineflux_model_relax
                 chi2_pref             = chi2_relax
                 nfree_pref            = nfree_relax
+                prior_mean            = prior_mean_relax
                 if fp['adopt_if'] == 'chi2_improves':
                     log.info(f'Adopting relaxed kinematic model ({profile_name}): '
                              f'delta-chi2={delta_kinechi2:.1f} > delta-ndof={delta_kinendof:.0f}')
@@ -2099,7 +2127,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                 EMFit, linemodel, bestfit_initials, param_bounds,
                 emlinewave, emlineflux, emlineivar,
                 weights, redshift, resolution_matrix, camerapix,
-                ftol=1e-3, xtol=1e-5)
+                prior_mean=prior_mean)
             values = linemodel['value'].value
             obsamps = linemodel.meta['obsamps'] # observed amplitudes
             line_fluxes = linemodel.meta['line_fluxes'] # pixel-integrated line fluxes

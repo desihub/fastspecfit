@@ -82,7 +82,7 @@ amplitude_constraints:
     - line:       mgii_2796
       ref:        mgii_2803
       param_name: mgii_doublet_ratio
-      bounds:     {min: 0.0, max: 10.0}
+      bounds:     {min: 1.0, max: 2.0}  # optically thick, thin limits
       initial:    1.0
     - line:       nii_6548
       ref:        nii_6584
@@ -115,6 +115,10 @@ global:
   default_initial:
     sigma:  3000.0    # km/s; data-derived estimates override this at runtime
     vshift: 0.0
+  # Priors on the kinematics (see SECTION 4); also used for profile-level free_lines.
+  default_prior:
+    vshift: 500.0
+    sigma:  1000.0
 
   # Lines with fully independent kinematics in every profile.
   # These are UV and optical AGN/QSO-type lines (all isbroad=True,
@@ -137,6 +141,7 @@ global:
         vshift: 0.0
       members:
         - mgii_2796
+      prior: {vshift: 500.0, sigma: 1000.0}
       final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
 
@@ -150,6 +155,11 @@ global:
 #   anchor          [string]  : line name; its vshift and sigma are the free parameters
 #   bounds          [mapping] : hard optimizer bounds applied to the anchor's vshift/sigma
 #   initial         [mapping] : default starting point (overridden by data-derived estimates)
+#   prior           [mapping] : standard deviations [km/s] of Gaussian priors on vshift and
+#                               sigma, centered on their starting values, which keep the
+#                               kinematics of undetected lines from wandering to their
+#                               bounds; optional, and null (or omitted) = no prior. Lines
+#                               freed in the final pass are centered on their group's fit.
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
 #   final_pass      [mapping] : per-group relaxation policy (see below)
 #
@@ -213,6 +223,7 @@ profiles:
           - oii_7330      # amplitude also constrained via amplitude_constraints.fixed
           - siii_9069
           - siii_9532
+        prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: true, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
       - name: narrow_balmer
@@ -252,6 +263,7 @@ profiles:
           - hei_6678
           - hei_7065
           - hei_7281
+        prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: true, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
     free_lines: []
@@ -350,6 +362,7 @@ profiles:
           - hei_7281
           # Free individual vshifts to absorb wavelength calibration offsets;
         # keep sigma tied so the line-width constraint stabilises the blend.
+        prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
       - name: oiii_doublet
@@ -363,6 +376,7 @@ profiles:
         members:
           - oiii_4959   # amplitude also constrained via amplitude_constraints.fixed
         # Keep the doublet fully tied at all times.
+        prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
       - name: broad_balmer
@@ -380,6 +394,7 @@ profiles:
           - hepsilon_broad
         # Keep broad Balmer lines fully tied: faint higher-order members need
         # the constraint provided by the bright halpha_broad anchor.
+        prior: {vshift: 500.0, sigma: 1000.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
     free_lines:  []
