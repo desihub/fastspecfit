@@ -600,6 +600,17 @@ def median(A):
     return np.median(A)
 
 
+def percentile_sigma(values):
+    """Half of the central 68.27% range (one sigma for a Gaussian distribution).
+
+    Unlike the standard deviation, this is insensitive to a small number of
+    outliers, e.g., Monte Carlo realizations at the bounds of a parameter.
+
+    """
+    lo, hi = quantile(np.asarray(values, dtype=np.float64), (0.158655, 0.841345))
+    return 0.5 * (hi - lo)
+
+
 # Open-coded Numba trapz is much faster than np.traz
 @jit(nopython=True, nogil=True, fastmath=True, cache=True)
 def trapz(y, x):

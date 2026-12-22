@@ -14,7 +14,7 @@ from fastspecfit.templates import VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.util import (
     C_LIGHT, TINY, F32MAX, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
     SMOOTH_KNOT_SPACING,
-    quantile, median, var2ivar, trapz_rebin, trapz_rebin_pre,
+    quantile, median, percentile_sigma, var2ivar, trapz_rebin, trapz_rebin_pre,
     _trapz_rebin_batch, fsftime, _uid)
 
 
@@ -1850,8 +1850,10 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             if specflux_monte is not None:
                 (tauv_monte, vdisp_monte, coeff_monte) = tuple(zip(*map(solver.solve, specflux_monte)))
 
-                with np.errstate(invalid='ignore'):
-                    vdisp_ivar = var2ivar(np.nanvar(vdisp_monte))
+                # Use percentiles because some realizations of noisy spectra
+                # can reach the bounds.
+                vdisp_sigma = percentile_sigma(vdisp_monte)
+                vdisp_ivar = var2ivar(vdisp_sigma, sigma=True)
 
                 if debug_plots and vdisp_ivar > 0.:
                     from fastspecfit.qa import _corner_plot
@@ -1860,7 +1862,6 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
                     age_monte = [get_age(coeff1) for coeff1 in coeff_monte]
                     tauv_sigma = np.nanstd(tauv_monte)
                     age_sigma = np.nanstd(age_monte)
-                    vdisp_sigma = np.nanstd(vdisp_monte)
 
                     truths = [vdisp, tauv, age]
                     sigmas = [vdisp_sigma, tauv_sigma, age_sigma]
