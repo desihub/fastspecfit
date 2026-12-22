@@ -88,9 +88,12 @@ and 3.7.0 include backward-incompatible changes to the data model (and, in
 3.7.0, to the command-line interface), and 3.4.2 and 3.6.1 add new features in
 patch releases. See the `change log`_ for details.
 
-John Moustakas gratefully acknowledges funding support for this work from the
-U.S. Department of Energy, Office of Science, Office of High Energy Physics
-under Award Number DE-SC0020086.
+Acknowledgments
+---------------
+
+John Moustakas gratefully acknowledges funding support for this work
+from the U.S. Department of Energy, Office of Science, Office of High
+Energy Physics under Award Number DE-SC0020086.
 
 | John Moustakas
 | Siena University
