@@ -48,9 +48,10 @@ line_components: []
 amplitude_constraints:
 
   # Allow every line amplitude to go negative (bounds become symmetric about
-  # zero). Measured amplitudes, fluxes, and EWs are then signed. Optional;
-  # defaults to false (non-negative amplitudes).
-  allow_negative: false
+  # zero), so that the measured amplitudes, fluxes, and EWs of undetected lines
+  # (and their uncertainties) are unbiased. Optional; defaults to true. Set to
+  # false to require non-negative amplitudes.
+  allow_negative: true
 
   # Fixed ratios: constrained amplitude = factor * reference amplitude.
   # Factors encode the theoretical flux ratio corrected to velocity-space

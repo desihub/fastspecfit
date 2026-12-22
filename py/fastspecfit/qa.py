@@ -1719,7 +1719,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         if np.max(filtflux) > _line_ymax:
                             _line_ymax = np.max(filtflux)
                         if np.min(emlinemodel[indx]) < _line_ymin:
-                            _line_ymin = 0.8 * np.min(emlinemodel[indx])
+                            _line_ymin = 1.4 * np.min(emlinemodel[indx])
                         if _line_ymax > line_ymax[iax]:
                             line_ymax[iax] = _line_ymax
                         if _line_ymin < line_ymin[iax]:

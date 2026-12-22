@@ -381,8 +381,8 @@ At fixed line kinematics $\boldsymbol{\theta}$ (i.e., the free velocity shifts
 and widths), the model is linear in the line amplitudes and in the slopes and
 intercepts of the local continuum patches used during line-masking.  We
 therefore iterate only on $\boldsymbol{\theta}$ and solve for the linear
-parameters $\mathbf{a}$ exactly, subject to their bounds (e.g., $A\geq0$), at
-every step (variable projection; Golub \& Pereyra 1973).  The function
+parameters $\mathbf{a}$ exactly, subject to their bounds, at every
+step (variable projection; Golub \& Pereyra 1973).  The function
 minimized is
 \begin{equation}
   \boxed{
@@ -404,10 +404,22 @@ A doublet whose amplitude ratio is free but bounded,
 $r_{\min} \leq A_2/A_1 \leq r_{\max}$, is also linear, because
 \begin{equation}
   (A_1,\,A_2) \;=\; a_1\,(1,\,r_{\min}) \;+\; a_2\,(1,\,r_{\max}),
-  \qquad a_1,\,a_2 \geq 0,
+  \qquad a_1\,a_2 \geq 0,
   \label{eq:doublet}
 \end{equation}
-spans exactly the allowed range of ratios.
+spans exactly the allowed range of ratios.  If the solution has coefficients of
+opposite sign, the ratio is at one of its limits, and we adopt the better of the
+two solutions with $a_1=0$ or $a_2=0$.
+
+\paragraph{Signed amplitudes.}
+By default, the bounds on the amplitudes are symmetric about zero, so emission
+lines can be negative.  If the amplitudes were required to be non-negative, the
+noise realizations of an undetected line would pile up at zero, which biases its
+mean flux high and its uncertainty low.  With signed amplitudes, the fluxes of
+undetected lines scatter around zero.  The two lines of a doublet with a free
+ratio always have the same sign.  A significantly negative line usually indicates
+absorption or a problem with the continuum model.  Non-negative amplitudes can be
+restored with \texttt{allow\_negative:~false} in the constraints file.
 
 \paragraph{Iterations.}
 The kinematic parameters are updated with a bounded Levenberg--Marquardt

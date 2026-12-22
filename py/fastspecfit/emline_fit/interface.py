@@ -251,9 +251,6 @@ def build_model(redshift,
                       camerapix,
                       model_fluxes)
 
-    # suppress negative pixels arising from resolution matrix
-    model_fluxes[model_fluxes < 0.] = 0.
-
     if continuum_patches is not None:
         # add patch pedestals to model fluxes
         _add_patches(obs_bin_centers, model_fluxes,

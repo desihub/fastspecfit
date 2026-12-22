@@ -71,8 +71,8 @@ class EmlineConstraints:
         self.amplitude_fixed = _getlist(ac, 'fixed')
         self.doublet_ratios  = _getlist(ac, 'doublet_ratios')
 
-        # optionally allow all line amplitudes to go negative
-        allow_negative = ac.get('allow_negative', False)
+        # allow all line amplitudes to go negative, unless told otherwise
+        allow_negative = ac.get('allow_negative', True)
         if not isinstance(allow_negative, bool):
             errmsg = f'amplitude_constraints.allow_negative must be true or false, not {allow_negative!r}.'
             log.critical(errmsg)
