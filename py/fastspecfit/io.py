@@ -63,7 +63,7 @@ MAX_FASTSPEC_COLUMNS = 999
 LINE_COLUMN_SUFFIXES = ('_MODELAMP', '_AMP', '_AMP_IVAR', '_FLUX', '_FLUX_IVAR',
                         '_BOXFLUX', '_BOXFLUX_IVAR', '_VSHIFT', '_VSHIFT_IVAR',
                         '_SIGMA', '_SIGMA_IVAR', '_CONT', '_CONT_IVAR', '_EW',
-                        '_EW_IVAR', '_FLUX_LIMIT', '_CHI2', '_NPIX')
+                        '_EW_IVAR', '_CHI2', '_NPIX')
 
 # identifying columns copied into MORELINES so it can be read/verified
 # independently of FASTSPEC/METADATA row order
@@ -2288,10 +2288,6 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
                                       unit=u.Angstrom)
                 add_field(f'{line}_EW_IVAR', dtype='f4',
                                       unit=1/u.Angstrom**2)
-                add_field(f'{line}_FLUX_LIMIT', dtype='f4',
-                                      unit=10**(-17)*u.erg/(u.second*u.cm**2))
-                #add_field(f'{line}_EW_LIMIT', dtype='f4',
-                #                      unit=u.Angstrom)
                 add_field(f'{line}_CHI2', dtype='f4')
                 add_field(f'{line}_NPIX', dtype=np.int32)
 

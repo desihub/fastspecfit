@@ -437,7 +437,6 @@ Name                        Type         Units                         Descripti
     LINENAME_CONT_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance in LINENAME_CONT.
            LINENAME_EW [6]_      float32                      Angstrom Rest-frame emission-line equivalent width.
       LINENAME_EW_IVAR [6]_      float32                 1 / Angstrom2 Inverse variance in LINENAME_EW.
-   LINENAME_FLUX_LIMIT [6]_      float32           1e-17 erg / (cm2 s) One-sigma emission-line flux uncertainty at fixed line kinematics (velocity shift and width).
          LINENAME_CHI2 [6]_      float32                               Chi-squared of the line-fit.
          LINENAME_NPIX [6]_        int32                               Number of unmasked pixels attributed to the emission line.
      LINENAME2_MOMENT1 [7]_      float32                      Angstrom First moment of the continuum-subtracted pixel values within +/- 5-sigma of the Gaussian line-center.
@@ -530,6 +529,13 @@ Data: FITS image [int32, 7781x3,338]
        earlier than ``4.0.0``, the amplitudes cannot be negative, and the
        uncertainties of faint lines are underestimated. To require non-negative
        amplitudes, set ``allow_negative: false`` in the constraints file.
+       The n-sigma flux limit of an undetected line is
+       n/sqrt(LINENAME_FLUX_IVAR), which replaces the LINENAME_FLUX_LIMIT column
+       in catalogs generated with versions earlier than ``4.0.0``. These
+       uncertainties do not include systematic errors in the continuum model.
+       For a line which was not fitted (e.g., a broad Balmer line
+       in an object without broad lines), or to assume a different line width, use
+       ``fastspecfit.emlines.line_flux_error``.
 
 .. [7] `LINENAME2` represents the following emission lines: CIV_1549, MGII_2800
        (using the mean wavelength of the doublet), HBETA, and OIII_5007.
