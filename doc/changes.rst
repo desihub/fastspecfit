@@ -10,6 +10,9 @@ README.
 3.7.1 (unreleased)
 ------------------
 
+* Fix ``--mp`` runs which could hang forever at NERSC, and raise an
+  exception if a multiprocessing worker dies; require Python 3.10 or
+  later [`PR #312`_].
 * Fix systematic errors in the emission-line measurements, model
   spectra, synthesized photometry, and ``DN4000`` due to masked pixels
   [`PR #311`_].
@@ -24,6 +27,7 @@ README.
 
 .. _`PR #309`: https://github.com/desihub/fastspecfit/pull/309
 .. _`PR #311`: https://github.com/desihub/fastspecfit/pull/311
+.. _`PR #312`: https://github.com/desihub/fastspecfit/pull/312
 
 3.7.0 (2026-12-13)
 ------------------
