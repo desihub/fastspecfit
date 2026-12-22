@@ -161,7 +161,7 @@ class Templates(object):
             log.critical(errmsg)
             raise ValueError(errmsg)
         self.vdisp_nominal = vdisp_nominal # [km/s] σ_stars reported when vdisp unmeasured
-        self.vdisp_nominal_kernel = float(np.sqrt(max(0., vdisp_nominal**2 - self.SIGMA_C3K**2)))
+        self.vdisp_nominal_kernel = self.vdisp_kernel(vdisp_nominal)
         self.vdisp_bounds = vdisp_bounds # [km/s]
         self.vdisp_sigma_relation = vdisp_sigma_relation # (a, b): log σ = a + b*(log M* − 11)
 
@@ -264,6 +264,25 @@ class Templates(object):
         template_dir = os.path.expandvars(os.environ.get('FTEMPLATES_DIR'))
         template_file = os.path.join(template_dir, template_version, f'ftemplates-{imf}-{template_version}.fits')
         return template_file
+
+
+    def vdisp_kernel(self, vdisp):
+        """Convolution kernel needed to broaden the templates to ``vdisp``.
+
+        Parameters
+        ----------
+        vdisp : :class:`float`
+            Stellar velocity dispersion in km/s (e.g., ``VDISP`` in the output
+            catalogs), which includes the native resolution of the templates.
+
+        Returns
+        -------
+        kernel : :class:`float`
+            Velocity dispersion kernel in km/s; zero if ``vdisp`` is not
+            larger than the resolution of the templates.
+
+        """
+        return float(np.sqrt(max(0., float(vdisp)**2 - self.SIGMA_C3K**2)))
 
 
     def convolve_vdisp_pre(self, templateflux):

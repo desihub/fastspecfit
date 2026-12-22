@@ -58,6 +58,9 @@ API
 .. automodule:: fastspecfit.util
    :members:
 
+.. automodule:: fastspecfit.vdisp
+   :members:
+
 .. automodule:: fastspecfit.emline_fit
    :members:
 

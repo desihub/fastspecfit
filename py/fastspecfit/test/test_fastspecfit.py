@@ -262,6 +262,36 @@ def test_qa_fastspec(fastspec_output, filenames, templates, outdir):
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+@pytest.mark.parametrize('output', ['fastspec_output', 'fastspec_fixedvdisp_output'])
+def test_qa_vdisp(output, request, filenames, templates, outdir, monkeypatch):
+    """The QA model is not broadened twice by the resolution of the templates."""
+    import fitsio
+    from fastspecfit.continuum import ContinuumTools
+    from fastspecfit.qa import fastqa, parse as qa_parse
+    from fastspecfit.templates import Templates
+
+    kernels = []
+    build = ContinuumTools.build_stellar_continuum
+
+    def _build(self, *args, **kwargs):
+        model = build(self, *args, **kwargs)
+        if kwargs.get('vdisp') is not None:
+            kernels.append(kwargs['vdisp'])
+            assert np.all(np.isfinite(model))
+        return model
+
+    monkeypatch.setattr(ContinuumTools, 'build_stellar_continuum', _build)
+    outfile = request.getfixturevalue(output)
+    cmd = (f'fastqa {outfile} --redrockfiles {filenames["redrockfile"]} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--templates {templates} --outdir {outdir / ("qa_vdisp_" + output)} --overwrite')
+    fastqa(args=qa_parse(options=cmd.split()[1:]))
+    vdisp = fitsio.read(outfile, ext='SPECPHOT', columns='VDISP')
+    assert len(kernels) == len(vdisp)
+    assert np.allclose(np.hypot(kernels, Templates.SIGMA_C3K), vdisp, atol=0.01)
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_fastspec_suprime(fastspec_suprime_output, suprime_filenames):
     """Test fastspec with an external photometric catalog (Suprime/HSC mode)."""
     import fitsio

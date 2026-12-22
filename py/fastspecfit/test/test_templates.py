@@ -41,6 +41,12 @@ class TestVdispNominal:
         expected = float(np.sqrt(max(0., VDISP_NOMINAL**2 - Templates.SIGMA_C3K**2)))
         assert np.isclose(loaded_T.vdisp_nominal_kernel, expected)
 
+    def test_vdisp_kernel(self, loaded_T):
+        """The kernel excludes the resolution of the templates."""
+        assert np.isclose(np.hypot(loaded_T.vdisp_kernel(200.), loaded_T.SIGMA_C3K), 200.)
+        assert loaded_T.vdisp_kernel(loaded_T.SIGMA_C3K) == 0.
+        assert loaded_T.vdisp_kernel(10.) == 0.
+
     def test_kernel_less_than_nominal(self, loaded_T):
         """Pre-convolution kernel is always less than the reported σ_stars."""
         assert loaded_T.vdisp_nominal_kernel < loaded_T.vdisp_nominal
