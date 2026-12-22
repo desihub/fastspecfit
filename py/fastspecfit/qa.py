@@ -326,7 +326,7 @@ def _compute_line_stats(EMFit, fastspec, data, redshift, snrcut=1.5):
     narrow_stats, broad_stats, uv_stats = [], [], []
     for name, isbroad, isbalmer in linetable.iterrows('name', 'isbroad', 'isbalmer'):
         linesnr = fastspec[f'{name.upper()}_AMP'] * np.sqrt(fastspec[f'{name.upper()}_AMP_IVAR'])
-        linez = redshift + fastspec[f'{name.upper()}_VSHIFT'] / C_LIGHT
+        linez = (1. + redshift) * (1. + fastspec[f'{name.upper()}_VSHIFT'] / C_LIGHT) - 1.
         linesigma = fastspec[f'{name.upper()}_SIGMA']
         if linesnr > snrcut:
             if isbroad:
@@ -525,13 +525,14 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg_narrow['sii_doublet'] = r'[SII] $\lambda6731/\lambda6716={:.3f}$'.format(fastspec['SII_DOUBLET_RATIO'])
 
         if line_stats is not None:
+            dvfactor = C_LIGHT / (1. + redshift) # rest-frame velocity [km/s]
             if line_stats['NARROW_Z'][0] != redshift:
                 if line_stats['NARROW_ZRMS'][0] > 0:
                     leg['dv_narrow'] = r'$\Delta v_{\mathrm{narrow}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['NARROW_Z'][0]-redshift), C_LIGHT*line_stats['NARROW_ZRMS'][0])
+                        dvfactor*(line_stats['NARROW_Z'][0]-redshift), dvfactor*line_stats['NARROW_ZRMS'][0])
                 else:
                     leg['dv_narrow'] = r'$\Delta v_{\mathrm{narrow}}=$'+r'${:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['NARROW_Z'][0]-redshift))
+                        dvfactor*(line_stats['NARROW_Z'][0]-redshift))
             if line_stats['NARROW_SIGMA'][0] != 0.0:
                 if line_stats['NARROW_SIGMARMS'][0] > 0:
                     leg['sigma_narrow'] = r'$\sigma_{\mathrm{narrow}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(
@@ -542,10 +543,10 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             if line_stats['UV_Z'][0] != redshift:
                 if line_stats['UV_ZRMS'][0] > 0:
                     leg_uv['dv_uv'] = r'$\Delta v_{\mathrm{UV}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['UV_Z'][0]-redshift), C_LIGHT*line_stats['UV_ZRMS'][0])
+                        dvfactor*(line_stats['UV_Z'][0]-redshift), dvfactor*line_stats['UV_ZRMS'][0])
                 else:
                     leg_uv['dv_uv'] = r'$\Delta v_{\mathrm{UV}}=$'+r'${:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['UV_Z'][0]-redshift))
+                        dvfactor*(line_stats['UV_Z'][0]-redshift))
             if line_stats['UV_SIGMA'][0] != 0.0:
                 if line_stats['UV_SIGMARMS'][0] > 0:
                     leg_uv['sigma_uv'] = r'$\sigma_{\mathrm{UV}}$'+r'$={:.0f}\pm{:.0f}$ km/s'.format(
@@ -556,10 +557,10 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             if line_stats['BROAD_Z'][0] != redshift:
                 if line_stats['BROAD_ZRMS'][0] > 0:
                     leg_broad['dv_broad'] = r'$\Delta v_{\mathrm{broad}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['BROAD_Z'][0]-redshift), C_LIGHT*line_stats['BROAD_ZRMS'][0])
+                        dvfactor*(line_stats['BROAD_Z'][0]-redshift), dvfactor*line_stats['BROAD_ZRMS'][0])
                 else:
                     leg_broad['dv_broad'] = r'$\Delta v_{\mathrm{broad}}=$'+r'${:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['BROAD_Z'][0]-redshift))
+                        dvfactor*(line_stats['BROAD_Z'][0]-redshift))
             if line_stats['BROAD_SIGMA'][0] != 0.0:
                 if line_stats['BROAD_SIGMARMS'][0] > 0:
                     leg_broad['sigma_broad'] = r'$\sigma_{\mathrm{broad}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(

@@ -1151,7 +1151,7 @@ class EMFitTools(object):
                 extras are needed only if we are not using this function in Monte Carlo iteration.)
 
                 """
-                linez = redshift + values[line_vshift] / C_LIGHT
+                linez = (1. + redshift) * (1. + values[line_vshift] / C_LIGHT) - 1.
                 linezwave = restwave * (1. + linez)
                 linesigma0 = values[line_sigma] # original value [km/s]
 
@@ -1407,7 +1407,7 @@ class EMFitTools(object):
                 distribution in a given patch centered on a given line.
 
                 """
-                linezwave = restwave * (1. + redshift + values[line_vshift] / C_LIGHT)
+                linezwave = restwave * (1. + redshift) * (1. + values[line_vshift] / C_LIGHT)
                 linesigma = values[line_sigma] # [km/s]
 
                 linesigma, _, linesigma_ang_window = preprocess_linesigma(
@@ -2126,8 +2126,8 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
         redshift, resolution_matrix, camerapix, results_monte=results_monte)
 
     msg = []
-    dv = C_LIGHT*(np.array([line_stats['UV_Z'][0], line_stats['BROAD_Z'][0], line_stats['NARROW_Z'][0]])-redshift)
-    dverr = C_LIGHT*np.array([line_stats['UV_ZRMS'][0], line_stats['BROAD_ZRMS'][0], line_stats['NARROW_ZRMS'][0]])
+    dv = C_LIGHT*(np.array([line_stats['UV_Z'][0], line_stats['BROAD_Z'][0], line_stats['NARROW_Z'][0]])-redshift) / (1. + redshift)
+    dverr = C_LIGHT*np.array([line_stats['UV_ZRMS'][0], line_stats['BROAD_ZRMS'][0], line_stats['NARROW_ZRMS'][0]]) / (1. + redshift)
     for label, units, val, valerr in zip(
             ['delta(v) UV', 'Balmer broad', 'narrow'],
             [' km/s', ' km/s', ' km/s'], dv, dverr):

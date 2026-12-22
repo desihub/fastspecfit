@@ -160,7 +160,7 @@ def emline_model_core(line_wavelength,
     line_amplitude : float
         Amplitude of the line.
     line_vshift : float
-        Velocity shift of the line in km/s.
+        Rest-frame velocity shift of the line in km/s.
     line_sigma : float
         Intrinsic Gaussian width of the line in km/s.
     log_obs_bin_centers : :class:`numpy.ndarray`
@@ -189,7 +189,7 @@ def emline_model_core(line_wavelength,
     sigma = line_sigma / C_LIGHT
 
     # observed line center
-    line_shift       = 1. + redshift + line_vshift / C_LIGHT
+    line_shift       = (1. + redshift) * (1. + line_vshift / C_LIGHT)
     shifted_line     = line_wavelength * line_shift
     log_shifted_line = np.log(shifted_line)
 

@@ -115,7 +115,7 @@ class LineMasker(object):
         linemask = np.zeros_like(wave, bool) # True - affected by possible emission line
         linenames = linetable['name'].value
 
-        zlinewaves = linetable['restwave'].value * (1. + redshift + linevshifts / C_LIGHT)
+        zlinewaves = linetable['restwave'].value * (1. + redshift) * (1. + linevshifts / C_LIGHT)
         linesigmas[(linesigmas > 0.) * (linesigmas < minlinesigma)] = minlinesigma
         linesigmas_ang = linesigmas * zlinewaves / C_LIGHT # [km/s --> Angstrom]
 
@@ -881,7 +881,7 @@ class LineMasker(object):
 
             linenames = list(pix['linepix'].keys())
             zlinewaves = EMFit.line_table[EMFit.line_in_range]['restwave'] * \
-                (1. + redshift + linevshifts[EMFit.line_in_range] / C_LIGHT)
+                (1. + redshift) * (1. + linevshifts[EMFit.line_in_range] / C_LIGHT)
             linesigmas_ang = linesigmas[EMFit.line_in_range] * zlinewaves / C_LIGHT
             nline = len(linenames)
 

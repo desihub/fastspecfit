@@ -429,7 +429,7 @@ Name                        Type         Units                         Descripti
     LINENAME_FLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance in LINENAME_FLUX.
       LINENAME_BOXFLUX [6]_      float32           1e-17 erg / (cm2 s) Boxcar-integrated emission-line flux.
  LINENAME_BOXFLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance in LINENAME_BOXFLUX.
-       LINENAME_VSHIFT [6]_      float32                        km / s Velocity shift relative to Z.
+       LINENAME_VSHIFT [6]_      float32                        km / s Rest-frame velocity shift relative to Z.
   LINENAME_VSHIFT_IVAR [6]_      float32                      s2 / km2 Inverse variance in LINENAME_VSHIFT.
         LINENAME_SIGMA [6]_      float32                        km / s Gaussian emission-line width (before convolution with the resolution matrix).
    LINENAME_SIGMA_IVAR [6]_      float32                      s2 / km2 Inverse variance in LINENAME_SIGMA.
@@ -509,7 +509,12 @@ Data: FITS image [int32, 7781x3,338]
        HALPHA, HALPHA_BROAD, NII_6584, SII_6716, SII_6731, ARIII_7135, OII_7320,
        OII_7330, SIII_9069, and SIII_9532. Note that in catalogs generated with
        ``FastSpecFit`` versions earlier than ``3.6.2``, H8 and H8_BROAD are
-       mislabeled as H6 and H6_BROAD, respectively.
+       mislabeled as H6 and H6_BROAD, respectively. The observed-frame line
+       center is restwave*(1+Z)*(1+LINENAME_VSHIFT/c). In catalogs
+       generated with earlier versions of ``FastSpecFit`` (through ``3.7.0``),
+       the line center is restwave*(1+Z+LINENAME_VSHIFT/c), so the
+       rest-frame velocity shift is LINENAME_VSHIFT/(1+Z) (and the inverse
+       variance is LINENAME_VSHIFT_IVAR*(1+Z)^2).
 
 .. [7] `LINENAME2` represents the following emission lines: CIV_1549, MGII_2800
        (using the mean wavelength of the doublet), HBETA, and OIII_5007.

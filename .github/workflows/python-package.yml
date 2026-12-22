@@ -20,11 +20,11 @@ jobs:
 
         steps:
             - name: Checkout code
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                 fetch-depth: 0
             - name: Set up Python ${{ matrix.python-version }}
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                 python-version: ${{ matrix.python-version }}
             - name: Install Python dependencies
@@ -40,7 +40,7 @@ jobs:
                 echo "FTEMPLATES_CACHE_DIR=$HOME/.cache/fastspecfit-templates" >> $GITHUB_ENV
                 python -c "from fastspecfit.templates import Templates; print('TEMPLATE_VERSION=' + Templates.DEFAULT_TEMPLATEVERSION)" >> $GITHUB_ENV
             - name: Cache template files
-              uses: actions/cache@v4
+              uses: actions/cache@v6
               with:
                 path: ${{ env.FTEMPLATES_CACHE_DIR }}
                 key: ${{ runner.os }}-fastspecfit-templates-${{ env.TEMPLATE_VERSION }}
@@ -58,11 +58,11 @@ jobs:
 
         steps:
             - name: Checkout code
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                 fetch-depth: 0
             - name: Set up Python ${{ matrix.python-version }}
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                 python-version: ${{ matrix.python-version }}
             - name: Install Python dependencies
@@ -76,7 +76,7 @@ jobs:
                 echo "FTEMPLATES_CACHE_DIR=$HOME/.cache/fastspecfit-templates" >> $GITHUB_ENV
                 python -c "from fastspecfit.templates import Templates; print('TEMPLATE_VERSION=' + Templates.DEFAULT_TEMPLATEVERSION)" >> $GITHUB_ENV
             - name: Cache template files
-              uses: actions/cache@v4
+              uses: actions/cache@v6
               with:
                 path: ${{ env.FTEMPLATES_CACHE_DIR }}
                 key: ${{ runner.os }}-fastspecfit-templates-${{ env.TEMPLATE_VERSION }}
@@ -98,11 +98,11 @@ jobs:
 
         steps:
             - name: Checkout code
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                 fetch-depth: 0
             - name: Set up Python ${{ matrix.python-version }}
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                 python-version: ${{ matrix.python-version }}
             - name: Install Python dependencies
@@ -121,11 +121,11 @@ jobs:
 
         steps:
             - name: Checkout code
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                 fetch-depth: 0
             - name: Set up Python ${{ matrix.python-version }}
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                 python-version: ${{ matrix.python-version }}
             - name: Install Python dependencies
