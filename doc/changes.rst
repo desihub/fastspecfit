@@ -12,9 +12,11 @@ README.
 
 * ``LINENAME_VSHIFT`` (and the ``vshift`` bounds) are now rest-frame
   velocities [`PR #307`_].
-
+* Move the web-app to `moustakas/fastspecfit-webapp`_ [`issue #299`_].
 
 .. _`PR #307`: https://github.com/desihub/fastspecfit/pull/307
+.. _`issue #299`: https://github.com/desihub/fastspecfit/issues/299
+.. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)
 ------------------
