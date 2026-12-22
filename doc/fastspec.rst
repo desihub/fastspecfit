@@ -515,6 +515,10 @@ Data: FITS image [int32, 7781x3,338]
        the line center is restwave*(1+Z+LINENAME_VSHIFT/c), so the
        rest-frame velocity shift is LINENAME_VSHIFT/(1+Z) (and the inverse
        variance is LINENAME_VSHIFT_IVAR*(1+Z)^2).
+       Weak Gaussian priors keep the velocity shifts and widths of undetected
+       lines near their initial values, so these quantities (and their
+       inverse variances) are only meaningful for well-detected lines. The
+       widths of the priors are set in ``emline-constraints.yaml``.
 
 .. [7] `LINENAME2` represents the following emission lines: CIV_1549, MGII_2800
        (using the mean wavelength of the doublet), HBETA, and OIII_5007.
