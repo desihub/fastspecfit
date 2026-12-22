@@ -450,3 +450,35 @@ class TestInterpolateMaskedFlux:
         good = wave < 10.
         interpolate_masked_flux(wave, flux, good, np.array([[0, 10], [10, 20]]))
         assert np.all(flux[:10] == 1.) and np.all(flux[10:] == 0.)
+
+
+# ── synthphot_spectrum ────────────────────────────────────────────────────────
+
+class TestSynthphotSpectrum:
+
+    @staticmethod
+    def _synthphot(masked, badflux=0.):
+        """Observed spectrum equal to the model (including the smooth continuum),
+        except in masked pixels.
+
+        """
+        from fastspecfit.emlines import synthphot_spectrum
+        from fastspecfit.photometry import Photometry
+        wave = np.arange(3600., 9824., 0.8)
+        model = 1. + wave / 5000.
+        smooth = np.full_like(wave, 0.1)
+        data = {'photsys': 'S',
+                'coadd_flux': np.where(masked(wave), badflux, model + smooth),
+                'coadd_ivar': np.where(masked(wave), 0., 1.)}
+        specphot = {}
+        synthphot_spectrum(Photometry(), data, specphot, wave, model, smooth)
+        return specphot
+
+    def test_masked_pixels(self):
+        """Masked pixels do not bias the photometry of the observed spectrum."""
+        full = self._synthphot(lambda wave: np.zeros(len(wave), bool))
+        gappy = self._synthphot(lambda wave: (wave > 6200.) & (wave < 6500.))
+        for band in 'GRZ':
+            assert full[f'FLUX_SYNTH_{band}'] > full[f'FLUX_SYNTH_SPECMODEL_{band}'] > 0.
+            for col in (f'FLUX_SYNTH_{band}', f'FLUX_SYNTH_SPECMODEL_{band}'):
+                assert np.isclose(gappy[col], full[col])

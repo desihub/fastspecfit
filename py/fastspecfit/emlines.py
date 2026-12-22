@@ -1463,19 +1463,24 @@ class EMFitTools(object):
         return line_stats
 
 
-def synthphot_spectrum(phot, data, specphot, modelwave, modelflux):
-    """Synthesize broadband photometry from the best-fitting continuum + emission-line model."""
+def synthphot_spectrum(phot, data, specphot, modelwave, modelflux, smoothflux):
+    """Synthesize broadband photometry from the observed (coadded) spectrum and from
+    the best-fitting continuum + emission-line model.
+
+    The flux of the observed spectrum is zero in masked pixels, so replace these
+    pixels with the best-fitting model, including the smooth continuum.
+
+    """
     filters = phot.synth_filters[data['photsys']]
 
-    synthmaggies = Photometry.get_ab_maggies(filters, modelflux / FLUXNORM, modelwave)
-    model_synthmag = Photometry.to_nanomaggies(synthmaggies)  # units of nanomaggies
+    masked = data['coadd_ivar'] <= 0.
+    obsflux = np.where(masked, modelflux + smoothflux, data['coadd_flux'])
 
-    model_synthphot = Photometry.parse_photometry(
-        phot.synth_bands, maggies=synthmaggies, nanomaggies=False,
-        lambda_eff=filters.effective_wavelengths.value)
+    synthmag = Photometry.to_nanomaggies(
+        Photometry.get_ab_maggies(filters, obsflux / FLUXNORM, modelwave))
+    model_synthmag = Photometry.to_nanomaggies(
+        Photometry.get_ab_maggies(filters, modelflux / FLUXNORM, modelwave))
 
-    synthmag = data['synthphot']['nanomaggies'].value
-    model_synthmag = model_synthphot['nanomaggies'].value
     for iband, band in enumerate(phot.synth_bands):
         bname =  band.upper()
         specphot[f'FLUX_SYNTH_{bname}'] = synthmag[iband] # * 'nanomaggies'
@@ -2175,10 +2180,12 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     wave_out, continuum_out, emlineflux_out, spectra_out = build_coadded_models(
         data, emlinewave, emlineflux_model_best, continuummodel_filled, smooth_continuum_filled)
 
-    # Optionally synthesize photometry (excluding the smoothcontinuum!)
+    # Optionally synthesize photometry (excluding the smooth continuum from the
+    # model photometry!)
     if synthphot:
         specflux_out = continuum_out + emlineflux_out
-        synthphot_spectrum(phot, data, specphot, wave_out, specflux_out)
+        synthphot_spectrum(phot, data, specphot, wave_out, specflux_out,
+                           spectra_out['SMOOTHCONTINUUM'].value[0])
 
     # measure DN(4000) without the emission lines
     if specphot['DN4000_IVAR'] > 0.:

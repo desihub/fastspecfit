@@ -14,7 +14,7 @@ from astropy.table import Table
 from fastspecfit.logger import log
 from fastspecfit.singlecopy import sc_data
 from fastspecfit.photometry import Photometry, release_to_photsys, desitarget_resolve_dec, releasedict
-from fastspecfit.util import FLUXNORM, SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, _uid
+from fastspecfit.util import SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, _uid
 from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
 
 
@@ -79,7 +79,7 @@ def one_spectrum(specdata, meta, uncertainty_floor=0.01, RV=3.1,
                  init_sigma_uv=None, init_sigma_narrow=None,
                  init_sigma_balmer=None, init_vshift_uv=None,
                  init_vshift_narrow=None, init_vshift_balmer=None,
-                 refit_linemask=True, fastphot=False, synthphot=True,
+                 refit_linemask=True, fastphot=False,
                  debug_plots=False):
     """Pre-process a single DESI spectrum for fitting.
 
@@ -117,8 +117,6 @@ def one_spectrum(specdata, meta, uncertainty_floor=0.01, RV=3.1,
         ``True``.
     fastphot : bool, optional
         If ``True``, skip spectroscopic processing. Defaults to ``False``.
-    synthphot : bool, optional
-        Synthesize photometry from the coadded spectrum. Defaults to ``True``.
     debug_plots : bool, optional
         Write diagnostic plots to the working directory. Defaults to ``False``.
 
@@ -311,20 +309,10 @@ def one_spectrum(specdata, meta, uncertainty_floor=0.01, RV=3.1,
         specdata.update(pix)
         del pix
 
-        # Optionally synthesize photometry from the coadded spectrum.
-        if synthphot:
-            synth_filters = phot.synth_filters[specdata['photsys']]
-            synthmaggies = Photometry.get_ab_maggies(
-                synth_filters, specdata['coadd_flux'] / FLUXNORM, specdata['coadd_wave'])
-
-            specdata['synthphot'] = Photometry.parse_photometry(
-                phot.synth_bands, maggies=synthmaggies, nanomaggies=False,
-                lambda_eff=synth_filters.effective_wavelengths.value)
-
     return specdata
 
 
-def one_stacked_spectrum(specdata, meta, synthphot=True, debug_plots=False):
+def one_stacked_spectrum(specdata, meta, debug_plots=False):
     """Pre-process a single stacked DESI spectrum for fitting.
 
     Similar to :func:`one_spectrum` but for stacked spectra: uses dummy
@@ -336,8 +324,6 @@ def one_stacked_spectrum(specdata, meta, synthphot=True, debug_plots=False):
         Per-object data dictionary. Modified in-place with processed arrays.
     meta : :class:`astropy.table.Row`
         Metadata row for this object.
-    synthphot : bool, optional
-        Synthesize photometry from the coadded spectrum. Defaults to ``True``.
     debug_plots : bool, optional
         Write diagnostic plots to the working directory. Defaults to ``False``.
 
@@ -353,7 +339,6 @@ def one_stacked_spectrum(specdata, meta, synthphot=True, debug_plots=False):
     phot = sc_data.photometry
 
     filters = phot.filters[specdata['photsys']]
-    synth_filters = phot.synth_filters[specdata['photsys']]
 
     # Dummy imaging photometry.
     maggies = np.zeros(len(phot.bands))
@@ -458,15 +443,6 @@ def one_stacked_spectrum(specdata, meta, synthphot=True, debug_plots=False):
 
     specdata.update(pix)
     del pix
-
-    # Optionally synthesize photometry from the coadded spectrum.
-    if synthphot:
-        synthmaggies = Photometry.get_ab_maggies(
-            synth_filters, specdata['coadd_flux'] / FLUXNORM, specdata['coadd_wave'])
-
-        specdata['synthphot'] = Photometry.parse_photometry(
-            phot.synth_bands, maggies=synthmaggies, nanomaggies=False,
-            lambda_eff=synth_filters.effective_wavelengths.value)
 
     return specdata
 
