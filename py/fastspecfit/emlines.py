@@ -987,7 +987,7 @@ class EMFitTools(object):
 
 
     def populate_emtable(self, fastfit, linemodel, emlineflux_model,
-                         emlinewave, emlineflux, emlineivar, oemlineivar,
+                         emlinewave, emlineflux, emlineivar,
                          specflux_nolines, redshift, resolution_matrices, camerapix,
                          results_monte=None, nminpix=7, nsigma=3., moment_nsigma=5.,
                          limitsigma_narrow_default=75., limitsigma_broad_default=1200.,
@@ -1056,8 +1056,8 @@ class EMFitTools(object):
             shi, ehi = get_boundaries(emlinewave_s,
                                       linezwave + 3. * linesigma_ang_window,
                                       linezwave + 10. * linesigma_ang_window)
-            borderindx = np.hstack((slo + np.where(oemlineivar_s[slo:elo] > 0.)[0],
-                                    shi + np.where(oemlineivar_s[shi:ehi] > 0.)[0]))
+            borderindx = np.hstack((slo + np.where(emlineivar_s[slo:elo] > 0.)[0],
+                                    shi + np.where(emlineivar_s[shi:ehi] > 0.)[0]))
             return borderindx
 
 
@@ -1069,7 +1069,7 @@ class EMFitTools(object):
             lo, hi = get_boundaries(emlinewave_s,
                                     linezwave - 5. * linesigma_ang_window,
                                     linezwave + 5. * linesigma_ang_window)
-            good = lo + np.where(oemlineivar_s[lo:hi] > 0.)[0]
+            good = lo + np.where(emlineivar_s[lo:hi] > 0.)[0]
             profile = np.exp(-0.5 * ((emlinewave_s[good] - linezwave) / linesigma_ang_window)**2)
             return np.sum(profile * dwaves[good]) / (np.sqrt(2. * np.pi) * linesigma_ang_window)
 
@@ -1081,7 +1081,6 @@ class EMFitTools(object):
         emlinewave_s = emlinewave[Wsrt]
         emlineflux_s = emlineflux[Wsrt]
         emlineivar_s = emlineivar[Wsrt]
-        oemlineivar_s = oemlineivar[Wsrt]
         emlineflux_model_s = emlineflux_model[Wsrt]
         specflux_nolines_s = specflux_nolines[Wsrt]
 
@@ -1163,7 +1162,8 @@ class EMFitTools(object):
                                                 linezwave - nsigma * linesigma_ang_window,
                                                 linezwave + nsigma * linesigma_ang_window)
 
-                patchindx = line_s + np.where(emlineivar_s[line_s:line_e] > 0.)[0]
+                # all the pixels, including any (interpolated) masked pixels
+                patchindx = np.arange(line_s, line_e)
 
                 # default values to return if not computed below
                 emlineflux_patch = []
@@ -1178,11 +1178,11 @@ class EMFitTools(object):
                 if np.abs(obsamps[line_amp]) > TINY:
                     flux = np.sqrt(2. * np.pi) * parameters[line_amp] * linezwave * linesigma0 / C_LIGHT
 
-                # Are the pixels based on the original inverse spectrum fully masked?
-                if line_s == line_e or np.sum(oemlineivar_s[line_s:line_e] == 0.) > 0.3 * (line_e - line_s):
+                # Are the pixels too heavily masked?
+                if line_s == line_e or np.sum(emlineivar_s[line_s:line_e] == 0.) > 0.3 * (line_e - line_s):
                     patchindx = [] # return null patch
                 else:
-                    if len(patchindx) >= nminpix: # magic number: require at least XX unmasked pixels centered on the line
+                    if len(patchindx) >= nminpix: # magic number: require at least XX pixels centered on the line
                         # boxcar integration of the flux
                         dwaves_patch = dwaves[patchindx]
                         emlineflux_patch = emlineflux_s[patchindx]
@@ -1223,7 +1223,7 @@ class EMFitTools(object):
             (ls, le), lineprofile = limit_lines.getLine(iline)
             if le > ls:
                 phi = lineprofile / limit_fluxnorm[iline]
-                limit_ivar = np.sum(oemlineivar[ls:le] * phi**2)
+                limit_ivar = np.sum(emlineivar[ls:le] * phi**2)
                 if limit_ivar > 0.:
                     fastfit[f'{linename}_FLUX_LIMIT'] = 1. / np.sqrt(limit_ivar)
 
@@ -1252,7 +1252,9 @@ class EMFitTools(object):
             (linez, linesigma, linesigma_ang, patchindx, clipflux) = extras
 
             npix = len(patchindx)
-            fastfit[f'{linename}_NPIX'] = npix
+            goodindx = np.array(patchindx, dtype=int)
+            goodindx = goodindx[emlineivar_s[goodindx] > 0.] # unmasked pixels
+            fastfit[f'{linename}_NPIX'] = len(goodindx)
 
             # If the local pixel window is too heavily masked, the pixel-level
             # measurements (BOXFLUX, CONT, EW, CHI2) are unavailable. However, the
@@ -1308,7 +1310,7 @@ class EMFitTools(object):
 
             flux_ivar, cont_ivar = 0., 0. # defaults if not computed below
 
-            if npix >= nminpix: # magic number: require at least XX unmasked pixels centered on the line
+            if npix >= nminpix: # magic number: require at least XX pixels centered on the line
                 fastfit[f'{linename}_AMP'] = obsamps[line_amp]
                 fastfit[f'{linename}_VSHIFT'] = values[line_vshift]
                 fastfit[f'{linename}_SIGMA'] = values[line_sigma]
@@ -1317,13 +1319,6 @@ class EMFitTools(object):
                 fastfit[f'{linename}_BOXFLUX'] = boxflux
                 fastfit[f'{linename}_FLUX'] = flux
                 fastfit[f'{linename}_CONT'] = cont
-
-                emlineflux_patch = emlineflux_s[patchindx]
-                emlineivar_patch = emlineivar_s[patchindx]
-                if np.any(emlineivar_patch == 0.):
-                    errmsg = 'Ivar should never be zero within an emission line!'
-                    log.critical(errmsg)
-                    raise ValueError(errmsg)
 
                 if results_monte is not None:
                     res = [get_fluxes(vv, pp, oo, fl, lf, sfnl) for  vv, pp, oo, fl, lf, sfnl in
@@ -1353,8 +1348,7 @@ class EMFitTools(object):
 
                 # require amp != 0 (line not dropped) to compute the flux and chi2
                 if np.abs(obsamps[line_amp]) > TINY:
-                    emlineflux_model_patch = emlineflux_model_s[patchindx]
-                    chi2 = np.sum(emlineivar_patch * (emlineflux_patch - emlineflux_model_patch)**2)
+                    chi2 = np.sum(emlineivar_s[goodindx] * (emlineflux_s[goodindx] - emlineflux_model_s[goodindx])**2)
                     fastfit[f'{linename}_CHI2'] = chi2
 
                     if results_monte is not None:
@@ -1713,6 +1707,33 @@ def test_broad_model(EMFit,
     return adopt_broad, delta_linechi2_balmer, delta_linendof_balmer
 
 
+def interpolate_masked_flux(wave, flux, good, camerapix):
+    """Linearly interpolate over masked pixels, in place and separately for each
+    camera (because the wavelengths of adjacent cameras overlap).
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray`
+        Wavelength array of all the cameras, one after the other.
+    flux : :class:`numpy.ndarray`
+        Corresponding flux array (modified in place).
+    good : :class:`numpy.ndarray` of bool
+        ``True`` for unmasked pixels.
+    camerapix : :class:`numpy.ndarray` of int
+        Start and end pixel indices for each camera.
+
+    """
+    for ss, ee in camerapix:
+        camgood = good[ss:ee]
+        if np.all(camgood):
+            continue
+        if np.any(camgood):
+            camwave, camflux = wave[ss:ee], flux[ss:ee]
+            camflux[~camgood] = np.interp(camwave[~camgood], camwave[camgood], camflux[camgood])
+        else:
+            flux[ss:ee] = 0. # fully masked camera
+
+
 def linefit(EMFit, linemodel, initial_guesses, param_bounds,
             emlinewave, emlineflux, emlineivar, weights, redshift,
             resolution_matrix, camerapix, debug=False, ftol=1e-5, xtol=1e-10):
@@ -1831,20 +1852,18 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
 
     # Combine pixels across all cameras
     emlinewave = np.hstack(data['wave'])
-    oemlineivar = np.hstack(data['ivar'])
+    emlineivar = np.hstack(data['ivar'])
     specflux = np.hstack(data['flux'])
 
     # portion of actual flux predicted to be due to emission lines
     emlineflux = specflux - continuummodel - smooth_continuum
 
-    emlineivar = np.copy(oemlineivar)
+    # Masked pixels have zero inverse variance, so they do not contribute to the
+    # fitting or to any chi2. We only interpolate over them in the flux, which
+    # must be continuous for the initial guesses, boxcar fluxes, and moments.
     _, emlinegood = ivar2var(emlineivar, clip=1e-8)
-    emlinebad = ~emlinegood
-
-    # This is a (dangerous???) hack.
-    if np.any(emlinebad):
-        emlineivar[emlinebad] = np.interp(emlinewave[emlinebad], emlinewave[emlinegood], emlineivar[emlinegood])
-        emlineflux[emlinebad] = np.interp(emlinewave[emlinebad], emlinewave[emlinegood], emlineflux[emlinegood]) # ???
+    emlineivar[~emlinegood] = 0.
+    interpolate_masked_flux(emlinewave, emlineflux, emlinegood, camerapix)
 
     weights = np.sqrt(emlineivar)
 
@@ -1858,12 +1877,9 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
             smooth_continuum_monte = smooth_continuum[np.newaxis, :]
         emlineflux_monte = specflux_monte - continuummodel_monte - smooth_continuum_monte
 
-        # Interpolate over bad pixels, as we do for the nominal spectrum.
-        if np.any(emlinebad):
-            for emlineflux_monte1 in emlineflux_monte:
-                emlineflux_monte1[emlinebad] = np.interp(
-                    emlinewave[emlinebad], emlinewave[emlinegood],
-                    emlineflux_monte1[emlinegood])
+        # Interpolate over masked pixels, as we do for the nominal spectrum.
+        for emlineflux_monte1 in emlineflux_monte:
+            interpolate_masked_flux(emlinewave, emlineflux_monte1, emlinegood, camerapix)
     else:
         nmonte = 0
 
@@ -2101,7 +2117,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     # Now fill the output table.
     line_stats = EMFit.populate_emtable(
         fastfit, linemodel_pref, emlineflux_model_pref, emlinewave,
-        emlineflux, emlineivar, oemlineivar, specflux_nolines,
+        emlineflux, emlineivar, specflux_nolines,
         redshift, resolution_matrix, camerapix, results_monte=results_monte)
 
     msg = []
@@ -2136,8 +2152,8 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     fastfit['DELTA_KINENDOF'] = delta_kinendof # ndof_constrained - ndof_relaxed
 
     # full-fit reduced chi2
-    rchi2 = np.sum(oemlineivar * (specflux - (continuummodel + smooth_continuum + emlineflux_model_best))**2)
-    rchi2 /= np.sum(oemlineivar > 0)  # dof??
+    rchi2 = np.sum(emlineivar * (specflux - (continuummodel + smooth_continuum + emlineflux_model_best))**2)
+    rchi2 /= np.sum(emlineivar > 0)  # dof??
     specphot['RCHI2'] = rchi2
 
     # Build the output model spectra.

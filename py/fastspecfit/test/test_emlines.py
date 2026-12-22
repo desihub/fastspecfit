@@ -353,14 +353,15 @@ class TestPopulateEmtableMasking:
         linemodel.meta['line_fluxes'] = line_fluxes
         model = emfit.bestfit(linemodel, redshift, wave, resolution_matrices, camerapix)
 
-        # the original inverse variance is zero in masked pixels but the
-        # inverse variance used in the fitting is interpolated
+        # corrupt the flux in masked pixels, which should not affect chi2
+        flux = model.copy()
         ivar = np.ones(npix)
-        oivar = np.ones(npix)
         if maskline is not None:
             linewave = restwave[emfit.line_map[maskline]]
             nsig = (wave - linewave) / (linewave * self.SIGMA / C_LIGHT)
-            oivar[(nsig > masklimits[0]) & (nsig < masklimits[1])] = 0.
+            masked = (nsig > masklimits[0]) & (nsig < masklimits[1])
+            ivar[masked] = 0.
+            flux[masked] += 10.
 
         # Monte Carlo realizations with a 5% scatter in the amplitudes
         scales = 1. + 0.05 * np.array([-1., 1., -1., 1.])
@@ -371,7 +372,7 @@ class TestPopulateEmtableMasking:
 
         fastfit = {}
         emfit.populate_emtable(
-            fastfit, linemodel, model, wave, model, ivar, oivar, np.ones(npix),
+            fastfit, linemodel, model, wave, flux, ivar, np.ones(npix),
             redshift, resolution_matrices, camerapix, results_monte=results_monte)
 
         return fastfit
@@ -417,3 +418,35 @@ class TestPopulateEmtableMasking:
         assert fastfit['HALPHA_NPIX'] > 0
         for col in ('FLUX', 'FLUX_IVAR', 'BOXFLUX', 'CONT', 'EW'):
             assert fastfit[f'HALPHA_{col}'] > 0.
+
+    def test_masked_pixels_excluded_from_chi2(self):
+        """Masked pixels do not contribute to CHI2 or NPIX."""
+        reference = self._populate()
+        fastfit = self._populate('halpha', (0., 1.))
+        assert fastfit['HALPHA_NPIX'] < reference['HALPHA_NPIX']
+        assert np.isclose(fastfit['HALPHA_CHI2'], 0.)
+
+
+# ── interpolate_masked_flux ───────────────────────────────────────────────────
+
+class TestInterpolateMaskedFlux:
+
+    def test_overlapping_cameras(self):
+        """Each camera is interpolated independently, including in the overlap."""
+        from fastspecfit.emlines import interpolate_masked_flux
+        wave = np.hstack((np.arange(0., 100.), np.arange(80., 180.)))
+        camerapix = np.array([[0, 100], [100, 200]])
+        truth = np.hstack((wave[:100], 1000. - wave[100:]))
+        good = np.ones(200, bool)
+        good[[50, 51, 90, 91, 105, 106, 150]] = False
+        flux = np.where(good, truth, -99.)
+        interpolate_masked_flux(wave, flux, good, camerapix)
+        assert np.allclose(flux, truth)
+
+    def test_fully_masked_camera(self):
+        from fastspecfit.emlines import interpolate_masked_flux
+        wave = np.arange(20.)
+        flux = np.ones(20)
+        good = wave < 10.
+        interpolate_masked_flux(wave, flux, good, np.array([[0, 10], [10, 20]]))
+        assert np.all(flux[:10] == 1.) and np.all(flux[10:] == 0.)

@@ -439,7 +439,7 @@ Name                        Type         Units                         Descripti
       LINENAME_EW_IVAR [6]_      float32                 1 / Angstrom2 Inverse variance in LINENAME_EW.
    LINENAME_FLUX_LIMIT [6]_      float32           1e-17 erg / (cm2 s) One-sigma emission-line flux uncertainty at fixed line kinematics (velocity shift and width).
          LINENAME_CHI2 [6]_      float32                               Chi-squared of the line-fit.
-         LINENAME_NPIX [6]_        int32                               Number of pixels attributed to the emission line.
+         LINENAME_NPIX [6]_        int32                               Number of unmasked pixels attributed to the emission line.
      LINENAME2_MOMENT1 [7]_      float32                      Angstrom First moment of the continuum-subtracted pixel values within +/- 5-sigma of the Gaussian line-center.
 LINENAME2_MOMENT1_IVAR [7]_      float32                 1 / Angstrom2 Inverse variance in LINENAME2_MOMENT1.
      LINENAME2_MOMENT2 [7]_      float32                     Angstrom2 Second moment of the flux relative to LINENAME2_MOMENT1.
