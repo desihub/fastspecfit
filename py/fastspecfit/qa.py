@@ -1074,7 +1074,7 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
     from fastspecfit.io import one_spectrum, one_stacked_spectrum
 
     if fitstack:
-        one_stacked_spectrum(data, metadata, synthphot=False)
+        one_stacked_spectrum(data, metadata)
     else:
         # To reproduce the emission-line mask (and, therefore, the smooth
         # continuum) of the original fit, refit the lines from the default
