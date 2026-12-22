@@ -95,7 +95,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | `emline_fit/` | Numba-accelerated emission-line model (Gaussian point evaluation at pixel centers), Jacobian, sparse representation, parameter mapping, variable-projection solver (`solver.py`), and public interface (`interface.py`, `utils.py`) |
 | `io.py` | `DESISpectra` class for reading DESI spectra; output FITS writing |
 | `photometry.py` | `Photometry` class — filter curves (via speclite), photometric bands, dust reddening |
-| `templates.py` | `Templates` class — reads SPS template FITS files, manages FFT convolution caching for velocity dispersion broadening |
+| `templates.py` | `Templates` class — reads SPS template FITS files, convolves them to a given velocity dispersion |
 | `resolution.py` | DESI resolution matrix handling; deconvolution using Koposov/rvspecfit approach; defines `SIGMA0_ANGSTROM` pre-convolution Gaussian sigma |
 | `linetable.py` | Reads `data/emlines.ecsv` emission-line parameter table; `EmlineConstraints` reads `data/emline-constraints.yaml` for kinematic groups, doublet bounds, and fitting-strategy parameters |
 | `igm.py` | `Inoue14` IGM attenuation (Ly-α forest) |
@@ -122,7 +122,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 
 ### Performance-Critical Code
 
-Numba `@jit` decorators are used heavily in `emline_fit/model.py`, `emline_fit/jacobian.py`, `continuum.py`, `resolution.py`, `igm.py`, and `util.py`. Expect JIT compilation overhead on first call. The `Templates` class pre-caches FFTs for velocity dispersion convolution up to `MAX_PRE_VDISP = 500 km/s`.
+Numba `@jit` decorators are used heavily in `emline_fit/model.py`, `emline_fit/jacobian.py`, `continuum.py`, `resolution.py`, `igm.py`, and `util.py`. Expect JIT compilation overhead on first call.
 
 ## Output File Structure
 

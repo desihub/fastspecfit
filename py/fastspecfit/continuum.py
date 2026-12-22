@@ -10,7 +10,7 @@ from numba import jit
 
 from fastspecfit.logger import log
 from fastspecfit.photometry import Photometry
-from fastspecfit.templates import Templates, VDISP_BOUNDS, TAUV_BOUNDS
+from fastspecfit.templates import VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.util import (
     C_LIGHT, TINY, F32MAX, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
     SMOOTH_KNOT_SPACING,
@@ -785,7 +785,7 @@ class ContinuumTools(object):
 
 
     def build_stellar_continuum(self, templateflux, templatecoeff,
-                                tauv, vdisp=None, conv_pre=None,
+                                tauv, vdisp=None,
                                 dust_emission=True):
 
         """Build a stellar continuum model.
@@ -804,9 +804,6 @@ class ContinuumTools(object):
             Velocity dispersion in km/s. If `None`, do not convolve to the
             specified velocity dispersion (usually because `templateflux` has
             already been smoothed to some nominal value).
-        conv_pre: :class:`tuple` or None
-            Optional preprocessing data to accelerate template convolution with vdisp
-            (may be present only if vdisp is not None).
         dust_emission : :class:`bool`
             Model impact of infrared dust emission spectrum. Energy-balance is used
             to compute the normalization of this spectrum.
@@ -817,34 +814,12 @@ class ContinuumTools(object):
             Full-wavelength, native-resolution, observed-frame model spectrum.
 
         """
-        if conv_pre is None or vdisp > Templates.MAX_PRE_VDISP:
-            # Compute the weighted sum of the templates.
-            contmodel = templatecoeff.dot(templateflux)
+        # Compute the weighted sum of the templates.
+        contmodel = templatecoeff.dot(templateflux)
 
-            # Optionally convolve to the desired velocity dispersion.
-            if vdisp is not None:
-                contmodel = self.templates.convolve_vdisp(contmodel, vdisp)
-        else:
-            # if conv_pre is present, it contains flux values for non-convolved
-            # regions of template fluxes, plus FTs of tempaltes for convolved
-            # region.  Both must be combined using template coefficients.
-            flux_lohi, ft_flux_mid, fft_len = conv_pre
-
-            # Compute the weighted sum of the templates.
-            cont_lohi   = templatecoeff.dot(flux_lohi)
-            ft_cont_mid = templatecoeff.dot(ft_flux_mid)
-
-            # Convolve to the desired velocity dispersion. Use the vdisp
-            # convolution that takes precomputed FT of flux for convolved
-            # region.
-            flux_len = templateflux.shape[1]
-            contmodel = self.templates.convolve_vdisp_from_pre(
-                cont_lohi, ft_cont_mid, flux_len, fft_len, vdisp)
-
-            # sanity check for debugging
-            #contmodel0 = templateflux.dot(templatecoeff)
-            #contmodel0 = self.templates.convolve_vdisp(contmodel0, vdisp)
-            #print("DIFF ", np.max(np.abs(contmodel - contmodel0)))
+        # Optionally convolve to the desired velocity dispersion.
+        if vdisp is not None:
+            contmodel = self.templates.convolve_vdisp(contmodel, vdisp)
 
         # [3] - Apply dust attenuation; ToDo: allow age-dependent
         # attenuation. Also compute the bolometric luminosity before and after
@@ -1968,7 +1943,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             sedmodel = CTools.optimizer_saved_contmodel
             sedmodel_nolines = CTools.build_stellar_continuum(
                 input_templateflux_nolines, coeff, tauv=tauv,
-                vdisp=None, conv_pre=None, dust_emission=False)
+                vdisp=None, dust_emission=False)
             desimodel_nolines = CTools.continuum_to_spectroscopy(sedmodel_nolines)
 
             # Get DN(4000).

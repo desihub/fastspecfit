@@ -22,8 +22,8 @@ VDISP_SIGMA_RELATION = (2.30, 0.25) # (a, b): log σ = a + b*(log M* − 11) [km
 class Templates(object):
     """Stellar population synthesis templates for continuum fitting.
 
-    Reads SPS template spectra from a FITS file and pre-caches FFTs for
-    velocity-dispersion convolution up to :attr:`MAX_PRE_VDISP` km/s.
+    Reads SPS template spectra from a FITS file and convolves them to the
+    nominal velocity dispersion.
 
     Parameters
     ----------
@@ -81,9 +81,6 @@ class Templates(object):
 
     DEFAULT_TEMPLATEVERSION = '2.2.0'
     DEFAULT_IMF = 'chabrier'
-
-    # highest vdisp for which we attempt to use cached FFTs
-    MAX_PRE_VDISP = 500.
 
     def __init__(self, template_file=None, template_version=None, imf=None,
                  mintemplatewave=None, maxtemplatewave=40e4, vdisp_nominal=VDISP_NOMINAL,
@@ -168,15 +165,8 @@ class Templates(object):
         pixkms_bounds = np.searchsorted(self.wave, self.PIXKMS_BOUNDS, 'left')
         self.pixkms_bounds = pixkms_bounds
 
-        # interpolation indices and weights used to pad the convolved
-        # wavelength range; see _pad_mid
-        self.pad_radius = Templates._gaussian_radius(Templates.MAX_PRE_VDISP / self.PIXKMS)
-        self.pad_interp = self._pad_interp(self.pad_radius)
-
-        self.conv_pre = self.convolve_vdisp_pre(self.flux)
         self.flux_nomvdisp = self.convolve_vdisp(self.flux, self.vdisp_nominal_kernel)
 
-        self.conv_pre_nolines = self.convolve_vdisp_pre(self.flux_nolines)
         self.flux_nolines_nomvdisp = self.convolve_vdisp(self.flux_nolines, self.vdisp_nominal_kernel)
 
         self.info = Table(templateinfo)
@@ -283,133 +273,6 @@ class Templates(object):
 
         """
         return float(np.sqrt(max(0., float(vdisp)**2 - self.SIGMA_C3K**2)))
-
-
-    def convolve_vdisp_pre(self, templateflux):
-        """Precompute FFT data to accelerate repeated velocity-dispersion convolutions.
-
-        Parameters
-        ----------
-        templateflux : :class:`numpy.ndarray`, shape (ntemplates, nwavelengths)
-            Array of template flux spectra.
-
-        Returns
-        -------
-        conv_pre : :class:`tuple`
-            ``(flux_lohi, ft_flux_mid, fft_len)`` where ``flux_lohi`` contains
-            the raw fluxes outside :attr:`PIXKMS_BOUNDS`, ``ft_flux_mid`` is
-            the FFT of the central wavelength range (padded on each side by
-            :attr:`pad_radius` pixels; see :meth:`_pad_mid`), and
-            ``fft_len`` is the padded FFT length.
-
-        """
-        import scipy.fft as sc_fft
-
-        # determine largest kernel we will support
-        # based on the maximum supported vdisp.
-        pixsize_kms = self.PIXKMS
-        sigma = Templates.MAX_PRE_VDISP / pixsize_kms # [pixels]
-        radius = Templates._gaussian_radius(sigma)
-        kernel_size = 2*radius + 1
-
-        lo, hi = self.pixkms_bounds
-
-        # extract the un-convolved ranges of templateflux and the padded
-        # convolved range
-        flux_lo = templateflux[:, :lo]
-        flux_hi = templateflux[:, hi:]
-        flux_mid = self._pad_mid(templateflux, self.pad_radius)
-
-        mid_len = flux_mid.shape[1]
-
-        fft_len = sc_fft.next_fast_len(mid_len + kernel_size - 1,
-                                       real=True)
-        ft_flux_mid = sc_fft.rfft(flux_mid, n=fft_len)
-
-        return (np.hstack((flux_lo, flux_hi)), ft_flux_mid, fft_len)
-
-
-    @staticmethod
-    def conv_pre_select(conv_pre, rows):
-        """Select a subset of templates from a :meth:`convolve_vdisp_pre` result.
-
-        Parameters
-        ----------
-        conv_pre : :class:`tuple` or None
-            Preprocessing structure from :meth:`convolve_vdisp_pre`, or
-            ``None``.
-        rows : array-like of int
-            Indices of the templates to keep.
-
-        Returns
-        -------
-        conv_pre_subset : :class:`tuple` or None
-            Preprocessing data restricted to the selected rows, or ``None``
-            if ``conv_pre`` is ``None``.
-
-        """
-        if conv_pre is None:
-            return None
-        else:
-            flux_lohi, ft_flux_mid, fft_len = conv_pre
-            return (flux_lohi[rows, :], ft_flux_mid[rows, :], fft_len)
-
-
-    def convolve_vdisp_from_pre(self, flux_lohi, ft_flux_mid, flux_len, fft_len, vdisp):
-        """Convolve a pre-decomposed spectrum with a velocity dispersion.
-
-        Uses precomputed FFT data for the central wavelength range (from
-        :meth:`convolve_vdisp_pre`) and raw fluxes for the peripheral ranges.
-
-        Parameters
-        ----------
-        flux_lohi : :class:`numpy.ndarray`, shape (2*lo,)
-            Concatenated raw fluxes for wavelengths outside
-            :attr:`PIXKMS_BOUNDS`.
-        ft_flux_mid : :class:`numpy.ndarray` of complex
-            FFT of the padded central wavelength range.
-        flux_len : :class:`int`
-            Total length of the output flux array.
-        fft_len : :class:`int`
-            Padded FFT length used for ``ft_flux_mid``.
-        vdisp : :class:`float`
-            Velocity dispersion in km/s; must be ≤ :attr:`MAX_PRE_VDISP`.
-
-        Returns
-        -------
-        output : :class:`numpy.ndarray`, shape (flux_len,)
-            Convolved flux spectrum.
-
-        """
-
-        import scipy.fft as sc_fft
-
-        assert vdisp <= Templates.MAX_PRE_VDISP
-
-        output = np.empty(flux_len)
-
-        pixsize_kms = self.PIXKMS
-        sigma = vdisp / pixsize_kms # [pixels]
-
-        radius = Templates._gaussian_radius(sigma)
-        kernel = Templates._gaussian_kernel1d(sigma, radius)
-
-        # compute FFT of Gaussian kernel, then complete convolution
-        ft_kernel = sc_fft.rfft(kernel, n=fft_len)
-        conv      = sc_fft.irfft(ft_flux_mid * ft_kernel, n=fft_len)
-
-        lo, hi = self.pixkms_bounds
-
-        # extract the central range, skipping the padding (eqv to
-        # mode='valid' on the padded array)
-        s = self.pad_radius + radius
-        e = s + hi - lo
-        output[lo:hi] = conv[s:e]
-
-        output[:lo] = flux_lohi[:lo]
-        output[hi:] = flux_lohi[lo:]
-
-        return output
 
 
     def convolve_vdisp(self, templateflux, vdisp):
@@ -522,13 +385,7 @@ class Templates(object):
 
         """
         lo, hi = self.pixkms_bounds
-        if radius <= self.pad_radius:
-            i0, wt = self.pad_interp
-            keep = np.arange(self.pad_radius - radius, self.pad_radius + radius)
-            i0, wt = i0[keep], wt[keep]
-        else:
-            i0, wt = self._pad_interp(radius)
-
+        i0, wt = self._pad_interp(radius)
         pad = templateflux[..., i0] * (1. - wt) + templateflux[..., i0+1] * wt
         return np.concatenate((pad[..., :radius], templateflux[..., lo:hi],
                                pad[..., radius:]), axis=-1)
