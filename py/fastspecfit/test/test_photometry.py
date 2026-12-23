@@ -317,8 +317,18 @@ def test_gather_tractorphot_missing_brick(tmp_path):
         'BRICKNAME': [BRICK], 'BRICKID': [OBJ_A['BRICKID']], 'BRICK_OBJID': [OBJ_A['OBJID']],
         'RELEASE': [OBJ_A['RELEASE']], 'PHOTSYS': ['S'],
     })
+    # not a Legacy Surveys directory
+    with pytest.raises(FileNotFoundError, match='No north or south'):
+        gather_tractorphot(cat, legacysurveydir=str(tmp_path))
+
+    (tmp_path / 'south').mkdir()
     with pytest.raises(FileNotFoundError, match='--fphotodir'):
         gather_tractorphot(cat, legacysurveydir=str(tmp_path))
+
+    # objects without targeting photometry can be outside the footprint
+    cat.remove_columns(['BRICKNAME', 'BRICKID', 'BRICK_OBJID', 'RELEASE', 'PHOTSYS'])
+    out = gather_tractorphot(cat, legacysurveydir=str(tmp_path))
+    assert out['FLUX_R'][0] == 0.
 
 
 def test_gather_tractorphot_bad_photsys(legacysurveydir):

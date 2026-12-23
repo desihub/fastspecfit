@@ -1236,8 +1236,7 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         if not os.path.isfile(tractorfile):
             errmsg = (f'Tractor catalog {tractorfile} not found; set the correct '
                       f'path via --fphotodir or the $FPHOTO_DIR environment variable.')
-            log.critical(errmsg)
-            raise FileNotFoundError(errmsg)
+            raise FileNotFoundError(errmsg) # logged by the calling driver
 
         # Some commissioning and SV targets can have brick_primary==False, so don't require it here.
         #<Table length=1>
@@ -1285,6 +1284,8 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         if restrict_region is not None:
             tractorfile = os.path.join(legacysurveydir, restrict_region, 'tractor', brick[:3], f'tractor-{brick}.fits')
             if not os.path.isfile(tractorfile):
+                log.warning(f'No Tractor catalog for brick {brick} in {legacysurveydir}; '
+                            f'no photometry for {len(ipos)} object(s).')
                 return out
         else:
             tractorfile_north = os.path.join(legacysurveydir, 'north', 'tractor', brick[:3], f'tractor-{brick}.fits')
@@ -1299,6 +1300,8 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
                 else:
                     tractorfile = tractorfile_north
             elif not os.path.isfile(tractorfile_north) and not os.path.isfile(tractorfile_south):
+                log.warning(f'No Tractor catalog for brick {brick} in {legacysurveydir}; '
+                            f'no photometry for {len(ipos)} object(s).')
                 return out
 
         _tractor = fitsio.read(tractorfile, columns=['RA', 'DEC', 'BRICK_PRIMARY'], upper=True)
@@ -1403,11 +1406,10 @@ def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
         desi_root = get_desi_root_readonly()
         legacysurveydir = os.path.join(desi_root, 'external', 'legacysurvey', 'dr9')
 
-    if not os.path.isdir(legacysurveydir):
-        errmsg = (f'Legacy Surveys directory {legacysurveydir} not found; set the correct '
+    if not any(os.path.isdir(os.path.join(legacysurveydir, region)) for region in ('north', 'south')):
+        errmsg = (f'No north or south Tractor catalogs found in {legacysurveydir}; set the correct '
                   f'path via --fphotodir or the $FPHOTO_DIR environment variable.')
-        log.critical(errmsg)
-        raise FileNotFoundError(errmsg)
+        raise FileNotFoundError(errmsg) # logged by the calling driver
 
     if 'dr9' in legacysurveydir:
         datarelease = 'dr9'

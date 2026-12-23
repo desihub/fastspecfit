@@ -488,6 +488,8 @@ class DESISpectra(object):
             if '[' in photobase and ']' in photobase:
                 try:
                     fphotoext = photobase[photobase.find('[')+1:photobase.find(']')]
+                    if fphotoext.isdigit(): # extension number, not name
+                        fphotoext = int(fphotoext)
                     fphotodir = os.path.join(photodir, photobase[:photobase.find('[')])
                 except:
                     pass
@@ -1503,6 +1505,11 @@ class DESISpectra(object):
 
                     metas.append(meta)
         else:
+            if self.fphotodir is None or not os.path.isfile(self.fphotodir):
+                errmsg = (f'Photometric catalog {self.fphotodir} not found; set the correct '
+                          f'path via --fphotodir or the $FPHOTO_DIR environment variable.')
+                raise FileNotFoundError(errmsg) # logged by the calling driver
+
             phot_tbl = Table(fitsio.read(self.fphotodir, ext=self.fphotoext, columns=PHOTCOLS))
             log.info(f'Read {len(phot_tbl):,d} objects from {self.fphotodir}')
 

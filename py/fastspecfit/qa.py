@@ -2250,7 +2250,8 @@ def fastqa(args=None, comm=None):
                                      specfile_prefix=args.specfile_prefix,
                                      qnfile_prefix=args.qnfile_prefix)
             except FileNotFoundError as err:
-                sys.exit(str(err)) # exit without a traceback
+                log.critical(err)
+                sys.exit(1) # exit without a traceback
             if len(Spec.specfiles) == 0:
                 log.critical(f'No spectra found for the objects in {args.fastfitfile[0]} using {redrockfile}')
                 sys.exit(1)

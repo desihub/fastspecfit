@@ -230,6 +230,15 @@ def test_qa_fastphot(fastphot_output, filenames, templates, outdir):
     assert len(list(Path(qa_outdir).glob('*.png'))) > 0
 
 
+def test_missing_redrockfile(outdir, capsys):
+    """The fitting exits immediately if any input file is missing."""
+    from fastspecfit.fastspecfit import fastphot
+    with pytest.raises(SystemExit) as err:
+        fastphot(args=['nonexistent/redrock-0.fits', '-o', str(outdir / 'missing.fits')])
+    assert err.value.code == 1
+    assert 'nonexistent/redrock-0.fits' in capsys.readouterr().out
+
+
 def test_qa_missing_redrockfile(fastphot_output, outdir, capsys):
     """fastqa exits immediately if the redrock files cannot be found."""
     from fastspecfit.qa import fastqa

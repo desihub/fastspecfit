@@ -360,3 +360,28 @@ def test_update_qso_redshifts(tmp_path):
     DESISpectra.update_qso_redshifts(zb, meta, qnfile, np.arange(nobj), 'loa')
     assert np.all(zb['Z'] == [2., 2., 1., 1.])
     assert np.all(zb['ZWARN'] == [4, 4, 0, 0])
+
+
+# ── DESISpectra._gather_photometry ────────────────────────────────────────────
+
+def test_missing_photometric_catalog(tmp_path):
+    """The error message says how to specify a non-standard catalog."""
+    from types import SimpleNamespace
+    from fastspecfit.io import DESISpectra
+
+    phot = SimpleNamespace(uniqueid_col='TARGETID', readcols=['TARGETID'],
+                           fluxcols=['FLUX_R'], fluxivarcols=['FLUX_IVAR_R'])
+    Spec = DESISpectra(phot=phot, cosmo=None, fphotodir=str(tmp_path / 'nonexistent.fits'))
+    Spec.meta = [Table({'TARGETID': [1]})]
+    with pytest.raises(FileNotFoundError, match='--fphotodir'):
+        Spec._gather_photometry()
+
+
+@pytest.mark.parametrize('suffix, ext', [('', None), ('[PHOTINFO]', 'PHOTINFO'), ('[1]', 1)])
+def test_fphotodir_extension(suffix, ext):
+    """The extension of the photometric catalog can be a name or a number."""
+    from fastspecfit.io import DESISpectra
+
+    Spec = DESISpectra(phot=None, cosmo=None, fphotodir=f'/path/to/catalog.fits{suffix}')
+    assert Spec.fphotodir == '/path/to/catalog.fits'
+    assert Spec.fphotoext == ext

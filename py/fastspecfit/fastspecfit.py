@@ -291,6 +291,11 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
     if mode.stacked:
         args.ignore_photometry = True
 
+    missing = [infile for infile in args.redrockfiles if not os.path.isfile(infile)]
+    if missing:
+        log.critical(f'{len(missing)}/{len(args.redrockfiles)} input file(s) not found, e.g., {missing[0]}')
+        sys.exit(1)
+
     # check for mandatory environment variables
     envlist = []
     if not mode.stacked and args.redux_dir is None:
@@ -373,7 +378,8 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
                                      specfile_prefix=args.specfile_prefix, qnfile_prefix=args.qnfile_prefix,
                                      use_quasarnet=args.use_quasarnet, specprod=args.specprod)
             except FileNotFoundError as err:
-                sys.exit(str(err)) # exit without a traceback
+                log.critical(err)
+                sys.exit(1) # exit without a traceback
             if len(Spec.specfiles) == 0:
                 return 0
 
