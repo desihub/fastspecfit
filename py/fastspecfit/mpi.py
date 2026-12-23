@@ -14,6 +14,7 @@ from astropy.table import Table, vstack
 
 from fastspecfit.io import get_qa_filename
 from fastspecfit.logger import log
+from fastspecfit.modes import get_mode
 from fastspecfit.util import SMOOTH_KNOT_SPACING, fsftime, spawn_executor
 
 
@@ -22,7 +23,7 @@ def _get_ntargets_one(args):
 
 
 def get_ntargets_one(specfile, htmldir_root, outdir_root, coadd_type='healpix',
-                     makeqa=False, overwrite=False, fastphot=False):
+                     makeqa=False, overwrite=False, mode='fastspec'):
     """Count the number of targets to process in a single output file."""
     if makeqa:
         if overwrite:
@@ -33,7 +34,7 @@ def get_ntargets_one(specfile, htmldir_root, outdir_root, coadd_type='healpix',
             meta = fitsio.read(specfile, 'METADATA', columns=['SURVEY', 'PROGRAM', 'TARGETID', pixcol])
             ntargets = 0
             for meta1 in meta:
-                pngfile = get_qa_filename(meta1, coadd_type, outdir=outdir, fastphot=fastphot)
+                pngfile = get_qa_filename(meta1, coadd_type, outdir=outdir, mode=mode)
                 #print(pngfile)
                 if not os.path.isfile(pngfile):
                     ntargets += 1
@@ -236,7 +237,7 @@ def plan_makeqa(outdir, htmldir, outprefix, coadd_type, survey, program,
 def plan(comm=None, specprod=None, specprod_dir=None, coadd_type='healpix',
          survey=None, program=None, healpix=None, tile=None, night=None,
          sample=None, outdir_data='.', mp=1, merge=False, makeqa=False,
-         fastphot=False, overwrite=False, nthreads=1):
+         mode='fastspec', overwrite=False, nthreads=1):
     """Determine which files still need to be processed.
 
     Parameters
@@ -275,8 +276,8 @@ def plan(comm=None, specprod=None, specprod_dir=None, coadd_type='healpix',
     makeqa : :class:`bool`, optional
         If ``True``, plan for QA generation rather than fitting. Default is
         ``False``.
-    fastphot : :class:`bool`, optional
-        If ``True``, use ``fastphot`` output filenames. Default is ``False``.
+    mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Defaults to ``'fastspec'``.
     overwrite : :class:`bool`, optional
         If ``True``, include files that already have output. Default is
         ``False``.
@@ -309,12 +310,8 @@ def plan(comm=None, specprod=None, specprod_dir=None, coadd_type='healpix',
         ntargets = None
     else:
         t0 = time.time()
-        if fastphot:
-            outprefix = 'fastphot'
-            gzip = False
-        else:
-            outprefix = 'fastspec'
-            gzip = True
+        mode = get_mode(mode)
+        outprefix, gzip = mode.prefix, mode.gzip
 
         redux_dir = os.path.expandvars(os.environ.get('DESI_SPECTRO_REDUX'))
 
@@ -358,7 +355,7 @@ def plan(comm=None, specprod=None, specprod_dir=None, coadd_type='healpix',
             if len(outfiles) == 0:
                 log.debug(f'No {outprefix} files in {outdir} left to do!')
                 return '', list(), list(), None
-            ntargs = [(outfile, htmldir, outdir, coadd_type, True, overwrite, fastphot)
+            ntargs = [(outfile, htmldir, outdir, coadd_type, True, overwrite, mode)
                       for outfile in outfiles]
         else:
             if sample is not None: # special case of an input catalog
@@ -480,22 +477,20 @@ def _read_to_merge_one(args):
     return read_to_merge_one(*args)
 
 
-def read_to_merge_one(filename, fastphot):
+def read_to_merge_one(filename, mode='fastspec'):
     """Read metadata, specphot, and fastfit tables from one output file."""
     from fastspecfit.io import read_fastspec_table
 
     info = fitsio.FITS(filename)
     meta = Table(info['METADATA'].read())
     specphot = Table(info['SPECPHOT'].read())
-    if fastphot:
-        fastfit = None
-    else:
-        fastfit = read_fastspec_table(info)
+    # NB: read_fastspec_table only supports the FASTSPEC HDU
+    fastfit = None if get_mode(mode).hdu is None else read_fastspec_table(info)
     return meta, specphot, fastfit
 
 
 def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
-             mergefile=None, fastphot=False, split_hdu=False,
+             mergefile=None, mode='fastspec', split_hdu=False,
              nside_main=None, mp=1):
     """Read and concatenate a set of per-healpix/tile output files into one catalog."""
     from astropy.table import vstack
@@ -503,8 +498,10 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
     from fastspecfit.io import write_fastspecfit
     from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
 
+    mode = get_mode(mode)
+
     t0 = time.time()
-    meta, specphot, fastfit = [], [], []
+    meta, specphot, fastfit = [], [], None
 
     nfiles = len(outfiles)
     nlog = max(nfiles // 10, 100) # report every 10% (but no more often than every 100 files)
@@ -521,7 +518,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
                          f'{dt/60.:.1f} min; about {dt*(nfiles-ifile)/ifile/60.:.1f} min left.')
         return out
 
-    mpargs = [[outfile, fastphot] for outfile in outfiles]
+    mpargs = [[outfile, mode] for outfile in outfiles]
     if mp > 1:
         chunksize = max(nfiles // (4 * mp), 1)
         with spawn_executor(mp) as P:
@@ -535,7 +532,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
 
     meta = vstack(out[0])
     specphot = vstack(out[1])
-    if not fastphot:
+    if mode.hdu is not None:
         fastfit = vstack(out[2])
     del out
 
@@ -583,7 +580,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
             deps2[key] = getdep(hdr, key)
 
     write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=mergefile,
-                      specprod=specprod, coadd_type=coadd_type, fastphot=fastphot,
+                      specprod=specprod, coadd_type=coadd_type, mode=mode,
                       fphotofile=deps2['FPHOTO_FILE'], template_file=deps2['FTEMPLATES_FILE'],
                       emlinesfile=deps2['EMLINES_FILE'], constraintsfile=deps2['CONSTRAINTS_FILE'],
                       inputz=deps['INPUTZ'], inputseeds=deps['INPUTS'],
@@ -601,7 +598,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
 
 def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
                       healpix=None, tile=None, night=None, sample=None, outsuffix=None,
-                      fastphot=False, specprod_dir=None, outdir_data='.',
+                      mode='fastspec', specprod_dir=None, outdir_data='.',
                       split_hdu=False, fastfiles_to_merge=None, merge_suffix=None,
                       mergedir=None, supermerge=False, overwrite=False, nside_main=None,
                       mp=1):
@@ -633,8 +630,8 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
         Input sample catalog; overrides file-system discovery.
     outsuffix : :class:`str` or None, optional
         Suffix for the merged output filename; defaults to ``specprod``.
-    fastphot : :class:`bool`, optional
-        If ``True``, merge ``fastphot`` output files. Default is ``False``.
+    mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode of the catalogs to merge. Defaults to ``'fastspec'``.
     specprod_dir : :class:`str` or None, optional
         Override the standard specprod directory path.
     outdir_data : :class:`str`, optional
@@ -672,10 +669,8 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
         log.critical(errmsg)
         raise ValueError(errmsg)
 
-    if fastphot:
-        outprefix = 'fastphot'
-    else:
-        outprefix = 'fastspec'
+    mode = get_mode(mode)
+    outprefix = mode.prefix
 
     if mergedir is None:
         mergedir = os.path.join(outdir_data, specprod, 'catalogs')
@@ -697,7 +692,7 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
             log.info(f'Merging {len(outfiles):,d} catalogs')
             mergefile = os.path.join(mergedir, f'{outprefix}-{outsuffix}.fits')
             _domerge(outfiles, mergefile=mergefile, outprefix=outprefix,
-                     specprod=specprod, coadd_type=coadd_type, fastphot=fastphot,
+                     specprod=specprod, coadd_type=coadd_type, mode=mode,
                      split_hdu=split_hdu, nside_main=nside_main, mp=mp)
         else:
             log.info(f'No catalogs found: {_outfiles}')
@@ -715,11 +710,11 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
                 return
 
         _, _, outfiles, _ = plan(specprod=specprod, sample=sample, merge=True,
-                                 fastphot=fastphot, specprod_dir=specprod_dir,
+                                 mode=mode, specprod_dir=specprod_dir,
                                  outdir_data=outdir_data, overwrite=overwrite)
         if len(outfiles) > 0:
             _domerge(outfiles, mergefile=mergefile, outprefix=outprefix,
-                     specprod=specprod, coadd_type=coadd_type, fastphot=fastphot,
+                     specprod=specprod, coadd_type=coadd_type, mode=mode,
                      split_hdu=split_hdu, nside_main=nside_main, mp=mp)
 
     elif coadd_type in ('healpix', 'uniqpix') and sample is None:
@@ -736,7 +731,7 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
                     continue
                 _, _, outfiles, _ = plan(specprod=specprod, coadd_type=coadd_type,
                                          survey=survey, program=program, healpix=healpix,
-                                         merge=True, fastphot=fastphot, specprod_dir=specprod_dir,
+                                         merge=True, mode=mode, specprod_dir=specprod_dir,
                                          outdir_data=outdir_data, overwrite=overwrite)
                 if len(outfiles) > 0:
                     # split main/dark and main/bright merge files
@@ -750,7 +745,7 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
                             do_split_hdu = True
                         
                     _domerge(outfiles, mergefile=mergefile, outprefix=outprefix, specprod=specprod,
-                             coadd_type=coadd_type, fastphot=fastphot, split_hdu=do_split_hdu, 
+                             coadd_type=coadd_type, mode=mode, split_hdu=do_split_hdu, 
                              nside_main=use_nside_main, mp=mp)
     else:
         mergefile = os.path.join(mergedir, f'{outprefix}-{specprod}-{coadd_type}.fits')
@@ -758,11 +753,11 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
             log.info(f'Merged output file {mergefile} exists!')
             return
         _, _, outfiles, _ = plan(specprod=specprod, coadd_type=coadd_type, tile=tile, night=night,
-                                 merge=True, fastphot=fastphot, specprod_dir=specprod_dir,
+                                 merge=True, mode=mode, specprod_dir=specprod_dir,
                                  outdir_data=outdir_data, overwrite=overwrite)
         if len(outfiles) > 0:
             _domerge(outfiles, mergefile=mergefile, outprefix=outprefix,
-                     specprod=specprod, coadd_type=coadd_type, fastphot=fastphot,
+                     specprod=specprod, coadd_type=coadd_type, mode=mode,
                      split_hdu=split_hdu, nside_main=nside_main, mp=mp)
 
 
@@ -771,9 +766,9 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
 # per-file worker (_perfile_run) can call it from the fastspecfit.mpi module.
 # ---------------------------------------------------------------------------
 
-def build_cmdargs(args, redrockfile, outfile, sample=None, fastphot=False,
+def build_cmdargs(args, redrockfile, outfile, sample=None, mode='fastspec',
                   input_redshifts=False):
-    """Build the command-line argument string for fastspec, fastphot, or fastqa.
+    """Build the command-line argument string for a fitting mode or fastqa.
 
     Parameters
     ----------
@@ -786,15 +781,15 @@ def build_cmdargs(args, redrockfile, outfile, sample=None, fastphot=False,
     sample : :class:`astropy.table.Table` or None, optional
         Optional target sample table with columns
         ``{SURVEY, PROGRAM, TARGETID}`` and either ``UNIQPIX`` or ``HEALPIX``.
-    fastphot : :class:`bool`, optional
-        If ``True``, build arguments for ``fastphot`` instead of ``fastspec``.
+    mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Defaults to ``'fastspec'``.
     input_redshifts : :class:`bool`, optional
         If ``True``, include input redshifts from ``sample['Z']``.
 
     Returns
     -------
     cmd : :class:`str`
-        Executable name (``'fastspec'``, ``'fastphot'``, or ``'fastqa'``).
+        Executable name (the name of the mode, or ``'fastqa'``).
     cmdargs : :class:`str`
         Command-line argument string.
     logfile : :class:`str`
@@ -809,7 +804,7 @@ def build_cmdargs(args, redrockfile, outfile, sample=None, fastphot=False,
             cmdargs += f' --cosmology={args.cosmology}'
             cmdargs += f' --omega-m={args.omega_m}'
     else:
-        cmd = 'fastphot' if fastphot else 'fastspec'
+        cmd = get_mode(mode).name
         cmdargs = f'{redrockfile} -o={outfile} --mp={args.mp}'
 
         if args.ignore_quasarnet:
@@ -888,23 +883,23 @@ def build_cmdargs(args, redrockfile, outfile, sample=None, fastphot=False,
 
 _perfile_sample = None
 _perfile_rank = None
-_perfile_fastphot = False
+_perfile_mode = 'fastspec'
 _perfile_input_redshifts = False
 
 
-def _perfile_init(init_sc_args, sample, rank, fastphot, input_redshifts):
+def _perfile_init(init_sc_args, sample, rank, mode, input_redshifts):
     """Pool initializer for --mp-per-file mode.
 
     Loads sc_data once per worker process and stores per-run state in
     module-level globals so that _perfile_run() can access them without
     per-task pickling overhead.
     """
-    global _perfile_sample, _perfile_rank, _perfile_fastphot, _perfile_input_redshifts
+    global _perfile_sample, _perfile_rank, _perfile_mode, _perfile_input_redshifts
     from fastspecfit.singlecopy import sc_data
     sc_data.initialize(**init_sc_args)
     _perfile_sample = sample
     _perfile_rank = rank
-    _perfile_fastphot = fastphot
+    _perfile_mode = mode
     _perfile_input_redshifts = input_redshifts
 
 
@@ -913,16 +908,13 @@ def _perfile_run(redrockfile, outfile, ntarget, args):
 
     Reads worker state from module-level globals set by _perfile_init(),
     builds per-file command args (forcing --mp=1 so no inner pool is
-    created), and calls fastspec/fastphot for this file.
+    created), and calls the driver of the fitting mode for this file.
     """
     import copy
     import fastspecfit.mpi as _mpi
     from desispec.parallel import stdouterr_redirected
 
-    if _mpi._perfile_fastphot:
-        from fastspecfit.fastspecfit import fastphot as fast
-    else:
-        from fastspecfit.fastspecfit import fastspec as fast
+    fast = get_mode(_mpi._perfile_mode).get_driver()
 
     # Force mp=1: all parallelism is at the file level; no inner pool needed.
     args_inner = copy.copy(args)
@@ -931,7 +923,7 @@ def _perfile_run(redrockfile, outfile, ntarget, args):
     cmd, cmdargs, logfile = build_cmdargs(
         args_inner, redrockfile, outfile,
         sample=_mpi._perfile_sample,
-        fastphot=_mpi._perfile_fastphot,
+        mode=_mpi._perfile_mode,
         input_redshifts=_mpi._perfile_input_redshifts,
     )
 

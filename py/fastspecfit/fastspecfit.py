@@ -11,12 +11,13 @@ import numpy as np
 from astropy.table import Table
 
 from fastspecfit.logger import log
+from fastspecfit.modes import get_mode
 from fastspecfit.singlecopy import sc_data, _initialize_sc_data
 from fastspecfit.util import BoxedScalar, MPPool, NMONTE_DEFAULT, SMOOTH_KNOT_SPACING, fsftime
 from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.cosmo import COSMOLOGY_MODELS, build_cosmology
 
-def make_init_sc_args(args, fastphot=False, fitstack=False):
+def make_init_sc_args(args, mode='fastspec'):
     """Build the sc_data.initialize() kwargs from a parsed args Namespace.
 
     Parameters
@@ -24,10 +25,8 @@ def make_init_sc_args(args, fastphot=False, fitstack=False):
     args : :class:`argparse.Namespace`
         Parsed command-line arguments (from :func:`parse` or from
         ``mpi-fastspecfit``).
-    fastphot : bool, optional
-        Passed through to :meth:`~fastspecfit.singlecopy.Singletons.initialize`.
-    fitstack : bool, optional
-        Passed through to :meth:`~fastspecfit.singlecopy.Singletons.initialize`.
+    mode : str or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Defaults to ``'fastspec'``.
 
     Returns
     -------
@@ -39,8 +38,7 @@ def make_init_sc_args(args, fastphot=False, fitstack=False):
         'emlines_file':      getattr(args, 'emlinesfile', None),
         'constraints_file':  getattr(args, 'constraintsfile', None),
         'fphotofile':        getattr(args, 'fphotofile', None),
-        'fastphot':          fastphot,
-        'fitstack':          fitstack,
+        'mode':              mode,
         'ignore_photometry': getattr(args, 'ignore_photometry', False),
         'template_file':     getattr(args, 'templates', None),
         'template_version':  getattr(args, 'templateversion', None),
@@ -160,7 +158,7 @@ def parse(options=None, rank=0):
 
 
 def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=True,
-                 fastphot=False, fitstack=False, constrain_age=False,
+                 mode='fastspec', constrain_age=False,
                  no_smooth_continuum=False, debug_plots=False, uncertainty_floor=0.01,
                  minsnr_balmer_broad=2.5, nmonte=NMONTE_DEFAULT, seed=1, vdisp_nbin=6,
                  tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
@@ -180,10 +178,8 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
         NumPy dtype for the spectrophotometric output table.
     broadlinefit : bool, optional
         Attempt to fit broad Balmer components. Defaults to ``True``.
-    fastphot : bool, optional
-        Fit broadband photometry only (no spectra). Defaults to ``False``.
-    fitstack : bool, optional
-        Treat input as stacked spectra. Defaults to ``False``.
+    mode : str or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Defaults to ``'fastspec'``.
     constrain_age : bool, optional
         Constrain the stellar population age during fitting. Defaults to
         ``False``.
@@ -221,12 +217,15 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
     fastfit : :class:`numpy.ndarray`
         Emission-line fitting output row.
     emmodel : :class:`astropy.table.Table` or None
-        Coadded model spectra table, or ``None`` if ``fastphot=True``.
+        Coadded model spectra table, or ``None`` if ``mode`` does not fit
+        spectra.
 
     """
     from fastspecfit.io import one_spectrum, one_stacked_spectrum
     from fastspecfit.emlines import emline_specfit
     from fastspecfit.continuum import continuum_specfit
+
+    mode = get_mode(mode)
 
     igm = sc_data.igm
     phot = sc_data.photometry
@@ -235,21 +234,21 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
 
     t0 = time.time()
 
-    if fastphot:
-        log.info(f'Continuum fitting object {iobj} [{phot.uniqueid_col.lower()} ' + \
-                 f'{data["uniqueid"]}, seed {seed}, z={data["redshift"]:.6f}].')
-    else:
+    if mode.fit_spectra:
         log.info(f'Continuum- and emission-line fitting object {iobj} [{phot.uniqueid_col.lower()} ' + \
                  f'{data["uniqueid"]}, seed {seed}, z={data["redshift"]:.6f}].')
+    else:
+        log.info(f'Continuum fitting object {iobj} [{phot.uniqueid_col.lower()} ' + \
+                 f'{data["uniqueid"]}, seed {seed}, z={data["redshift"]:.6f}].')
 
-    if fitstack:
+    if mode.stacked:
         one_stacked_spectrum(data, meta, debug_plots=debug_plots)
     else:
-        one_spectrum(data, meta, uncertainty_floor=uncertainty_floor, fastphot=fastphot,
-                     debug_plots=debug_plots)
+        one_spectrum(data, meta, uncertainty_floor=uncertainty_floor,
+                     fastphot=not mode.fit_spectra, debug_plots=debug_plots)
 
     # Copy parsed photometry from the 'data' dictionary to the 'meta' table.
-    if not fitstack:
+    if not mode.stacked:
         flux = data['photometry']['nanomaggies']
         fluxivar = data['photometry']['nanomaggies_ivar']
         for iband, band in enumerate(phot.bands):
@@ -270,15 +269,13 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
     (continuummodel, smooth_continuum, continuummodel_monte,
      smooth_continuum_monte, specflux_monte) = \
         continuum_specfit(data, fastfit, specphot, templates, igm, phot, constrain_age=constrain_age,
-                          no_smooth_continuum=no_smooth_continuum, fastphot=fastphot,
-                          fitstack=fitstack, debug_plots=debug_plots, nmonte=nmonte,
+                          no_smooth_continuum=no_smooth_continuum, fastphot=not mode.fit_spectra,
+                          fitstack=mode.stacked, debug_plots=debug_plots, nmonte=nmonte,
                           seed=seed, vdisp_nbin=vdisp_nbin, tauv_bounds=tauv_bounds,
                           smooth_knot_spacing=smooth_knot_spacing)
 
     # Optionally fit the emission-line spectrum.
-    if fastphot:
-        emmodel = None
-    else:
+    if mode.fit_spectra:
         emmodel = emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                                  phot, emline_table, sc_data.constraints,
                                  broadlinefit=broadlinefit,
@@ -286,6 +283,8 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
                                  debug_plots=debug_plots, specflux_monte=specflux_monte,
                                  continuummodel_monte=continuummodel_monte,
                                  smooth_continuum_monte=smooth_continuum_monte)
+    else:
+        emmodel = None
 
     log.info(fsftime('fastspec_one', time.time()-t0,
                      context=f'{phot.uniqueid_col.lower()}={data["uniqueid"]}'))
@@ -293,23 +292,26 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
     return meta, specphot.value, fastfit.value, emmodel
 
 
-def fastspec(fastphot=False, fitstack=False, args=None, comm=None, verbose=False, mp_pool=None):
+def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None):
     """Main fastspec engine: read, fit, and write results for one or more DESI spectra.
+
+    This is also the engine of the ``fastphot`` and ``stackfit`` modes.
 
     Parameters
     ----------
-    fastphot : bool, optional
-        Fit broadband photometry only (no spectra). Defaults to ``False``.
-    fitstack : bool, optional
-        Treat input as stacked spectra. Defaults to ``False``.
     args : :class:`argparse.Namespace` or list of str or None, optional
         Pre-parsed arguments or raw argument list. If ``None``, reads from
         ``sys.argv``.
     comm : :class:`mpi4py.MPI.Comm` or None, optional
         MPI intracommunicator for parallel execution, or ``None`` for
         single-process mode.
+    mode : str or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Defaults to ``'fastspec'``.
     verbose : bool, optional
         Enable verbose (debug-level) logging. Defaults to ``False``.
+    mp_pool : :class:`fastspecfit.util.MPPool` or None, optional
+        Pre-created worker pool to reuse; a new pool is created and closed
+        when ``None``.
 
     Returns
     -------
@@ -321,6 +323,8 @@ def fastspec(fastphot=False, fitstack=False, args=None, comm=None, verbose=False
     from fastspecfit.io import (DESISpectra, get_output_dtype, create_output_meta,
                                 create_output_table, write_fastspecfit)
 
+    mode = get_mode(mode)
+
     if comm:
         rank, size = comm.rank, comm.size
     else:
@@ -329,16 +333,16 @@ def fastspec(fastphot=False, fitstack=False, args=None, comm=None, verbose=False
     if isinstance(args, (list, tuple, type(None))):
         args = parse(args, rank=rank)
 
-    if fitstack:
+    if mode.stacked:
         args.ignore_photometry = True
 
     # check for mandatory environment variables
     envlist = []
-    if not fitstack and args.redux_dir is None:
+    if not mode.stacked and args.redux_dir is None:
         envlist += ['DESI_SPECTRO_REDUX']
-    if not fitstack and args.mapdir is None:
+    if not mode.stacked and args.mapdir is None:
         envlist += ['DUST_DIR']
-    if not fitstack and args.fphotodir is None:
+    if not mode.stacked and args.fphotodir is None:
         envlist += ['FPHOTO_DIR']
     if args.templates is None:
         envlist += ['FTEMPLATES_DIR']
@@ -375,7 +379,7 @@ def fastspec(fastphot=False, fitstack=False, args=None, comm=None, verbose=False
                 log.critical(errmsg)
                 raise ValueError(errmsg)
 
-    init_sc_args = make_init_sc_args(args, fastphot=fastphot, fitstack=fitstack)
+    init_sc_args = make_init_sc_args(args, mode=mode)
     t0 = time.time()
     sc_data.initialize(**init_sc_args)
     log.info(fsftime('sc_data_init', time.time()-t0))
@@ -401,7 +405,7 @@ def fastspec(fastphot=False, fitstack=False, args=None, comm=None, verbose=False
         Spec = DESISpectra(phot=sc_data.photometry, cosmo=sc_data.cosmology,
                            fphotodir=args.fphotodir, redux_dir=args.redux_dir)
 
-        if fitstack:
+        if mode.stacked:
             data, meta = Spec.read_stacked(args.redrockfiles, firsttarget=args.firsttarget,
                                            stackids=targetids, ntargets=args.ntargets,
                                            constrain_age=args.constrain_age)
@@ -415,26 +419,22 @@ def fastspec(fastphot=False, fitstack=False, args=None, comm=None, verbose=False
             if len(Spec.specfiles) == 0:
                 return 0
 
-            data, meta = Spec.read(sc_data.photometry, fastphot=fastphot, constrain_age=args.constrain_age)
+            data, meta = Spec.read(sc_data.photometry, fastphot=not mode.fit_spectra,
+                                   constrain_age=args.constrain_age)
 
         ntargets = len(meta)
         ncoeff = sc_data.templates.ntemplates
-        if fastphot:
-            cameras = None
-        else:
-            cameras = data[0]['cameras']
+        cameras = data[0]['cameras'] if mode.fit_spectra else None
 
         fastfit_dtype, fastfit_units = get_output_dtype(
             Spec.specprod, phot=sc_data.photometry,
             linetable=sc_data.emlines.table, ncoeff=ncoeff,
-            cameras=cameras, fastphot=fastphot,
-            fitstack=fitstack)
+            cameras=cameras, mode=mode)
 
         specphot_dtype, specphot_units = get_output_dtype(
             Spec.specprod, phot=sc_data.photometry,
             linetable=sc_data.emlines.table, ncoeff=ncoeff,
-            cameras=cameras, fastphot=fastphot,
-            fitstack=fitstack, specphot=True)
+            cameras=cameras, mode=mode, specphot=True)
 
         # If using Monte Carlo, generate the random seed(s).
         if args.nmonte > 0:
@@ -459,8 +459,7 @@ def fastspec(fastphot=False, fitstack=False, args=None, comm=None, verbose=False
             'fastfit_dtype':       fastfit_dtype,
             'specphot_dtype':      specphot_dtype,
             'broadlinefit':        args.broadlinefit,
-            'fastphot':            fastphot,
-            'fitstack':            fitstack,
+            'mode':                mode,
             'constrain_age':       args.constrain_age,
             'no_smooth_continuum': args.no_smooth_continuum,
             'debug_plots':         args.debug_plots,
@@ -514,16 +513,15 @@ def fastspec(fastphot=False, fitstack=False, args=None, comm=None, verbose=False
     out = list(zip(*out))
 
     if rank == 0:
-        meta = create_output_meta(vstack(out[0]), phot=sc_data.photometry,
-                                  fastphot=fastphot, fitstack=fitstack)
-        specphot = create_output_table(out[1], meta, specphot_units, fitstack=fitstack)
+        meta = create_output_meta(vstack(out[0]), phot=sc_data.photometry, mode=mode)
+        specphot = create_output_table(out[1], meta, specphot_units, mode=mode)
 
-        if fastphot:
+        if mode.fit_spectra:
+            fastfit = create_output_table(out[2], meta, fastfit_units, mode=mode)
+            modelspectra = vstack(out[3], join_type='exact', metadata_conflicts='error')
+        else:
             fastfit = None
             modelspectra = None
-        else:
-            fastfit = create_output_table(out[2], meta, fastfit_units, fitstack=fitstack)
-            modelspectra = vstack(out[3], join_type='exact', metadata_conflicts='error')
 
         if comm is None and _own_pool:
             mp_pool.close()
@@ -540,7 +538,7 @@ def fastspec(fastphot=False, fitstack=False, args=None, comm=None, verbose=False
             fphotofile=sc_data.photometry.fphotofile,
             template_file=sc_data.templates.file,
             emlinesfile=sc_data.emlines.file,
-            constraintsfile=sc_data.constraints.file, fastphot=fastphot,
+            constraintsfile=sc_data.constraints.file, mode=mode,
             inputz=input_redshifts is not None,
             nmonte=args.nmonte, vdisp_nominal=args.vdisp_nominal,
             vdisp_bounds=args.vdisp_bounds, tauv_bounds=args.tauv_bounds,
@@ -579,7 +577,7 @@ def fastphot(args=None, comm=None, verbose=False, mp_pool=None):
         Exit code (0 on success).
 
     """
-    return fastspec(fastphot=True, args=args, comm=comm, verbose=verbose, mp_pool=mp_pool)
+    return fastspec(args=args, comm=comm, mode='fastphot', verbose=verbose, mp_pool=mp_pool)
 
 
 def stackfit(args=None, comm=None, verbose=False):
@@ -602,4 +600,4 @@ def stackfit(args=None, comm=None, verbose=False):
         Exit code (0 on success).
 
     """
-    return fastspec(fitstack=True, args=args, comm=comm, verbose=verbose, mp_pool=None)
+    return fastspec(args=args, comm=comm, mode='stackfit', verbose=verbose)

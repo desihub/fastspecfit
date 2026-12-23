@@ -171,7 +171,7 @@ fi
 """
 
 
-def query_remaining(specprod, coadd_type, survey, program, fastphot, healpix,
+def query_remaining(specprod, coadd_type, survey, program, mode, healpix,
                     outdir_data, mp=1, plan_threads=16):
     """Return (redrockfiles, healpix_ids, ntargets) for files not yet processed."""
     from fastspecfit.mpi import plan
@@ -189,7 +189,7 @@ def query_remaining(specprod, coadd_type, survey, program, fastphot, healpix,
         healpix=healpix,
         outdir_data=outdir_data,
         mp=mp,
-        fastphot=fastphot,
+        mode=mode,
         overwrite=False,
         nthreads=plan_threads,
     )
@@ -250,8 +250,8 @@ def generate_slurm(args, groups, group_totals, healpix_ids, ntargets):
     stage_flag = ''
     stage_flag_warmup = ''
     if args.stage == 'fastphot':
-        stage_flag = 'args+=" --fastphot"'
-        stage_flag_warmup = 'warmup_args+=" --fastphot"'
+        stage_flag = 'args+=" --mode=fastphot"'
+        stage_flag_warmup = 'warmup_args+=" --mode=fastphot"'
     elif args.stage == 'makeqa':
         stage_flag = 'args+=" --makeqa"'
         stage_flag_warmup = 'warmup_args+=" --makeqa"'
@@ -365,7 +365,7 @@ def main():
 
     args = parser.parse_args()
 
-    fastphot = args.stage == 'fastphot'
+    mode = 'fastspec' if args.stage == 'makeqa' else args.stage
     outdir_data = os.path.expandvars(args.outdir_data)
 
     pixel_msg = f', pixels={args.healpix}' if args.healpix else ''
@@ -374,7 +374,7 @@ def main():
     _, healpix_ids, ntargets = query_remaining(
         specprod=args.specprod, coadd_type=args.coadd_type,
         survey=args.survey, program=args.program, healpix=args.healpix,
-        fastphot=fastphot, outdir_data=outdir_data,
+        mode=mode, outdir_data=outdir_data,
         plan_threads=args.plan_threads)
 
     if args.healpix is not None:

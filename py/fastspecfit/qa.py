@@ -7,6 +7,7 @@ import os, time
 import numpy as np
 
 from fastspecfit.logger import log
+from fastspecfit.modes import get_mode
 from fastspecfit.templates import Templates
 from fastspecfit.singlecopy import sc_data
 from fastspecfit.util import MPPool, SMOOTH_KNOT_SPACING
@@ -996,7 +997,7 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
                init_sigma_uv=None, init_sigma_narrow=None, init_sigma_balmer=None,
                init_vshift_uv=None, init_vshift_narrow=None,
                init_vshift_balmer=None, refit_linemask=True, uncertainty_floor=0.01,
-               fastphot=False, fitstack=False, inputz=False, no_smooth_continuum=False,
+               mode='fastspec', inputz=False, no_smooth_continuum=False,
                smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                smooth_legacy=None, outdir=None, outprefix=None,
                cutout_width=30., cutout_layer=None, cutout_pixscale=None):
@@ -1043,10 +1044,8 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
     uncertainty_floor : :class:`float`, optional
         Minimum fractional uncertainty used in the original fit. Default is
         0.01.
-    fastphot : :class:`bool`, optional
-        If ``True``, generate photometry-only QA. Default is ``False``.
-    fitstack : :class:`bool`, optional
-        If ``True``, process a stacked spectrum. Default is ``False``.
+    mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Default is ``'fastspec'``.
     inputz : :class:`bool`, optional
         If ``True``, use the input redshift. Default is ``False``.
     no_smooth_continuum : :class:`bool`, optional
@@ -1074,7 +1073,10 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
     """
     from fastspecfit.io import one_spectrum, one_stacked_spectrum
 
-    if fitstack:
+    mode = get_mode(mode)
+    fastphot = not mode.fit_spectra
+
+    if mode.stacked:
         one_stacked_spectrum(data, metadata)
     else:
         # To reproduce the emission-line mask (and, therefore, the smooth
@@ -1104,15 +1106,14 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
                 smooth_knot_spacing=smooth_knot_spacing,
                 smooth_legacy=smooth_legacy,
                 emline_snrmin=emline_snrmin, nsmoothspec=nsmoothspec,
-                fastphot=fastphot, fitstack=fitstack,
-                outprefix=outprefix, outdir=outdir, inputz=inputz,
+                mode=mode, outprefix=outprefix, outdir=outdir, inputz=inputz,
                 cutout_width=cutout_width, cutout_layer=cutout_layer,
                 cutout_pixscale=cutout_pixscale)
 
 
 def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 coadd_type='healpix', spec_wavelims=(3550, 9900),
-                phot_wavelims=(0.1, 35), fastphot=False, fitstack=False,
+                phot_wavelims=(0.1, 35), mode='fastspec',
                 outprefix=None, no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                 smooth_legacy=None, emline_snrmin=0.0,
                 nsmoothspec=1, outdir=None, inputz=None, cutout_width=30.,
@@ -1144,10 +1145,8 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     phot_wavelims : tuple of float, optional
         ``(min, max)`` photometric wavelength range in microns. Default is
         ``(0.1, 35)``.
-    fastphot : :class:`bool`, optional
-        If ``True``, generate photometry-only QA. Default is ``False``.
-    fitstack : :class:`bool`, optional
-        If ``True``, this is a stacked spectrum. Default is ``False``.
+    mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Default is ``'fastspec'``.
     outprefix : :class:`str` or None, optional
         Optional prefix for the output filename.
     no_smooth_continuum : :class:`bool`, optional
@@ -1195,6 +1194,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     import seaborn as sns
     sns.set(context='talk', style='ticks', font_scale=1.3)#, rc=rc)
 
+    mode = get_mode(mode)
+    fastphot, fitstack = not mode.fit_spectra, mode.stacked
+
     if fitstack:
         col2 = [colors.to_hex(col) for col in ['purple']]
         col1 = [colors.to_hex(col) for col in ['violet']]
@@ -1234,7 +1236,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         dlum = data['dluminosity']
 
     pngfile = get_qa_filename(metadata, coadd_type, outprefix=outprefix,
-                              outdir=outdir, fastphot=fastphot)
+                              outdir=outdir, mode=mode)
 
     if cutout_layer is not None:
         layer = cutout_layer
@@ -2033,7 +2035,7 @@ def fastqa(args=None, comm=None):
     import fitsio
     from astropy.table import Table
     from fastspecfit.io import (DESISpectra, get_qa_filename,
-                                read_fastspecfit, select)
+                                read_fastspecfit, read_fitmode, select)
 
     if isinstance(args, (list, tuple, type(None))):
         args = parse(args)
@@ -2058,6 +2060,7 @@ def fastqa(args=None, comm=None):
     # allocated below.
     metadata, specphot, fastfit, coadd_type, fastphot = \
         read_fastspecfit(args.fastfitfile[0])
+    mode = read_fitmode(args.fastfitfile[0])
 
     if coadd_type == 'custom' and args.redrockfiles is None:
         errmsg = 'redrockfiles input is required if coadd_type==custom'
@@ -2091,7 +2094,7 @@ def fastqa(args=None, comm=None):
         healpixels=healpixels, tiles=args.tile, nights=args.night)
 
     pngfile = get_qa_filename(metadata, coadd_type, outprefix=args.outprefix,
-                              outdir=args.outdir, fastphot=fastphot)
+                              outdir=args.outdir, mode=mode)
 
     if args.outdir:
         if not os.path.isdir(args.outdir):
@@ -2145,8 +2148,7 @@ def fastqa(args=None, comm=None):
         'emlines_file':      args.emlinesfile,
         'constraints_file':  args.constraintsfile,
         'fphotofile':        args.fphotofile,
-        'fastphot':          fastphot,
-        'fitstack':          coadd_type == 'stacked',
+        'mode':              mode,
         'ignore_photometry': ignore_photometry,
         'template_file':     args.templates,
         'template_version':  args.templateversion,
@@ -2181,11 +2183,11 @@ def fastqa(args=None, comm=None):
     Spec = DESISpectra(phot=sc_data.photometry, cosmo=sc_data.cosmology,
                        redux_dir=args.redux_dir, fphotodir=args.fphotodir)
 
-    def _wrap_qa(redrockfile, indx=None, fitstack=False):
+    def _wrap_qa(redrockfile, indx=None):
         if indx is None:
             indx = np.arange(len(metadata))
 
-        if fitstack:
+        if mode.stacked:
             stackids = metadata['STACKID'][indx]
             data, meta = Spec.read_stacked([redrockfile, ], stackids=stackids)
 
@@ -2230,8 +2232,7 @@ def fastqa(args=None, comm=None):
                 'maxphotwave':         args.maxphotwave,
                 'emline_snrmin':       args.emline_snrmin,
                 'nsmoothspec':         args.nsmoothspec,
-                'fastphot':            fastphot,
-                'fitstack':            fitstack,
+                'mode':                mode,
                 'inputz':              inputz,
                 'uncertainty_floor':   uncertainty_floor,
                 'no_smooth_continuum': no_smooth_continuum,
@@ -2307,7 +2308,7 @@ def fastqa(args=None, comm=None):
             _wrap_qa(redrockfile)
     elif coadd_type == 'stacked':
         for redrockfile in args.redrockfiles:
-            _wrap_qa(redrockfile, fitstack=True)
+            _wrap_qa(redrockfile)
     else:
         if args.redrockfiles is not None:
             for redrockfile in args.redrockfiles:

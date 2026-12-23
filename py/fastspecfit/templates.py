@@ -56,8 +56,6 @@ class Templates(object):
         ``log σ_stars = a + b*(log M* − 11)`` used to derive a fallback
         velocity dispersion when σ cannot be measured. Default is
         :data:`VDISP_SIGMA_RELATION`.
-    fastphot : :class:`bool`, optional
-        If ``True``, load in photometry-only mode. Default is ``False``.
     read_linefluxes : :class:`bool`, optional
         If ``True``, also read the model emission-line flux arrays.
         Default is ``False``.
@@ -85,7 +83,7 @@ class Templates(object):
     def __init__(self, template_file=None, template_version=None, imf=None,
                  mintemplatewave=None, maxtemplatewave=40e4, vdisp_nominal=VDISP_NOMINAL,
                  vdisp_bounds=VDISP_BOUNDS, vdisp_sigma_relation=VDISP_SIGMA_RELATION,
-                 fastphot=False, read_linefluxes=False):
+                 read_linefluxes=False):
         self.init_ffts()
 
         if template_file is None:

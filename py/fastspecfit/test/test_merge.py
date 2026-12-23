@@ -36,7 +36,7 @@ NONDEFAULT_FASTSPEC = {
 SPECPROD, COADD_TYPE = 'test', 'healpix'
 
 
-def _write_inputs(infile, outdir, fastphot):
+def _write_inputs(infile, outdir, mode):
     """Write two single-object catalogs from one fastspec/fastphot output
     file, with non-default values for every primary-header keyword.
 
@@ -46,7 +46,8 @@ def _write_inputs(infile, outdir, fastphot):
     from fastspecfit.io import write_fastspecfit
     from fastspecfit.mpi import read_to_merge_one
 
-    meta, specphot, fastfit = read_to_merge_one(infile, fastphot)
+    meta, specphot, fastfit = read_to_merge_one(infile, mode)
+    fastphot = mode == 'fastphot'
 
     # carry over the emission-line file, which write_fastspecfit needs to
     # split FASTSPEC into FASTSPEC+MORELINES
@@ -71,7 +72,7 @@ def _write_inputs(infile, outdir, fastphot):
         outfile = os.path.join(outdir, f'input-{ii}.fits')
         write_fastspecfit(meta1, specphot1, fastfit1, outfile=outfile,
                           specprod=SPECPROD, coadd_type=COADD_TYPE,
-                          fastphot=fastphot, fphotofile='fphoto-test.yaml',
+                          mode=mode, fphotofile='fphoto-test.yaml',
                           template_file='ftemplates-test.fits',
                           emlinesfile=emlinesfile,
                           constraintsfile='constraints-test.yaml',
@@ -123,21 +124,26 @@ def test_domerge(mode, request, tmp_path):
     import fitsio
     from fastspecfit.mpi import _domerge, read_to_merge_one
 
-    fastphot = mode == 'fastphot'
     infile = request.getfixturevalue(f'{mode}_output')
+    hii = mode == 'fastspec_hii'
+    if hii:
+        mode = 'fastspec'
+    fastphot = mode == 'fastphot'
     outfiles, meta0, specphot0, fastfit0, emlinesfile = \
-        _write_inputs(infile, tmp_path, fastphot)
+        _write_inputs(infile, tmp_path, mode)
 
     mergefile = os.path.join(tmp_path, 'merged.fits')
     _domerge(outfiles, specprod=SPECPROD, coadd_type=COADD_TYPE,
-             mergefile=mergefile, fastphot=fastphot)
+             mergefile=mergefile, mode=mode)
 
-    _check_header(fitsio.read_header(mergefile), fastphot, emlinesfile)
-    _check_tables(*read_to_merge_one(mergefile, fastphot),
+    hdr = fitsio.read_header(mergefile)
+    assert hdr['FITMODE'] == mode
+    _check_header(hdr, fastphot, emlinesfile)
+    _check_tables(*read_to_merge_one(mergefile, mode),
                   meta0, specphot0, fastfit0)
 
     extnames = [hdu.get_extname() for hdu in fitsio.FITS(mergefile)[1:]]
-    if mode == 'fastspec_hii':
+    if hii:
         assert 'MORELINES' in extnames
     else:
         assert 'MORELINES' not in extnames
@@ -153,7 +159,7 @@ def test_domerge_split_hdu(fastspec_hii_output, tmp_path):
     from fastspecfit.mpi import _domerge
 
     outfiles, meta0, specphot0, fastfit0, emlinesfile = \
-        _write_inputs(fastspec_hii_output, tmp_path, fastphot=False)
+        _write_inputs(fastspec_hii_output, tmp_path, mode='fastspec')
 
     mergefile = os.path.join(tmp_path, 'merged.fits')
     _domerge(outfiles, specprod=SPECPROD, coadd_type=COADD_TYPE,

@@ -185,7 +185,7 @@ class TestGetQaFilename:
         assert fn_hp == fn_cus
 
     def test_fastphot_prefix(self, healpix_row):
-        fn = self._call(healpix_row, 'healpix', fastphot=True)
+        fn = self._call(healpix_row, 'healpix', mode='fastphot')
         assert fn.startswith('./fastphot')
 
     def test_custom_outprefix(self, healpix_row):
