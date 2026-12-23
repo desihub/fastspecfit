@@ -58,7 +58,9 @@ value-added catalogs presented herein from the following individuals:
 
 * Arjun Dey (NSF's NOIRLab)
 * Stephen Bailey (Lawrence Berkeley National Lab)
+* Jeremy Buhler (Washington University in St. Louis)
 * Rebecca Canning (University of Portsmouth)
+* Biprateep Dey (University of Pittsburgh)
 * Victoria Fawcett (Durham University)  
 * Stephanie Juneau (NSF's NOIRLab)
 * Ashod Khederlarian (University of Pittsburgh)

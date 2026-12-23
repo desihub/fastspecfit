@@ -2,10 +2,8 @@
 Change Log
 ==========
 
-Starting with 3.7.1, version numbers follow the `versioning policy`_ in the
-README.
-
-.. _`versioning policy`: https://github.com/desihub/fastspecfit#versioning
+Starting with 3.7.1, version numbers follow the :ref:`versioning policy
+<versioning policy>` at the bottom of this page.
 
 4.0.0 (unreleased)
 ------------------
@@ -633,3 +631,35 @@ README.
 
 .. _`PR #15`: https://github.com/desihub/fastspecfit/pull/15
 
+.. _versioning policy:
+
+Versioning Policy
+-----------------
+
+``FastSpecFit`` follows `semantic versioning`_ (MAJOR.MINOR.PATCH). The public
+interface includes the command-line interface, the documented Python API, and
+the output data model, by which we mean the HDUs, columns, and header keywords
+and the meaning and units of each column.
+
+* A patch release (e.g., 3.7.1) fixes bugs so that the code behaves as
+  documented, without adding, removing, renaming, or redefining any
+  command-line argument or output column.
+* A minor release (e.g., 3.8.0) adds backward-compatible functionality, such as
+  new columns, optional arguments, or modules, or changes an algorithm such
+  that the output values change but their meaning does not.
+* A major release (e.g., 4.0.0) makes a backward-incompatible change, such as
+  removing or renaming a command-line argument, entry point, output column, or
+  HDU; changing the meaning or units of an existing column; changing the
+  default output format; or no longer reading existing constraints or template
+  files.
+
+The exception is a fitting mode which is labeled experimental in the
+documentation: its command-line arguments and the columns and HDUs which are
+specific to that mode can change in a minor release.
+
+Releases before 3.7.1 did not always follow this policy. In particular, 3.1.1
+and 3.7.0 include backward-incompatible changes to the data model (and, in
+3.7.0, to the command-line interface), and 3.4.2 and 3.6.1 add new features in
+patch releases.
+
+.. _`semantic versioning`: https://semver.org
