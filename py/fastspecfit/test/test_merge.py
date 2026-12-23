@@ -22,6 +22,8 @@ NONDEFAULT = {
     'vdisp_nominal': ('VDISPNOM', 155.),
     'vdisp_bounds': ('VDISPBND', (60., 400.)),
     'tauv_bounds': ('TAUVBND', (0., 3.)),
+    'cosmology': ('COSMO', 'flatLCDM'),
+    'omega_m': ('OMEGAM', 0.25),
 }
 
 NONDEFAULT_FASTSPEC = {
