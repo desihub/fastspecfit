@@ -18,6 +18,81 @@ from fastspecfit.util import (
     _trapz_rebin_batch, fsftime, _uid)
 
 
+def n_smooth_knots(minwave, maxwave, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
+    """Number of (unpruned) knots of the smooth-continuum spline of one camera.
+
+    Parameters
+    ----------
+    minwave, maxwave : float
+        Wavelength range in Angstroms.
+    smooth_knot_spacing : float, optional
+        Approximate spacing of the knots in Angstroms. Defaults to
+        :data:`~fastspecfit.util.SMOOTH_KNOT_SPACING`.
+
+    Returns
+    -------
+    int
+        Number of knots, including the first and last wavelength. The spline
+        has two more coefficients than knots.
+
+    """
+    return max(int(np.round((maxwave - minwave) / smooth_knot_spacing)), 1) + 1
+
+
+def eval_smooth_continuum(wave, knots, coeff):
+    r"""Evaluate the smooth continuum of one camera from its knots and
+    coefficients.
+
+    The model is a cubic B-spline, which is evaluated here (using the Cox-de
+    Boor recursion) rather than with an external library so that it can always
+    be reconstructed from the ``SMOOTHKNOTS`` and ``SMOOTHCOEFF`` columns of a
+    catalog.
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray`
+        Observed-frame wavelengths in Angstroms. The model is constant beyond
+        the first and last knot.
+    knots : :class:`numpy.ndarray`
+        Increasing knot wavelengths in Angstroms, including both ends (which
+        are not repeated). Can be padded with trailing zeros.
+    coeff : :class:`numpy.ndarray`
+        Spline coefficients, two more than the number of knots. Can be padded
+        with trailing zeros.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Smooth continuum in the units of ``coeff``; zero if there are no knots,
+        i.e., if this camera does not have a smooth continuum.
+
+    """
+    k = 3 # cubic
+
+    wave = np.asarray(wave, dtype='f8')
+    knots = np.asarray(knots, dtype='f8')
+    knots = knots[knots > 0.] # remove the padding
+    if len(knots) == 0:
+        return np.zeros_like(wave)
+    coeff = np.asarray(coeff, dtype='f8')[:len(knots) + k - 1]
+
+    # full knot vector, in which each end appears k+1 times
+    t = np.hstack((np.repeat(knots[0], k), knots, np.repeat(knots[-1], k)))
+    x = np.clip(wave, knots[0], knots[-1])
+
+    # interval of each wavelength, t[i] <= x < t[i+1]
+    i = np.clip(np.searchsorted(t, x, side='right') - 1, k, len(coeff) - 1)
+
+    d = [coeff[i - k + j] for j in range(k + 1)]
+    for r in range(1, k + 1):
+        for j in range(k, r - 1, -1):
+            lo, hi = t[i - k + j], t[i + 1 + j - r]
+            alpha = (x - lo) / (hi - lo)
+            d[j] = (1. - alpha) * d[j - 1] + alpha * d[j]
+
+    return d[k]
+
+
 class ContinuumTools(object):
     """Tools for fitting and manipulating stellar continua.
 
@@ -250,6 +325,9 @@ class ContinuumTools(object):
             without minus with the smooth continuum (non-negative), and
             ``ndof``, the number of spline coefficients. Both are zero for a
             camera without a smooth continuum (e.g., too few unmasked pixels).
+            Also ``knots`` and ``coeff``, lists of the knots and coefficients
+            of each camera (see :func:`eval_smooth_continuum`), which are empty
+            for a camera without a smooth continuum.
 
         """
         from scipy.interpolate import make_lsq_spline
@@ -299,7 +377,7 @@ class ContinuumTools(object):
             else:
                 smoothflux_monte = np.zeros_like(camflux_monte)
             rejected = np.zeros(len(camflux), bool)
-            knotwave, knotflux = np.array([]), np.array([])
+            knotwave, knotflux, splcoeff = np.array([]), np.array([]), np.array([])
             dchi2, ndof = 0., 0 # no smooth continuum
 
             # Mask nmaskpix (presumably noisy) pixels from the edge
@@ -311,13 +389,13 @@ class ContinuumTools(object):
 
             # corner case for very wacky spectra
             if np.sum(good) < nminpix:
-                return knotwave, knotflux, smoothflux, smoothflux_monte, rejected, dchi2, ndof
+                return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
 
             # The knots depend on the mask but not on the flux, so they are
             # the same for every Monte Carlo realization.
             minwave, maxwave = camwave[good][[0, -1]]
-            nknot = max(int(np.round((maxwave - minwave) / smooth_knot_spacing)), 1)
-            allknots = np.linspace(minwave, maxwave, nknot + 1)[1:-1]
+            nknot = n_smooth_knots(minwave, maxwave, smooth_knot_spacing)
+            allknots = np.linspace(minwave, maxwave, nknot)[1:-1]
 
             def _prune_knots(fitwave):
                 # Drop knots until there are at least nminpix pixels between
@@ -347,7 +425,7 @@ class ContinuumTools(object):
                                           k=degree, w=camistd[fitmask])
                 except (ValueError, np.linalg.LinAlgError):
                     log.warning(f'Smooth-continuum spline fit failed [{uniqueid}].')
-                    return knotwave, knotflux, smoothflux, smoothflux_monte, rejected, dchi2, ndof
+                    return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
 
                 # Reject outliers using a robust estimate of the scatter,
                 # which can exceed unity when the residuals are dominated by
@@ -366,10 +444,10 @@ class ContinuumTools(object):
 
             # Evaluate on the original wavelength vector, with constant
             # extrapolation.
-            smoothflux = spl(np.clip(camwave, minwave, maxwave))
+            smoothflux = eval_smooth_continuum(camwave, np.hstack((minwave, knots, maxwave)), spl.c)
             if not np.all(np.isfinite(smoothflux)):
                 log.warning(f'Smooth-continuum spline is not finite [{uniqueid}].')
-                return knotwave, knotflux, np.zeros_like(camflux), smoothflux_monte, rejected, dchi2, ndof
+                return knotwave, knotflux, splcoeff, np.zeros_like(camflux), smoothflux_monte, rejected, dchi2, ndof
 
             # very important!
             camgaps = (camflux == 0.) & (camivar == 0.)
@@ -391,6 +469,7 @@ class ContinuumTools(object):
 
             knotwave = np.hstack((minwave, knots, maxwave))
             knotflux = spl(knotwave)
+            splcoeff = spl.c
 
             # outliers rejected from the final fit (for the QA)
             rejected = good & ~usedmask
@@ -408,17 +487,19 @@ class ContinuumTools(object):
                 dchi2 = 0.
             ndof = len(knots) + degree + 1
 
-            return knotwave, knotflux, smoothflux, smoothflux_monte, rejected, dchi2, ndof
+            return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
 
         ncam = len(camerapix)
-        stats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int)}
+        stats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'knots': [], 'coeff': []}
 
         smooth_wave, smooth_flux, smoothcontinuum, smoothcontinuum_monte, rejected = [], [], [], [], []
         for icam, (ss, ee) in enumerate(camerapix):
-            (smooth_wave1, smooth_flux1, smoothcontinuum1, smoothcontinuum_monte1, rejected1,
+            (smooth_wave1, smooth_flux1, smooth_coeff1, smoothcontinuum1, smoothcontinuum_monte1, rejected1,
              stats['dchi2'][icam], stats['ndof'][icam]) = _smooth_percamera(
                  wave[ss:ee], flux[ss:ee], ivar[ss:ee], linemask[ss:ee],
                  None if flux_monte is None else flux_monte[:, ss:ee])
+            stats['knots'].append(smooth_wave1)
+            stats['coeff'].append(smooth_coeff1)
             smooth_wave.append(smooth_wave1)
             smooth_flux.append(smooth_flux1)
             smoothcontinuum.append(smoothcontinuum1)
@@ -1982,7 +2063,8 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     # Per-camera statistics of the smooth continuum; all zero for a camera
     # without one.
     ncam = len(data['camerapix'])
-    smoothstats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'rms': np.zeros(ncam)}
+    smoothstats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'rms': np.zeros(ncam),
+                   'knots': [np.array([])] * ncam, 'coeff': [np.array([])] * ncam}
 
     if np.all(coeff == 0.) or no_smooth_continuum:
         smoothcontinuum = np.zeros_like(specwave)
@@ -2021,6 +2103,8 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             smoothcontinuum_monte = None
         smoothstats['dchi2'][:] = stats['dchi2']
         smoothstats['ndof'][:] = stats['ndof']
+        smoothstats['knots'] = stats['knots']
+        smoothstats['coeff'] = stats['coeff']
 
         # RMS of the smooth continuum relative to the median stellar
         # continuum, over all the pixels with data (including the pixels in
@@ -2156,6 +2240,11 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             fastfit[f'DELTA_SMOOTHCHI2_{cam.upper()}'] = dchi2
             fastfit[f'DELTA_SMOOTHNDOF_{cam.upper()}'] = ndof
             fastfit[f'SMOOTHRMS_{cam.upper()}'] = 100. * rms # [%]
+            # zero-padded; divide out the aperture correction, as for the
+            # smooth continuum itself (below)
+            knots, splcoeff = smoothstats['knots'][icam], smoothstats['coeff'][icam]
+            fastfit[f'SMOOTHKNOTS_{cam.upper()}'][:len(knots)] = knots
+            fastfit[f'SMOOTHCOEFF_{cam.upper()}'][:len(splcoeff)] = splcoeff / median_apercorr
             msg.append(f'{cam}=({dchi2:.1f}, {ndof}, {100.*rms:.3f}%)')
         log.info(' '.join(msg))
 

@@ -291,18 +291,22 @@ def phase_io(paths, mode, args, timer):
 def build_fitargs(Spec, data, meta, mode, nmonte):
     """Build the list of per-object argument dicts for fastspec_one."""
     import numpy as np
+    from fastspecfit.continuum import n_smooth_knots
     from fastspecfit.io import get_output_dtype
     from fastspecfit.singlecopy import sc_data
 
     fastphot = (mode == 'fastphot')
 
     ncoeff   = sc_data.templates.ntemplates
-    cameras  = None if fastphot else data[0]['cameras']
+    cameras, nsmoothknots = None, None
+    if not fastphot:
+        cameras = data[0]['cameras']
+        nsmoothknots = [n_smooth_knots(wave[0], wave[-1]) for wave in data[0]['wave0']]
 
     fastfit_dtype, _ = get_output_dtype(
         Spec.specprod, phot=sc_data.photometry,
         linetable=sc_data.emlines.table, ncoeff=ncoeff,
-        cameras=cameras, mode=mode,
+        cameras=cameras, mode=mode, nsmoothknots=nsmoothknots,
     )
     specphot_dtype, _ = get_output_dtype(
         Spec.specprod, phot=sc_data.photometry,

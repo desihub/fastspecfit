@@ -2130,7 +2130,7 @@ def select(metadata, specphot, fastfit=None, coadd_type='healpix',
 
 def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
                      specphot=False, mode='fastspec',
-                     constraints=None):
+                     constraints=None, nsmoothknots=None):
     """Build the NumPy dtype for one fastspecfit output data record.
 
     Parameters
@@ -2155,6 +2155,10 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
     constraints : :class:`fastspecfit.emlines.EmlineConstraints` or None, optional
         Emission-line constraints, used to define the amplitude-ratio
         columns. Defaults to ``sc_data.constraints``.
+    nsmoothknots : list of int or None, optional
+        Maximum number of smooth-continuum knots in each camera (see
+        :func:`fastspecfit.continuum.n_smooth_knots`). Required for the
+        ``FASTSPEC`` table if the mode fits spectra.
 
     Returns
     -------
@@ -2272,6 +2276,12 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
                 add_field(f'DELTA_SMOOTHNDOF_{cam.upper()}', dtype=np.int32)
             for cam in cameras:
                 add_field(f'SMOOTHRMS_{cam.upper()}', dtype='f4')
+            # knots and coefficients of the smooth-continuum spline, padded
+            # with zeros; see continuum.eval_smooth_continuum
+            for cam, nknot in zip(cameras, nsmoothknots, strict=True):
+                add_field(f'SMOOTHKNOTS_{cam.upper()}', shape=(nknot,), dtype='f4', unit=u.Angstrom)
+                add_field(f'SMOOTHCOEFF_{cam.upper()}', shape=(nknot + 2,), dtype='f4',
+                          unit=10**(-17)*u.erg/(u.second*u.cm**2*u.Angstrom))
 
             # aperture corrections
             add_field('APERCORR', dtype='f4') # median aperture correction

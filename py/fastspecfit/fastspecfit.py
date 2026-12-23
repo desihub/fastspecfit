@@ -275,6 +275,7 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
 
     """
     from astropy.table import vstack
+    from fastspecfit.continuum import n_smooth_knots
     from fastspecfit.io import (DESISpectra, get_output_dtype, create_output_meta,
                                 create_output_table, write_fastspecfit)
 
@@ -388,12 +389,19 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
 
         ntargets = len(meta)
         ncoeff = sc_data.templates.ntemplates
-        cameras = data[0]['cameras'] if mode.fit_spectra else None
+        cameras, nsmoothknots = None, None
+        if mode.fit_spectra:
+            cameras = data[0]['cameras']
+            # stacked spectra can have different wavelength ranges
+            nsmoothknots = [max(n_smooth_knots(wave[0], wave[-1], args.smooth_knot_spacing)
+                                for onedata in data
+                                for cam, wave in zip(onedata['cameras'], onedata['wave0'])
+                                if cam == camera) for camera in cameras]
 
         fastfit_dtype, fastfit_units = get_output_dtype(
             Spec.specprod, phot=sc_data.photometry,
             linetable=sc_data.emlines.table, ncoeff=ncoeff,
-            cameras=cameras, mode=mode)
+            cameras=cameras, mode=mode, nsmoothknots=nsmoothknots)
 
         specphot_dtype, specphot_units = get_output_dtype(
             Spec.specprod, phot=sc_data.photometry,
