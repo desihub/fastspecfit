@@ -175,7 +175,8 @@ HDU02
 
 EXTNAME = SPECPHOT
 
-Table with spectrophotometric quantities.
+Table with spectrophotometric quantities. See [6]_ for how the inverse variances
+are estimated.
 
 Required Header Keywords
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -349,3 +350,13 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
        best-fitting model and the corresponding inverse variance is set to zero.
 
 .. [5] Column only present in Commissioning and Survey Validation spectroscopic observations.
+
+.. [6] Monte Carlo uncertainties are based on half of the central 68% range
+       (16th to 84th percentile) of the realizations, which is insensitive to a
+       few outliers. The standard deviation is used instead if more than about
+       16% of the realizations are exactly at a bound, and always for TAUV, AGE, and
+       SFR, which can pile up near a lower limit. The exceptions are DN4000_IVAR and
+       the ``ABSMAG*_IVAR_*`` columns (other than ``ABSMAG*_SYNTH_IVAR_*``), which
+       are propagated from the measurement uncertainties. In catalogs generated
+       with ``FastSpecFit`` versions earlier than ``4.0.0``, all the Monte Carlo
+       uncertainties are based on the standard deviation.

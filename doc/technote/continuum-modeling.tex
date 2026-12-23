@@ -542,11 +542,25 @@ deviations equal to the measurement uncertainties:
   f_i^{(m)} \;\sim\; \mathcal{N}(f_i^{\mathrm{obs}},\,\sigma_i^2),
   \qquad m = 1,\ldots,N_{\mathrm{monte}}.
 \end{equation}
-The inverse variance of each fitted quantity $\theta$ (except the velocity
-dispersion) is then estimated as
+A few realizations of a noisy spectrum can be outliers (e.g., at the bounds on
+$\vdisp$), which would dominate the variance.  The uncertainty of each fitted
+quantity $\theta$ is therefore half of the central 68.27\% range of the
+realizations,
 \begin{equation}
-  \sigma_\theta^{-2} \;=\; \bigl[\mathrm{Var}(\theta^{(1)},\ldots,\theta^{(N_{\mathrm{monte}})})\bigr]^{-1}.
+  \sigma_\theta \;=\; \tfrac{1}{2}\,\bigl[\,q_{0.841}(\theta^{(m)}) - q_{0.159}(\theta^{(m)})\bigr],
+  \label{eq:monte_sigma}
 \end{equation}
+where $q_p$ is the quantile at probability $p$, and the inverse variance is
+$\sigma_\theta^{-2}$.  For a Gaussian distribution, $\sigma_\theta$ equals the
+standard deviation.
+
+This range is truncated, and can be arbitrarily small, if many of the
+realizations are at a bound.  We therefore use the standard deviation if either
+quantile is at the minimum or maximum of the realizations, i.e., if more than
+about 16\% of them are at the same bound.  We always use the standard deviation
+for $\tauv$, the age, and the star-formation rate, because their realizations
+can pile up near, but not exactly at, a lower limit.
+
 Uncertainties are reported for $\tauv$, $\vdisp$ (when fitted), the model
 Dn(4000), the stellar mass and other properties of the stellar population,
 synthesized absolute magnitudes, rest-frame luminosities, and observed-frame
@@ -554,15 +568,7 @@ continuum fluxes.  The spectral Monte Carlo realizations are drawn once (using
 a fixed random seed) and reused for both the continuum and emission-line fits.
 
 \paragraph{Velocity dispersion.}
-A few realizations of a noisy spectrum can reach the bounds on $\vdisp$, which
-would dominate the variance.  We therefore use half of the central 68.27\%
-range of the realizations,
-\begin{equation}
-  \sigma_{\vdisp} \;=\; \tfrac{1}{2}\,\bigl[\,q_{0.841}(\vdisp^{(m)}) - q_{0.159}(\vdisp^{(m)})\bigr],
-  \label{eq:vdisp_sigma}
-\end{equation}
-where $q_p$ is the quantile at probability $p$.  For a Gaussian distribution,
-$\sigma_{\vdisp}$ equals the standard deviation.  Propagating this through
+Propagating $\sigma_{\vdisp}$ (equation~\ref{eq:monte_sigma}) through
 equation~\eqref{eq:vdisp_out} gives
 $\texttt{VDISP\_IVAR} = \sigma_{\vdisp}^{-2}\,(\texttt{VDISP}/\vdisp)^2$.
 
