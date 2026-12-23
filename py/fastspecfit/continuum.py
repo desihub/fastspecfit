@@ -12,9 +12,9 @@ from fastspecfit.logger import log
 from fastspecfit.photometry import Photometry
 from fastspecfit.templates import VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.util import (
-    C_LIGHT, TINY, F32MAX, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
+    C_LIGHT, F32MAX, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
     SMOOTH_KNOT_SPACING,
-    quantile, median, percentile_sigma, var2ivar, trapz_rebin, trapz_rebin_pre,
+    quantile, median, percentile_sigma, monte_ivar, var2ivar, trapz_rebin, trapz_rebin_pre,
     _trapz_rebin_batch, fsftime, _uid)
 
 
@@ -1465,10 +1465,11 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
             (tauv_monte, coeff_monte, sedmodel_monte, sedmodel_nolines_monte,
              dn4000_model_monte, _) = tuple(zip(*res))
 
-            with np.errstate(invalid='ignore'):
-                # a fixed tauv has no variance (and nanvar can be non-zero from roundoff)
-                tauv_ivar = 0. if CTools.fixed_tauv else var2ivar(np.nanvar(tauv_monte))
-                dn4000_model_ivar = var2ivar(np.nanvar(dn4000_model_monte))
+            # Use the variance (not percentiles) for tauv because many
+            # realizations can be near, but not exactly at, the lower bound. A
+            # fixed tauv has no variance (but nanvar can be non-zero from roundoff).
+            tauv_ivar = 0. if CTools.fixed_tauv else var2ivar(np.nanvar(tauv_monte))
+            dn4000_model_ivar = monte_ivar(dn4000_model_monte)
 
             msg = []
             for label, units, val, val_ivar in zip(
@@ -1850,8 +1851,6 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             if specflux_monte is not None:
                 (tauv_monte, vdisp_monte, coeff_monte) = tuple(zip(*map(solver.solve, specflux_monte)))
 
-                # Use percentiles because some realizations of noisy spectra
-                # can reach the bounds.
                 vdisp_sigma = percentile_sigma(vdisp_monte)
                 vdisp_ivar = var2ivar(vdisp_sigma, sigma=True)
 
@@ -1978,9 +1977,9 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 
         continuummodel_monte = np.vstack(desimodel_nolines_monte)
 
-        with np.errstate(invalid='ignore'):
-            tauv_ivar = 0. if CTools.fixed_tauv else var2ivar(np.nanvar(tauv_monte))
-            dn4000_model_ivar = var2ivar(np.nanvar(dn4000_model_monte))
+        # use the variance for tauv; see continuum_fastphot
+        tauv_ivar = 0. if CTools.fixed_tauv else var2ivar(np.nanvar(tauv_monte))
+        dn4000_model_ivar = monte_ivar(dn4000_model_monte)
     else:
         coeff_monte = None
         tauv_monte = None
@@ -2259,30 +2258,24 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         for ikey, key in enumerate(cfluxeskeys):
             specphot[key] = cfluxes[ikey]
 
-        # Get the variance via Monte Carlo.
+        # Get the inverse variances via Monte Carlo.
         if sedmodel_monte is not None:
             res = [do_kcorr(sm, snm, False) for sm, snm in zip(sedmodel_monte, sedmodel_nolines_monte)]
             (synth_absmag_monte, _, _, _, _, _, lums_monte, cfluxes_monte) = tuple(zip(*res))
 
-            with np.errstate(invalid='ignore'):
-                synth_absmag_var = np.var(synth_absmag_monte, axis=0)
-            for band, shift, var in zip(phot.absmag_bands, phot.band_shift, synth_absmag_var):
-                if var > TINY:
+            for band, shift, ivar in zip(phot.absmag_bands, phot.band_shift, monte_ivar(synth_absmag_monte)):
+                if 0. < ivar < F32MAX:
                     band = band.upper()
                     shift = int(10*shift)
-                    specphot[f'ABSMAG{shift:02d}_SYNTH_IVAR_{band}'] = 1. / var
+                    specphot[f'ABSMAG{shift:02d}_SYNTH_IVAR_{band}'] = ivar
 
-            with np.errstate(invalid='ignore'):
-                lums_var = np.var(lums_monte, axis=0)
-            for lumkey, var in zip(lumskeys, lums_var):
-                if var > TINY:
-                    specphot[f'{lumkey}_IVAR'] = 1. / var
+            for lumkey, ivar in zip(lumskeys, monte_ivar(lums_monte)):
+                if 0. < ivar < F32MAX:
+                    specphot[f'{lumkey}_IVAR'] = ivar
 
-            with np.errstate(invalid='ignore'):
-                cfluxes_var = np.var(cfluxes_monte, axis=0)
-            for cfluxkey, var in zip(cfluxeskeys, cfluxes_var):
-                if var > TINY:
-                    specphot[f'{cfluxkey}_IVAR'] = 1. / var
+            for cfluxkey, ivar in zip(cfluxeskeys, monte_ivar(cfluxes_monte)):
+                if 0. < ivar < F32MAX:
+                    specphot[f'{cfluxkey}_IVAR'] = ivar
 
         # get the SPS properties
         def _get_sps_properties(coeff):
@@ -2325,8 +2318,11 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
 
             for val_monte, col in zip([age_monte, zzsun_monte, logmstar_monte, sfr_monte],
                                       ['AGE_IVAR', 'ZZSUN_IVAR', 'LOGMSTAR_IVAR', 'SFR_IVAR']):
-                with np.errstate(invalid='ignore'):
+                # Like tauv, the age and SFR can pile up near a lower limit.
+                if col in ('AGE_IVAR', 'SFR_IVAR'):
                     val_ivar = var2ivar(np.nanvar(val_monte))
+                else:
+                    val_ivar = monte_ivar(val_monte)
                 if val_ivar < F32MAX:
                     specphot[col] = val_ivar
 
@@ -2334,10 +2330,10 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             if debug_plots:
                 from fastspecfit.qa import _corner_plot
 
-                zzsun_sigma = np.nanstd(zzsun_monte)
+                zzsun_sigma = percentile_sigma(zzsun_monte)
                 tauv_sigma = np.nanstd(tauv_monte)
                 sfr_sigma = np.nanstd(sfr_monte)
-                logmstar_sigma = np.nanstd(logmstar_monte)
+                logmstar_sigma = percentile_sigma(logmstar_monte)
                 age_sigma = np.nanstd(age_monte)
 
                 truths = [zzsun, tauv, sfr, logmstar, age]

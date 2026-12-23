@@ -605,10 +605,57 @@ def percentile_sigma(values):
 
     Unlike the standard deviation, this is insensitive to a small number of
     outliers, e.g., Monte Carlo realizations at the bounds of a parameter.
+    However, if more than about 16% of the values are at a bound, the range is
+    truncated (and can be arbitrarily small), so return the standard deviation
+    instead.
+
+    Parameters
+    ----------
+    values : array-like
+        One- or two-dimensional array of values, with the realizations along the
+        first axis. Non-finite values are ignored.
+
+    Returns
+    -------
+    sigma : :class:`float` or :class:`numpy.ndarray`
+        Scalar for one-dimensional input; otherwise, one value per column. Zero
+        if the values are all identical or if none are finite.
 
     """
-    lo, hi = quantile(np.asarray(values, dtype=np.float64), (0.158655, 0.841345))
+    values = np.asarray(values, dtype=np.float64)
+    if values.ndim > 1:
+        return np.array([percentile_sigma(column) for column in values.T])
+
+    values = values[np.isfinite(values)]
+    # test for identical values explicitly because their standard deviation can
+    # be non-zero from roundoff
+    if len(values) == 0 or np.ptp(values) == 0.:
+        return 0.
+
+    lo, hi = quantile(values, (0.158655, 0.841345))
+    if lo == np.min(values) or hi == np.max(values):
+        return np.std(values)
     return 0.5 * (hi - lo)
+
+
+def monte_ivar(values):
+    """Inverse variance of a set of Monte Carlo realizations.
+
+    Parameters
+    ----------
+    values : array-like
+        Realizations; see :func:`percentile_sigma`.
+
+    Returns
+    -------
+    ivar : :class:`float` or :class:`numpy.ndarray`
+        Inverse variance; 0 where the uncertainty is zero or undefined.
+
+    """
+    sigma = percentile_sigma(values)
+    if np.ndim(sigma) > 0:
+        return np.array([var2ivar(sigma1, sigma=True) for sigma1 in sigma])
+    return var2ivar(sigma, sigma=True)
 
 
 # Open-coded Numba trapz is much faster than np.traz

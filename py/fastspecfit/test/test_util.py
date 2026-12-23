@@ -164,3 +164,35 @@ def test_percentile_sigma():
     assert np.isclose(percentile_sigma(values), sigma, rtol=0.03)
     assert np.std(values) > 1.5 * sigma
     assert percentile_sigma([150.]) == 0. # one realization
+
+
+def test_percentile_sigma_bounds():
+    """Use the standard deviation if many values are at a bound."""
+    from fastspecfit.util import percentile_sigma, monte_ivar
+    values = np.random.default_rng(1).normal(size=1000)
+    for frac in (0.3, 0.8, 0.9):
+        bound = np.quantile(values, frac)
+        for clipped in (np.maximum(values, bound), np.minimum(values, -bound)):
+            assert np.isclose(percentile_sigma(clipped), np.std(clipped))
+            assert np.isclose(monte_ivar(clipped), 1. / np.var(clipped))
+
+    # identical values have no uncertainty, even with roundoff in the variance
+    values = np.full(50, 0.3)
+    assert percentile_sigma(values) == 0.
+    assert monte_ivar(values) == 0.
+
+
+def test_monte_ivar():
+    """Non-finite values are ignored and two-dimensional input is by column."""
+    from fastspecfit.util import percentile_sigma, monte_ivar
+    values = np.random.default_rng(1).normal(scale=[1., 10., 0.], size=(100, 3))
+    ivar = monte_ivar(values)
+    assert ivar.shape == (3, )
+    assert ivar[2] == 0.
+    for icol in range(3):
+        assert np.isclose(ivar[icol], monte_ivar(values[:, icol]))
+    assert np.isclose(ivar[0], 1. / percentile_sigma(values[:, 0])**2)
+
+    bad = np.hstack((values[:, 0], np.nan, np.inf, -np.inf))
+    assert np.isclose(monte_ivar(bad), ivar[0])
+    assert monte_ivar([np.nan, np.nan]) == 0.
