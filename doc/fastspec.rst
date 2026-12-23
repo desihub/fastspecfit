@@ -183,7 +183,8 @@ HDU02
 
 EXTNAME = SPECPHOT
 
-Table with spectrophotometric quantities.
+Table with spectrophotometric quantities. See [8]_ for how the inverse variances
+are estimated.
 
 Required Header Keywords
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -225,7 +226,7 @@ Name                          Type         Units                         Descrip
                    RCHI2_CONT      float32                               Reduced chi-squared of the fit to the stellar continuum.
                    RCHI2_PHOT      float32                               Reduced chi-squared of the fit to the broadband photometry.
                         VDISP      float32                        km / s Stellar velocity dispersion.
-                   VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP (from the 16-84% range of the Monte Carlo realizations).
+                   VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP.
                          TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
                     TAUV_IVAR      float32                               Inverse variance of TAUV.
                           AGE      float32                           Gyr Light-weighted age (at rest-frame 5500 Angstrom).
@@ -348,7 +349,8 @@ HDU03
 
 EXTNAME = FASTSPEC
 
-Table with spectral fitting results.
+Table with spectral fitting results. See [8]_ for how the inverse variances are
+estimated.
 
 Required Header Keywords
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -539,3 +541,14 @@ Data: FITS image [int32, 7781x3,338]
 
 .. [7] `LINENAME2` represents the following emission lines: CIV_1549, MGII_2800
        (using the mean wavelength of the doublet), HBETA, and OIII_5007.
+
+.. [8] Monte Carlo uncertainties are based on half of the central 68% range
+       (16th to 84th percentile) of the realizations, which is insensitive to a
+       few outliers. The standard deviation is used instead if more than about
+       16% of the realizations are exactly at a bound (e.g., a doublet ratio), and
+       always for TAUV, AGE, and SFR, which can pile up near a lower limit. The exceptions are DN4000_IVAR and
+       the ``ABSMAG*_IVAR_*`` columns (other than ``ABSMAG*_SYNTH_IVAR_*``), which
+       are propagated from the measurement uncertainties. In catalogs generated with ``FastSpecFit`` versions
+       earlier than ``4.0.0``, all the Monte Carlo uncertainties are based on the
+       standard deviation, and those of the equivalent widths and line moments can
+       be dominated by outliers.

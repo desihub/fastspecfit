@@ -18,7 +18,7 @@ from scipy.special import chdtri
 from fastspecfit.logger import log
 from fastspecfit.photometry import Photometry
 from fastspecfit.util import (C_LIGHT, TINY, SQTINY, F32MAX,
-                              FLUXNORM, var2ivar, fsftime, _uid)
+                              FLUXNORM, monte_ivar, fsftime, _uid)
 from fastspecfit.emline_fit import (EMLine_Solver,
     EMLine_MultiLines, EMLine_find_peak_amplitudes_and_fluxes,
     EMLine_build_model, EMLine_ParamsMapping)
@@ -1142,9 +1142,8 @@ class EMFitTools(object):
             (values_monte, obsamps_monte, line_fluxes_monte, emlineflux_monte, \
              specflux_nolines_monte) = results_monte
 
-            values_var = np.var(values_monte, axis=0)
-            obsamps_var = np.var(obsamps_monte, axis=0)
-            #line_fluxes_var = np.var(line_fluxes_monte, axis=0) # computed below
+            values_ivar = monte_ivar(values_monte)
+            obsamps_ivar = monte_ivar(obsamps_monte)
 
             parameters_monte = values_monte.copy()
             parameters_monte[:, self.doublet_idx] *= parameters_monte[:, self.doublet_src]
@@ -1246,7 +1245,7 @@ class EMFitTools(object):
             if self.line_table['doublet_src'][iline] != -1:
                 fastfit[param_modelnames[line_amp]] = values[line_amp]
                 if results_monte is not None:
-                    doublet_ivar = var2ivar(values_var[line_amp])
+                    doublet_ivar = values_ivar[line_amp]
                     if doublet_ivar < F32MAX:
                         fastfit[f'{param_modelnames[line_amp]}_IVAR'] = doublet_ivar
 
@@ -1297,11 +1296,11 @@ class EMFitTools(object):
                     fastfit[f'{linename}_MODELAMP'] = parameters[line_amp]
                     fastfit[f'{linename}_FLUX']     = flux
                     if results_monte is not None:
-                        obsamps_ivar = var2ivar(obsamps_var[line_amp])
-                        vshift_ivar  = var2ivar(values_var[line_vshift])
-                        sigma_ivar   = var2ivar(values_var[line_sigma])
-                        if obsamps_ivar < F32MAX:
-                            fastfit[f'{linename}_AMP_IVAR']    = obsamps_ivar
+                        amp_ivar = obsamps_ivar[line_amp]
+                        vshift_ivar  = values_ivar[line_vshift]
+                        sigma_ivar   = values_ivar[line_sigma]
+                        if amp_ivar < F32MAX:
+                            fastfit[f'{linename}_AMP_IVAR']    = amp_ivar
                         if vshift_ivar < F32MAX:
                             fastfit[f'{linename}_VSHIFT_IVAR'] = vshift_ivar
                         if sigma_ivar < F32MAX:
@@ -1311,7 +1310,7 @@ class EMFitTools(object):
                                           zip(values_monte, parameters_monte, obsamps_monte,
                                               line_fluxes_monte, emlineflux_monte_s,
                                               specflux_nolines_monte_s)]
-                            flux_ivar = var2ivar(np.var(flux_monte))
+                            flux_ivar = monte_ivar(flux_monte)
                             if flux_ivar < F32MAX:
                                 fastfit[f'{linename}_FLUX_IVAR'] = flux_ivar
                 else:
@@ -1343,22 +1342,21 @@ class EMFitTools(object):
                     flux_monte = np.array(flux_monte)
                     cont_monte = np.array(cont_monte)
 
-                    # Compute the variance on the line-fitting results.
-                    obsamps_ivar = var2ivar(obsamps_var[line_amp])
-                    vshift_ivar = var2ivar(values_var[line_vshift])
-                    sigma_ivar = var2ivar(values_var[line_sigma])
-                    boxflux_ivar = var2ivar(np.var(boxflux_monte))
-                    if obsamps_ivar < F32MAX:
-                        fastfit[f'{linename}_AMP_IVAR'] = obsamps_ivar
+                    # Compute the inverse variances of the line-fitting results.
+                    amp_ivar = obsamps_ivar[line_amp]
+                    vshift_ivar = values_ivar[line_vshift]
+                    sigma_ivar = values_ivar[line_sigma]
+                    boxflux_ivar = monte_ivar(boxflux_monte)
+                    if amp_ivar < F32MAX:
+                        fastfit[f'{linename}_AMP_IVAR'] = amp_ivar
                     if vshift_ivar < F32MAX:
                         fastfit[f'{linename}_VSHIFT_IVAR'] = vshift_ivar
                     if sigma_ivar < F32MAX:
                         fastfit[f'{linename}_SIGMA_IVAR'] = sigma_ivar
                     if boxflux_ivar < F32MAX:
                         fastfit[f'{linename}_BOXFLUX_IVAR'] = boxflux_ivar
-                    #fastfit[f'{linename}_MODELAMP_IVAR'] = var2ivar(parameters_var[line_amp])
                 else:
-                    obsamps_ivar = 0.
+                    amp_ivar = 0.
 
                 # require amp != 0 (line not dropped) to compute the flux and chi2
                 if np.abs(obsamps[line_amp]) > TINY:
@@ -1366,12 +1364,12 @@ class EMFitTools(object):
                     fastfit[f'{linename}_CHI2'] = chi2
 
                     if results_monte is not None:
-                        flux_ivar = var2ivar(np.var(flux_monte))
+                        flux_ivar = monte_ivar(flux_monte)
                         if flux_ivar < F32MAX:
                             fastfit[f'{linename}_FLUX_IVAR'] = flux_ivar
 
                     # keep track of sigma and z but only using XX-sigma lines
-                    linesnr = obsamps[line_amp] * np.sqrt(obsamps_ivar)
+                    linesnr = obsamps[line_amp] * np.sqrt(amp_ivar)
                     if linesnr > 1.5:
                         if isbroad: # includes UV and broad Balmer lines
                             if isbalmer:
@@ -1383,7 +1381,7 @@ class EMFitTools(object):
                         stats.append((linesigma, linez))
 
             if results_monte is not None:
-                cont_ivar = var2ivar(np.var(cont_monte))
+                cont_ivar = monte_ivar(cont_monte)
                 if cont_ivar < F32MAX:
                     fastfit[f'{linename}_CONT_IVAR'] = cont_ivar
 
@@ -1397,7 +1395,7 @@ class EMFitTools(object):
                         I = cont_monte != 0.
                         if np.sum(I) > 2:
                             ew_monte = flux_monte[I] / cont_monte[I] / (1. + redshift) # rest frame [A]
-                            ew_ivar = var2ivar(np.var(ew_monte))
+                            ew_ivar = monte_ivar(ew_monte)
                             if ew_ivar < F32MAX:
                                 fastfit[f'{linename}_EW_IVAR'] = ew_ivar
 
@@ -1454,7 +1452,7 @@ class EMFitTools(object):
                 moments_monte = tuple(zip(*res))
 
                 for n, mom_monte in enumerate(moments_monte):
-                    mom_ivar = var2ivar(np.var(mom_monte))
+                    mom_ivar = monte_ivar(mom_monte)
                     if mom_ivar < F32MAX:
                         fastfit[f'{moment_col}_MOMENT{n+1}_IVAR'] = mom_ivar
 
