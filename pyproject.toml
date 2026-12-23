@@ -7,13 +7,13 @@ authors = [
 description = "Fast spectrophotometric modeling of DESI data."
 readme = {file="README.rst", content-type="text/x-rst"}
 requires-python = ">=3.10"
-license = {text="BSD 3-Clause"}
+license = "BSD-3-Clause"
+license-files = ["LICENSE.rst", "AUTHORS.rst"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: BSD License",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Astronomy",
     "Topic :: System :: Software Distribution",
@@ -34,6 +34,12 @@ dependencies = [
     "desispec",
 ]
 
+[project.urls]
+Documentation = "https://fastspecfit.readthedocs.io"
+Repository = "https://github.com/desihub/fastspecfit"
+Issues = "https://github.com/desihub/fastspecfit/issues"
+Changelog = "https://fastspecfit.readthedocs.io/en/latest/changes.html"
+
 [project.optional-dependencies]
 test = [
     "pytest",
@@ -41,7 +47,7 @@ test = [
 coverage = [
     "pytest-cov",
     "coveralls",
-    "coverage",
+    "coverage[toml]",
 ]
 doc = [
     "Sphinx",
@@ -50,7 +56,7 @@ doc = [
 ]
 
 [build-system]
-requires = ["setuptools", "setuptools-scm", "wheel"]
+requires = ["setuptools>=77", "setuptools-scm", "wheel"]
 build-backend = 'setuptools.build_meta'
 
 [tool.setuptools_scm]
@@ -66,7 +72,6 @@ fastqa = "fastspecfit.qa:fastqa"
 
 [tool.setuptools]
 include-package-data = true
-zip-safe = true
 package-dir = {"" = "py"}
 script-files = [
     "bin/build-templates",
@@ -89,15 +94,28 @@ fastspecfit = [
 
 [tool.setuptools.packages.find]
 where = ["py"]
-exclude = [".github/*"]
 
 [tool.pytest.ini_options]
 filterwarnings = [
     "ignore::astropy.units.UnitsWarning"
 ]
 
-[tool.flake8]
-ignore = [
-    "E121", "E123", "E126", "E133", "E226", "E241", "E242",
-    "E501", "E704", "E731", "E741", "W503", "W504"
+[tool.coverage.run]
+relative_files = true
+source = ["py/fastspecfit"]
+omit = [
+    "py/fastspecfit/_version.py",
+    "py/fastspecfit/test/*",
+    "*/fastspecfit/test/*",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "except ImportError",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    'def main\(.*\):',
+    "pragma: py{ignore_python_version}",
+    "def _ipython_key_completions_",
 ]

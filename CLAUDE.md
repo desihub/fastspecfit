@@ -10,9 +10,9 @@ FastSpecFit performs fast spectral energy distribution (SED) modeling and emissi
 
 ### Installation
 ```bash
-pip install -e ".[test]"          # development install with test deps
-pip install -e ".[coverage]"      # with coverage tools
-pip install -e ".[doc]"           # with Sphinx documentation tools
+python -m pip install -e ".[test]"      # development install with test deps
+python -m pip install -e ".[coverage]"  # with coverage tools
+python -m pip install -e ".[doc]"       # with Sphinx documentation tools
 ```
 
 ### Running tests
@@ -23,7 +23,7 @@ pytest py/fastspecfit/test/test_fastspecfit.py::test_fastphot  # single test
 pytest --cov                      # with coverage
 ```
 
-Note: The main integration tests (`test_fastphot`, `test_fastspec`) download template files (~100 MB) from `data.desi.lbl.gov` on first run and require the `FTEMPLATES_DIR`-equivalent path to be available.
+Note: The main integration tests (`test_fastphot`, `test_fastspec`) use the template file in `$FTEMPLATES_DIR` if there is one, and otherwise download it (~100 MB) from `data.desi.lbl.gov`. Set `FTEMPLATES_CACHE_DIR` to keep the download between runs.
 
 ### Building docs
 ```bash
@@ -33,11 +33,11 @@ sphinx-build -W --keep-going -b html doc doc/_build/html
 Technical notes (LaTeX) are in `doc/technote/`. Build with `make` in that directory.
 
 ### Style check
-CI runs `pycodestyle --count py/fastspecfit` (failures allowed); install with `python -m pip install pycodestyle`. The `[tool.flake8]` section in `pyproject.toml` is not used by CI.
+CI runs `pycodestyle --count py/fastspecfit` (failures allowed); install with `python -m pip install pycodestyle`.
 
 ## Required Environment Variables
 
-These must be set before running `fastspec` or `fastphot` (unless the corresponding CLI flags override them):
+These must be set before running `fastspec` or `fastphot` (unless the corresponding CLI flags override them); `stackfit` only needs `FTEMPLATES_DIR`:
 
 | Variable | Purpose |
 |---|---|
@@ -62,6 +62,8 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 - `build-mini-specprod` (bin script) — subset Redrock/coadd/afterburner/Tractor files for a sample of TARGETIDs into a mini `$DESI_ROOT`-like tree, for testing off-NERSC
 - `vac-statistics` (bin script) — print summary statistics for a FastSpecFit VAC
 - `validate-fast-vac` (bin script) — run fitsverify/NaN checks across a VAC directory, or write per-directory SHA-256 checksums
+- `build-templates` (bin script) — build the SPS template files; requires `python-fsps`
+- `get-cutouts` (bin script) — MPI wrapper to generate image cutouts ahead of a VAC release
 
 ## Architecture
 
@@ -78,6 +80,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 The `sc_data` singleton (a `Singletons` instance) is initialized once per process and shared across all worker threads/processes. It holds:
 - `sc_data.templates` — stellar population synthesis templates (`Templates`)
 - `sc_data.emlines` — emission line table (`LineTable`)
+- `sc_data.constraints` — emission-line constraints (`EmlineConstraints`)
 - `sc_data.photometry` — filter curves and photometric parameters (`Photometry`)
 - `sc_data.cosmology` — tabulated DESI fiducial cosmology (`TabulatedDESI`)
 - `sc_data.igm` — Inoue+14 IGM attenuation model (`Inoue14`)
@@ -105,6 +108,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | `mpi.py` | MPI/multiprocessing utilities for large-scale production runs |
 | `qa.py` | Quality assurance figure generation |
 | `linemasker.py` | Masking of spectral regions around emission lines |
+| `stacking.py` | Stacks DESI spectra into the format read by `stackfit` |
 
 ### Parallelism
 
@@ -124,14 +128,14 @@ This pattern avoids re-reading large files in multiprocessing workers.
 
 ### Performance-Critical Code
 
-Numba `@jit` decorators are used heavily in `emline_fit/model.py`, `emline_fit/jacobian.py`, `continuum.py`, `resolution.py`, `igm.py`, and `util.py`. Expect JIT compilation overhead on first call.
+Numba `@jit` decorators are used heavily in `emline_fit/`, `continuum.py`, `vdisp.py`, `resolution.py`, `igm.py`, and `util.py`. Expect JIT compilation overhead on first call.
 
 ## Output File Structure
 
 `fastspec` output FITS extensions:
 - `METADATA` — targeting metadata, redshifts, photometry from input catalogs
-- `SPECPHOT` — spectrophotometric measurements (e.g., synthesized magnitudes)
-- `FASTSPEC` — fitted parameters (continuum, emission lines, stellar mass, etc.)
+- `SPECPHOT` — stellar continuum and photometric measurements (e.g., stellar mass, velocity dispersion, synthesized photometry)
+- `FASTSPEC` — emission-line and other spectroscopic measurements
 - `MODELS` — best-fit model spectra arrays
 
 `fastphot` output lacks `FASTSPEC` and `MODELS` (photometry-only mode).

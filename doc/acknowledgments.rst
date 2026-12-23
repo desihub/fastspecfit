@@ -8,10 +8,10 @@ Required Acknowledgments
 
 If you use any of the ``FastSpecFit`` value-added catalogs or data products
 described in this documentation, please cite `Moustakas et al. (2026)`_, which
-has been submitted to *The Astronomical Journal*::
+has been submitted to *The Astrophysical Journal*::
 
   @ARTICLE{2026arXiv261122914M,
-         author = {{Moustakas}, John and {Buhler}, Jeremy and {Scholte}, Dirk and {Aguilar}, Jessica and {Ahlen}, Steven and {Anand}, Abhijeet and {Armengaud}, Eric and {Aviles}, Alejandro and {Bailey}, Stephen and {Beutler}, Florian and et al.},
+         author = {{Moustakas}, John and {Buhler}, Jeremy and {Scholte}, Dirk and et al.},
           title = "{FastSpecFit: Spectrophotometric Modeling of 38 Million Extragalactic Targets from the Dark Energy Spectroscopic Instrument Second Data Release}",
         journal = {arXiv e-prints},
        keywords = {Astrophysics of Galaxies},
@@ -31,7 +31,7 @@ If you use the ``FastSpecFit`` code itself, please cite `Moustakas et al.
 Astrophysics Source Code Library (ASCL)::
 
   @software{2023ascl.soft08005M,
-         author = {{Moustakas}, John and {Buhler}, Jeremy and {Scholte}, Dirk and {Dey}, Biprateep and {Khederlarian}, Ashod},
+         author = {{Moustakas}, John and {Buhler}, Jeremy and {Scholte}, Dirk},
           title = "{FastSpecFit: Fast spectral synthesis and emission-line fitting of DESI spectra}",
    howpublished = {Astrophysics Source Code Library, record ascl:2308.005},
            year = 2023,
@@ -61,7 +61,8 @@ value-added catalogs presented herein from the following individuals:
 * Jeremy Buhler (Washington University in St. Louis)
 * Rebecca Canning (University of Portsmouth)
 * Biprateep Dey (University of Pittsburgh)
-* Victoria Fawcett (Durham University)  
+* Victoria Fawcett (Durham University)
+* Ben Johnson (Harvard University)
 * Stephanie Juneau (NSF's NOIRLab)
 * Ashod Khederlarian (University of Pittsburgh)
 * Dustin Lang (Perimeter Institute of Theoretical Physics)
@@ -70,7 +71,7 @@ value-added catalogs presented herein from the following individuals:
 * Ragadeepika Pucha (University of Arizona)
 * Anand Raichoor (Lawrence Berkeley National Lab)
 * Dirk Scholte (University College London)
-* Khaled Said (Australian National University)  
+* Khaled Said (Australian National University)
 * David Setton (University of Pittsburgh)
 * Benjamin Weaver (NSF's NOIRLab)
 
