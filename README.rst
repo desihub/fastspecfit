@@ -3,10 +3,10 @@
    :target: https://github.com/desihub/fastspecfit/raw/main/doc/_static/fastspecfit-logo.png
    :alt: FastSpecFit logo
 
-|Actions Status| |Coveralls Status| |Documentation Status| |ASCL Reference|
+|Actions Status| |Coveralls Status| |Documentation Status| |PyPI Version| |arXiv Reference| |ASCL Reference|
 
-.. |Actions Status| image:: https://github.com/desihub/fastspecfit/workflows/CI/badge.svg
-    :target: https://github.com/desihub/fastspecfit/actions
+.. |Actions Status| image:: https://github.com/desihub/fastspecfit/actions/workflows/python-package.yml/badge.svg?branch=main
+    :target: https://github.com/desihub/fastspecfit/actions/workflows/python-package.yml?query=branch%3Amain
     :alt: GitHub Actions CI Status
 
 .. |Coveralls Status| image:: https://coveralls.io/repos/desihub/fastspecfit/badge.svg?branch=main
@@ -16,6 +16,14 @@
 .. |Documentation Status| image:: https://app.readthedocs.org/projects/fastspecfit/badge/?version=latest
     :target: https://fastspecfit.readthedocs.io/en/latest/
     :alt: Documentation Status
+
+.. |PyPI Version| image:: https://img.shields.io/pypi/v/fastspecfit
+    :target: https://pypi.org/project/fastspecfit
+    :alt: PyPI Version
+
+.. |arXiv Reference| image:: https://img.shields.io/badge/arXiv-2611.22914-b31b1b.svg
+    :target: https://arxiv.org/abs/2611.22914
+    :alt: arXiv Reference
 
 .. |ASCL Reference| image:: https://img.shields.io/badge/ascl-2308.005-blue.svg?colorB=262255
     :target: https://ascl.net/2308.005
