@@ -847,3 +847,35 @@ def radec2pix(nside, ra, dec):
         raise ValueError("some theta values are outside [0,pi]: {}".format(theta[(theta < 0)|(theta > np.pi)]))
 
     return hp.ang2pix(nside, theta, phi, nest=True)
+
+
+def reduced_chi2(specphot, fit=None):
+    """Reduced chi2 of one object from the ``SPECPHOT`` table.
+
+    Parameters
+    ----------
+    specphot : :class:`astropy.table.Row` or structured scalar
+        One row of the ``SPECPHOT`` table. Catalogs generated before version
+        4.0.0 only have the reduced chi2, which is returned unchanged.
+    fit : str or None, optional
+        ``'CONT'``, ``'PHOT'``, or ``'LINE'``, or ``None`` for the full model,
+        for which we divide by the number of pixels.
+
+    Returns
+    -------
+    float
+        Reduced chi2, or zero if there is no fit. If there are not more data
+        points than free parameters, chi2 is divided by the number of data
+        points.
+
+    """
+    suffix = '' if fit is None else f'_{fit}'
+    if f'RCHI2{suffix}' in specphot.dtype.names:
+        return float(specphot[f'RCHI2{suffix}'])
+
+    ndata = int(specphot['NDATA_LINE' if fit is None else f'NDATA_{fit}'])
+    nfree = {None: None, 'LINE': 'NFREE_LINE', 'CONT': 'NFREE_CONT', 'PHOT': 'NFREE_CONT'}[fit]
+    ndof = ndata - (0 if nfree is None else int(specphot[nfree]))
+    if ndata == 0:
+        return 0.
+    return float(specphot[f'CHI2{suffix}']) / (ndof if ndof > 0 else ndata)

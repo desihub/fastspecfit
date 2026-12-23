@@ -83,6 +83,10 @@ and the meaning and units of each column.
   default output format; or no longer reading existing constraints or template
   files.
 
+The exception is a fitting mode which is labeled experimental in the
+documentation: its command-line arguments and the columns and HDUs which are
+specific to that mode can change in a minor release.
+
 Releases before 3.7.1 did not always follow this policy. In particular, 3.1.1
 and 3.7.0 include backward-incompatible changes to the data model (and, in
 3.7.0, to the command-line interface), and 3.4.2 and 3.6.1 add new features in

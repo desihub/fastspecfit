@@ -89,6 +89,8 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | Module | Role |
 |---|---|
 | `fastspecfit.py` | CLI parsing, top-level `fastspec`/`fastphot` drivers, per-object dispatch |
+| `modes.py` | `FitMode` registry of the fitting modes (`fastspec`, `fastphot`, `stackfit`): driver, output HDU and file prefix, and continuum components (which define the `SPECPHOT` columns) |
+| `options.py` | Command-line options shared by all the drivers and `mpi-fastspecfit`, which forwards them automatically; add new fitting options here |
 | `continuum.py` | `ContinuumTools` class — stellar SED fitting against SPS templates with dust attenuation and velocity dispersion |
 | `vdisp.py` | `VdispSolver` class — variable-projection solver for the stellar velocity dispersion and tau(V), shared by all Monte Carlo realizations of a spectrum |
 | `emlines.py` | `EMFitTools` class — emission-line fitting orchestration |

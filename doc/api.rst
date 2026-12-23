@@ -37,6 +37,12 @@ API
 .. automodule:: fastspecfit.mpi
    :members:
 
+.. automodule:: fastspecfit.modes
+   :members:
+
+.. automodule:: fastspecfit.options
+   :members:
+
 .. automodule:: fastspecfit.photometry
    :members:
 

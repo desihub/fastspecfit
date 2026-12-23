@@ -1,0 +1,94 @@
+"""
+fastspecfit.test.test_modes
+===========================
+
+Tests for the registry of fitting modes.
+
+"""
+import pytest
+
+
+def test_get_mode():
+    """Modes can be looked up by name and are returned unchanged."""
+    from fastspecfit.modes import FITMODES, get_mode
+    for name, mode in FITMODES.items():
+        assert mode.name == name
+        assert get_mode(name) is mode
+        assert get_mode(mode) is mode
+    with pytest.raises(ValueError, match='Unknown fitting mode'):
+        get_mode('notamode')
+
+
+def test_drivers():
+    """The driver and QA functions of every mode can be imported."""
+    from fastspecfit.modes import FITMODES
+    for mode in FITMODES.values():
+        assert callable(mode.get_driver())
+        assert callable(mode.get_qa())
+        assert mode.get_driver().__name__ == mode.name
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+@pytest.mark.parametrize('name', ['fastspec', 'fastphot', 'stackfit'])
+def test_read_fitmode(name, request, tmp_path):
+    """The mode is recorded in the header, or else inferred from the contents."""
+    import fitsio
+    from shutil import copyfile
+    from fastspecfit.io import read_fitmode
+
+    outfile = request.getfixturevalue(f'{name}_output')
+    assert fitsio.read_header(outfile)['FITMODE'] == name
+    assert read_fitmode(outfile).name == name
+
+    # catalogs generated before FITMODE was introduced
+    oldfile = str(tmp_path / 'old.fits')
+    copyfile(outfile, oldfile)
+    with fitsio.FITS(oldfile, 'rw') as F:
+        F[0].delete_key('FITMODE')
+    assert 'FITMODE' not in fitsio.read_header(oldfile)
+    assert read_fitmode(oldfile).name == name
+
+
+def test_mpi_mode_option(tmp_path):
+    """mpi-fastspecfit --fastphot is an alias for --mode fastphot."""
+    import runpy, sys
+    from importlib.resources import files
+    from unittest import mock
+
+    script = files('fastspecfit').joinpath('../../bin/mpi-fastspecfit').resolve()
+    if not script.is_file():
+        pytest.skip('requires a source checkout')
+    main = runpy.run_path(str(script))['main']
+
+    for options, expected in ((['--fastphot'], 'fastphot'), (['--mode', 'fastphot'], 'fastphot'),
+                              (['--mode', 'fastspec'], 'fastspec'), ([], 'fastspec')):
+        argv = ['mpi-fastspecfit', '--nompi', '--merge', '--outdir-data', str(tmp_path)] + options
+        with mock.patch.object(sys, 'argv', argv), \
+             mock.patch('fastspecfit.mpi.merge_fastspecfit') as merge:
+            main()
+        assert merge.call_args.kwargs['mode'] == expected
+
+    # stackfit is not supported in production
+    argv = ['mpi-fastspecfit', '--nompi', '--mode', 'stackfit']
+    with mock.patch.object(sys, 'argv', argv), pytest.raises(SystemExit):
+        main()
+
+
+def test_component_columns():
+    """SPECPHOT only has the stellar columns if the mode fits stars."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from fastspecfit.io import get_output_dtype
+    from fastspecfit.modes import get_mode
+
+    phot = SimpleNamespace(bands=['r'], synth_bands=['r'], absmag_bands=['sdss_r'], band_shift=[0.1])
+
+    def columns(mode):
+        return get_output_dtype('loa', phot, None, 5, specphot=True, mode=mode)[0].names
+
+    mode = get_mode('fastspec')
+    stars, nostars = columns(mode), columns(replace(mode, components=()))
+    assert set(nostars) < set(stars)
+    missing = set(stars) - set(nostars)
+    assert {'COEFF', 'VDISP', 'TAUV', 'LOGMSTAR', 'DN4000'} <= missing
+    assert not any(col.startswith(('CHI2', 'NDATA', 'NFREE', 'ABSMAG', 'LOGL_')) for col in missing)

@@ -116,7 +116,7 @@ def test_fastspec_hii_morelines(fastspec_hii_output):
     assert 'HEI_4471_AMP' not in fastspec_cols
 
     # reading transparently merges FASTSPEC+MORELINES back into one table
-    _, _, fastfit, _, _ = read_fastspecfit(fastspec_hii_output)
+    fastfit = read_fastspecfit(fastspec_hii_output).fastfit
     idcols_in_morelines = [c for c in morelines_cols if c in MORELINES_IDCOLS]
     expected_ncols = len(fastspec_cols) + len(morelines_cols) - len(idcols_in_morelines)
     assert len(fastfit.colnames) == expected_ncols
@@ -315,3 +315,34 @@ def test_qa_stackfit(stackfit_output, filenames, templates, outdir):
            f'--templates {templates} --outdir {qa_outdir} --overwrite')
     fastqa(args=qa_parse(options=cmd.split()[1:]))
     assert len(list(Path(qa_outdir).glob('*.png'))) > 0
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_read_fastspecfit(fastspec_output, fastphot_output):
+    """The catalog object, and chi2 statistics which agree with the reduced chi2."""
+    from fastspecfit.io import read_fastspecfit
+
+    cat = read_fastspecfit(fastspec_output, read_models=True)
+    assert cat.mode.name == 'fastspec'
+    assert len(cat.meta) == len(cat.specphot) == len(cat.fastfit) == len(cat.models)
+    spec = cat.specphot[0]
+    assert not any(col.startswith('RCHI2') for col in cat.specphot.colnames)
+    assert spec['CHI2'] > 0.
+    for fit in ('LINE', 'CONT'):
+        assert spec[f'CHI2_{fit}'] > 0.
+        assert 0 < spec[f'NFREE_{fit}'] < spec[f'NDATA_{fit}']
+    assert 0 < spec['NDATA_PHOT'] < spec['NDATA_CONT']
+    assert 0. < spec['CHI2_PHOT'] < spec['CHI2_CONT']
+    assert read_fastspecfit(fastspec_output).models is None
+
+    cat = read_fastspecfit(fastphot_output, read_models=True)
+    assert cat.mode.name == 'fastphot'
+    assert cat.fastfit is None and cat.models is None
+    assert cat.specphot['CHI2_PHOT'][0] > 0.
+    assert 'CHI2_CONT' not in cat.specphot.colnames
+
+    # not a tuple, so that old code fails instead of misassigning the results
+    with pytest.raises(TypeError):
+        meta, specphot, fastfit, coadd_type, fastphot = cat
+
+    assert read_fastspecfit('missing.fits').specphot is None

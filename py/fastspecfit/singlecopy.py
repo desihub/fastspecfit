@@ -12,6 +12,7 @@ from fastspecfit.photometry import Photometry
 from fastspecfit.linetable import LineTable
 from fastspecfit.templates import Templates, VDISP_NOMINAL, VDISP_BOUNDS
 from fastspecfit.logger import log, DEBUG
+from fastspecfit.modes import get_mode
 
 class Singletons(object):
     """Container for per-process singleton data structures.
@@ -29,10 +30,9 @@ class Singletons(object):
                    emlines_file=None,
                    constraints_file=None,
                    fphotofile=None,
-                   fastphot=False,
+                   mode='fastspec',
                    vdisp_nominal=VDISP_NOMINAL,
                    vdisp_bounds=VDISP_BOUNDS,
-                   fitstack=False,
                    ignore_photometry=False,
                    template_file=None,
                    template_version=None,
@@ -55,16 +55,14 @@ class Singletons(object):
         fphotofile : :class:`str` or None, optional
             Path to the photometric configuration YAML file; uses the
             bundled DR9 default when ``None``.
-        fastphot : :class:`bool`, optional
-            If ``True``, load templates in photometry-only mode. Default
-            is ``False``.
+        mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
+            Fitting mode; modes which fit stacked spectra use the
+            stacked-spectra photometry configuration. Default is
+            ``'fastspec'``.
         vdisp_nominal : :class:`float`, optional
             Nominal velocity dispersion in km/s used to pre-cache FFTs.
         vdisp_bounds : tuple of float, optional
             ``(min, max)`` velocity dispersion bounds in km/s.
-        fitstack : :class:`bool`, optional
-            If ``True``, use the stacked-spectra photometry configuration.
-            Default is ``False``.
         ignore_photometry : :class:`bool`, optional
             If ``True``, disable photometric fitting. Default is ``False``.
         template_file : :class:`str` or None, optional
@@ -94,7 +92,9 @@ class Singletons(object):
         if log_verbose:
             log.setLevel(DEBUG)
 
-        key = (emlines_file, constraints_file, fphotofile, fastphot, fitstack,
+        mode = get_mode(mode)
+
+        key = (emlines_file, constraints_file, fphotofile, mode.name,
                ignore_photometry, template_file, template_version, template_imf,
                vdisp_nominal, tuple(vdisp_bounds) if vdisp_bounds is not None else None,
                mapdir, cosmology)
@@ -111,8 +111,7 @@ class Singletons(object):
                                    mintemplatewave=None,
                                    maxtemplatewave=40e4,
                                    vdisp_nominal=vdisp_nominal,
-                                   vdisp_bounds=vdisp_bounds,
-                                   fastphot=fastphot)
+                                   vdisp_bounds=vdisp_bounds)
         log.debug(f'Cached stellar templates {self.templates.file}')
 
         # emission line table
@@ -125,7 +124,7 @@ class Singletons(object):
         log.debug(f'Cached emission-line constraints {self.constraints.file}')
 
         # photometry
-        self.photometry = Photometry(fphotofile, fitstack,
+        self.photometry = Photometry(fphotofile, mode.stacked,
                                      ignore_photometry)
         log.debug(f'Cached photometric filters and parameters {self.photometry.fphotofile}')
 

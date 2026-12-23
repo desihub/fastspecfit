@@ -7,11 +7,13 @@ Tools for reading DESI spectra and reading and writing fastspecfit files.
 """
 import os, time
 import numpy as np
+from dataclasses import dataclass
 
 import fitsio
 from astropy.table import Table
 
 from fastspecfit.logger import log
+from fastspecfit.modes import FitMode, get_mode
 from fastspecfit.singlecopy import sc_data
 from fastspecfit.photometry import Photometry, release_to_photsys, desitarget_resolve_dec, releasedict
 from fastspecfit.util import SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, _uid
@@ -1528,6 +1530,39 @@ class DESISpectra(object):
         return metas
 
 
+@dataclass(eq=False)
+class FastSpecFitCatalog:
+    """Contents of a fastspecfit catalog; see :func:`read_fastspecfit`.
+
+    This is deliberately not a tuple, so that attributes can be added without
+    breaking existing code. All the attributes are ``None`` if the file is not
+    found.
+
+    Parameters
+    ----------
+    meta : :class:`astropy.table.Table`
+        Metadata table.
+    specphot : :class:`astropy.table.Table`
+        Spectrophotometric results table.
+    fastfit : :class:`astropy.table.Table` or None
+        Results which are specific to the fitting mode (e.g., the emission
+        lines), or ``None`` if there are none, as for ``fastphot``.
+    coadd_type : str
+        Coadd type string from the file header.
+    mode : :class:`~fastspecfit.modes.FitMode`
+        Fitting mode.
+    models : :class:`numpy.ndarray` or None
+        Model spectra, or ``None`` if not requested or not available.
+
+    """
+    meta: Table | None = None
+    specphot: Table | None = None
+    fastfit: Table | None = None
+    coadd_type: str | None = None
+    mode: FitMode | None = None
+    models: np.ndarray | None = None
+
+
 def read_fastspec_table(F, rows=None, columns=None):
     """Read the FASTSPEC extension, transparently merging in MORELINES (the
     isstrong=False emission-line columns, split out at write time when
@@ -1589,6 +1624,30 @@ def read_fastspec_table(F, rows=None, columns=None):
     return fastfit
 
 
+def read_fitmode(fastfitfile):
+    """Determine which fitting mode was used to generate a catalog.
+
+    Parameters
+    ----------
+    fastfitfile : str or :class:`fitsio.FITS`
+        Full path to the fastspecfit output FITS file, or the open file.
+
+    Returns
+    -------
+    :class:`~fastspecfit.modes.FitMode`
+        Fitting mode. Catalogs generated before version 4.0.0 do not have a
+        ``FITMODE`` keyword, so the mode is inferred from the contents.
+
+    """
+    F = fastfitfile if isinstance(fastfitfile, fitsio.FITS) else fitsio.FITS(fastfitfile)
+    hdr = F[0].read_header()
+    if 'FITMODE' in hdr:
+        return get_mode(hdr['FITMODE'].strip())
+    if 'COADDTYP' in hdr and hdr['COADDTYP'].strip() == 'stacked':
+        return get_mode('stackfit')
+    return get_mode('fastspec' if 'FASTSPEC' in F else 'fastphot')
+
+
 def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_columns=None,
                      fastspec_columns=None, read_models=False):
     """Read fastspecfit fitting results from a FITS file.
@@ -1610,72 +1669,50 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
 
     Returns
     -------
-    meta : :class:`astropy.table.Table` or None
-        Metadata table, or ``None`` if the file is not found.
-    specphot : :class:`astropy.table.Table` or None
-        Spectrophotometric results table.
-    fastfit : :class:`astropy.table.Table` or None
-        Emission-line fitting results, or ``None`` in fastphot mode.
-    coadd_type : str or None
-        Coadd type string from the file header.
-    fastphot : bool or None
-        ``True`` if the file was produced in fastphot (photometry-only) mode.
-    models : :class:`numpy.ndarray` or None
-        Model spectra array (only included in the return tuple when
-        ``read_models=True``).
+    :class:`FastSpecFitCatalog`
+        Object with attributes ``meta``, ``specphot``, ``fastfit``,
+        ``coadd_type``, ``mode``, and ``models``.
 
     """
-    if os.path.isfile(fastfitfile):
-        F = fitsio.FITS(fastfitfile)
-        meta = Table(F['METADATA'].read(rows=rows, columns=metadata_columns))
-        specphot = Table(F['SPECPHOT'].read(rows=rows, columns=specphot_columns))
-
-        if 'FASTSPEC' in F:
-            fastphot = False
-            fastfit = read_fastspec_table(F, rows=rows, columns=fastspec_columns)
-            if read_models:
-                models = F['MODELS'].read()
-                if rows is not None:
-                    models = models[rows, :, :]
-            else:
-                models = None
-        else:
-            fastphot = True
-            fastfit = None
-            models = None
-
-        log.info(f'Read {len(specphot):,d} object(s) from {fastfitfile}')
-
-        # Add specprod to the metadata table so that we can stack across
-        # productions (e.g., Fuji+Guadalupe).
-        hdr = F[0].read_header()
-
-        if 'SPECPROD' in hdr:
-            specprod = hdr['SPECPROD']
-            meta['SPECPROD'] = specprod
-
-        if 'COADDTYP' in hdr:
-            coadd_type = hdr['COADDTYP']
-        else:
-            coadd_type = 'healpix' # hack??
-
-        if read_models:
-            return meta, specphot, fastfit, coadd_type, fastphot, models
-        else:
-            return meta, specphot, fastfit, coadd_type, fastphot
-
-    else:
+    if not os.path.isfile(fastfitfile):
         log.warning(f'File {fastfitfile} not found.')
+        return FastSpecFitCatalog()
+
+    F = fitsio.FITS(fastfitfile)
+    mode = read_fitmode(F)
+    meta = Table(F['METADATA'].read(rows=rows, columns=metadata_columns))
+    specphot = Table(F['SPECPHOT'].read(rows=rows, columns=specphot_columns))
+
+    fastfit, models = None, None
+    if mode.hdu is not None and mode.hdu in F: # can be in a separate file; see mpi._domerge
+        fastfit = read_fastspec_table(F, rows=rows, columns=fastspec_columns)
         if read_models:
-            return [None]*6
-        else:
-            return [None]*5
+            models = F['MODELS'].read()
+            if rows is not None:
+                models = models[rows, :, :]
+
+    log.info(f'Read {len(specphot):,d} object(s) from {fastfitfile}')
+
+    # Add specprod to the metadata table so that we can stack across
+    # productions (e.g., Fuji+Guadalupe).
+    hdr = F[0].read_header()
+
+    if 'SPECPROD' in hdr:
+        meta['SPECPROD'] = hdr['SPECPROD']
+
+    if 'COADDTYP' in hdr:
+        coadd_type = hdr['COADDTYP']
+    else:
+        coadd_type = 'healpix' # hack??
+
+    return FastSpecFitCatalog(meta=meta, specphot=specphot, fastfit=fastfit,
+                              coadd_type=coadd_type, mode=mode, models=models)
 
 
 def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
                       specprod=None, coadd_type=None, fphotofile=None,
                       template_file=None, emlinesfile=None, constraintsfile=None,
-                      fastphot=False,
+                      mode='fastspec',
                       inputz=False, inputseeds=None, nmonte=50, vdisp_nominal=VDISP_NOMINAL,
                       vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS, seed=1,
                       uncertainty_floor=0.01,
@@ -1688,6 +1725,8 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
     from astropy.io import fits
     from desispec.io.util import fitsheader
     from desiutil.depend import add_dependencies, possible_dependencies, setdep
+
+    mode = get_mode(mode)
 
     t0 = time.time()
     outdir = os.path.dirname(os.path.abspath(os.path.expanduser(os.path.expandvars(outfile))))
@@ -1710,6 +1749,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
         primhdr.append(('SPECPROD', (specprod, 'spectroscopic production name')))
     if coadd_type is not None:
         primhdr.append(('COADDTYP', (coadd_type, 'spectral coadd type')))
+    primhdr.append(('FITMODE', (mode.name, 'fitting mode')))
     primhdr.append(('INPUTZ', (inputz is True, 'input redshifts provided')))
     primhdr.append(('INPUTS', (inputseeds is True, 'input seeds provided')))
     primhdr.append(('CONSAGE', (constrain_age is True, 'constrain SPS ages')))
@@ -1719,7 +1759,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
     primhdr.append(('VDISPBND', (",".join(np.array(vdisp_bounds).astype(str)), 'velocity dispersion bounds (km/s)')))
     primhdr.append(('TAUVBND', (",".join(np.array(tauv_bounds).astype(str)), 'tau(V) bounds')))
     primhdr.append(('SEED', (seed, 'random seed for Monte Carlo reproducibility')))
-    if not fastphot:
+    if mode.fit_spectra:
         primhdr.append(('NOSCORR', (no_smooth_continuum is True, 'no smooth continuum correction')))
         primhdr.append(('SMKNOTS', (smooth_knot_spacing, 'smooth continuum knot spacing (Angstrom)')))
         primhdr.append(('NOPHOTO', (ignore_photometry is True, 'no fitting to photometry')))
@@ -1888,7 +1928,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
 
 
 def get_qa_filename(metadata, coadd_type, outprefix=None, outdir=None,
-                    fastphot=False):
+                    mode='fastspec'):
     """Build the QA PNG filename for one or more objects.
 
     Parameters
@@ -1899,12 +1939,11 @@ def get_qa_filename(metadata, coadd_type, outprefix=None, outdir=None,
         Coadd type: ``'healpix'``, ``'uniqpix'``, ``'cumulative'``,
         ``'pernight'``, ``'perexp'``, ``'custom'``, or ``'stacked'``.
     outprefix : str or None, optional
-        Filename prefix. Defaults to ``'fastspec'`` or ``'fastphot'``.
+        Filename prefix. Defaults to the prefix of ``mode``.
     outdir : str or None, optional
         Output directory. Defaults to the current directory.
-    fastphot : bool, optional
-        If ``True``, use ``'fastphot'`` as the default prefix. Defaults to
-        ``False``.
+    mode : str or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Defaults to ``'fastspec'``.
 
     Returns
     -------
@@ -1918,10 +1957,7 @@ def get_qa_filename(metadata, coadd_type, outprefix=None, outdir=None,
         outdir = '.'
 
     if outprefix is None:
-        if fastphot:
-            outprefix = 'fastphot'
-        else:
-            outprefix = 'fastspec'
+        outprefix = get_mode(mode).prefix
 
     def _one_filename(_metadata):
         if coadd_type == 'healpix':
@@ -2086,7 +2122,7 @@ def select(metadata, specphot, fastfit=None, coadd_type='healpix',
 
 
 def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
-                     specphot=False, fastphot=False, fitstack=False,
+                     specphot=False, mode='fastspec',
                      constraints=None):
     """Build the NumPy dtype for one fastspecfit output data record.
 
@@ -2105,11 +2141,10 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
     specphot : bool, optional
         If ``True``, build the SPECPHOT extension dtype. Defaults to
         ``False``.
-    fastphot : bool, optional
-        If ``True``, omit spectroscopy-only fields. Defaults to ``False``.
-    fitstack : bool, optional
-        If ``True``, omit per-object spectroscopic fields. Defaults to
-        ``False``.
+    mode : str or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode; spectroscopy-only fields are omitted if it does not fit
+        spectra, and ``SPECPHOT`` includes a block of columns for each of its
+        continuum components. Defaults to ``'fastspec'``.
     constraints : :class:`fastspecfit.emlines.EmlineConstraints` or None, optional
         Emission-line constraints, used to define the amplitude-ratio
         columns. Defaults to ``sc_data.constraints``.
@@ -2124,6 +2159,8 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
 
     """
     import astropy.units as u
+
+    mode = get_mode(mode)
 
     out_dtype = []
     out_units = {}
@@ -2141,37 +2178,47 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
     if specphot:
         #add_field('Z', dtype='f8') # redshift
         add_field('SEED', dtype=np.int64)
-        add_field('COEFF', shape=(ncoeff,), dtype='f4')
+        if 'stellar' in mode.components:
+            add_field('COEFF', shape=(ncoeff,), dtype='f4')
 
-        if not fastphot:
-            add_field('RCHI2', dtype='f4')      # full-spectrum reduced chi2
-            add_field('RCHI2_LINE', dtype='f4') # reduced chi2 with broad line-emission
-            add_field('RCHI2_CONT', dtype='f4') # rchi2 fitting just to the continuum (spec+phot)
-        add_field('RCHI2_PHOT', dtype='f4') # rchi2 fitting just to the photometry
+        # chi2, number of data points, and number of free parameters of each fit
+        # (for comparing models); CHI2 has the same data points as CHI2_LINE
+        if mode.fit_spectra:
+            add_field('CHI2', dtype='f8')
+            add_field('CHI2_LINE', dtype='f8')
+            add_field('NDATA_LINE', dtype=np.int32)
+            add_field('NFREE_LINE', dtype=np.int32)
+            add_field('CHI2_CONT', dtype='f8')
+            add_field('NDATA_CONT', dtype=np.int32)
+        add_field('CHI2_PHOT', dtype='f8')
+        add_field('NDATA_PHOT', dtype=np.int32)
+        add_field('NFREE_CONT', dtype=np.int32) # also for CHI2_PHOT
 
-        add_field('VDISP', dtype='f4', unit=u.kilometer/u.second)
-        if not fastphot:
-            add_field('VDISP_IVAR', dtype='f4', unit=u.second**2/u.kilometer**2)
-        add_field('TAUV', dtype='f4')
-        add_field('TAUV_IVAR', dtype='f4')
-        add_field('AGE', dtype='f4', unit=u.Gyr)
-        add_field('AGE_IVAR', dtype='f4', unit=1/u.Gyr**2)
-        add_field('ZZSUN', dtype='f4')
-        add_field('ZZSUN_IVAR', dtype='f4')
-        add_field('LOGMSTAR', dtype='f4', unit=u.solMass)
-        add_field('LOGMSTAR_IVAR', dtype='f4', unit=1/u.solMass**2)
-        add_field('SFR', dtype='f4', unit=u.solMass/u.year)
-        add_field('SFR_IVAR', dtype='f4', unit=u.year**2/u.solMass**2)
-        #add_field('FAGN', dtype='f4')
+        # one block of columns for each continuum component
+        if 'stellar' in mode.components:
+            add_field('VDISP', dtype='f4', unit=u.kilometer/u.second)
+            if mode.fit_spectra:
+                add_field('VDISP_IVAR', dtype='f4', unit=u.second**2/u.kilometer**2)
+            add_field('TAUV', dtype='f4')
+            add_field('TAUV_IVAR', dtype='f4')
+            add_field('AGE', dtype='f4', unit=u.Gyr)
+            add_field('AGE_IVAR', dtype='f4', unit=1/u.Gyr**2)
+            add_field('ZZSUN', dtype='f4')
+            add_field('ZZSUN_IVAR', dtype='f4')
+            add_field('LOGMSTAR', dtype='f4', unit=u.solMass)
+            add_field('LOGMSTAR_IVAR', dtype='f4', unit=1/u.solMass**2)
+            add_field('SFR', dtype='f4', unit=u.solMass/u.year)
+            add_field('SFR_IVAR', dtype='f4', unit=u.year**2/u.solMass**2)
+            #add_field('FAGN', dtype='f4')
 
-        if not fastphot:
-            add_field('DN4000', dtype='f4')
-            add_field('DN4000_OBS', dtype='f4')
-            add_field('DN4000_IVAR', dtype='f4')
-        add_field('DN4000_MODEL', dtype='f4')
-        add_field('DN4000_MODEL_IVAR', dtype='f4')
+            if mode.fit_spectra:
+                add_field('DN4000', dtype='f4')
+                add_field('DN4000_OBS', dtype='f4')
+                add_field('DN4000_IVAR', dtype='f4')
+            add_field('DN4000_MODEL', dtype='f4')
+            add_field('DN4000_MODEL_IVAR', dtype='f4')
 
-        if not fastphot:
+        if mode.fit_spectra:
             # observed-frame photometry synthesized from the spectra
             for band in phot.synth_bands:
                 add_field(f'FLUX_SYNTH_{band.upper()}', dtype='f4', unit='nanomaggies')
@@ -2207,7 +2254,7 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
 
     else:
 
-        if not fastphot:
+        if mode.fit_spectra:
             for cam in cameras:
                 add_field(f'SNR_{cam.upper()}', dtype='f4') # median S/N in each camera
             # smooth continuum: chi2 without minus with, number of spline
@@ -2224,7 +2271,7 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             for band in phot.synth_bands:
                 add_field(f'APERCORR_{band.upper()}', dtype='f4')
 
-        if not fastphot:
+        if mode.fit_spectra:
             add_field('INIT_SIGMA_UV', dtype='f4', unit=u.kilometer / u.second)
             add_field('INIT_SIGMA_NARROW', dtype='f4', unit=u.kilometer / u.second)
             add_field('INIT_SIGMA_BALMER', dtype='f4', unit=u.kilometer / u.second)
@@ -2233,11 +2280,8 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             add_field('INIT_VSHIFT_BALMER', dtype='f4', unit=u.kilometer / u.second)
             add_field('INIT_BALMER_BROAD', dtype=bool)
 
-        if not fastphot:
+        if mode.fit_spectra:
             # Add chi2 metrics
-            #add_field('DOF',  dtype='i8') # full-spectrum dof
-            #add_field('NDOF_LINE', dtype='i8') # number of degrees of freedom corresponding to rchi2_line
-            #add_field('DOF_BROAD', dtype='i8')
             add_field('DELTA_LINECHI2', dtype='f4') # delta-reduced chi2 with and without broad line-emission
             add_field('DELTA_LINENDOF', dtype=np.int32)
             add_field('DELTA_KINECHI2', dtype='f4') # delta-reduced chi2 with and without final-pass optimization
@@ -2299,7 +2343,7 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
     return np.dtype(out_dtype, align=True), out_units
 
 
-def create_output_meta(input_meta, phot, fastphot=False, fitstack=False):
+def create_output_meta(input_meta, phot, mode='fastspec'):
     """Create the fastspecfit output metadata table.
 
     Parameters
@@ -2308,10 +2352,8 @@ def create_output_meta(input_meta, phot, fastphot=False, fitstack=False):
         Input metadata table from :meth:`~fastspecfit.io.DESISpectra.read`.
     phot : :class:`fastspecfit.photometry.Photometry`
         Photometry object providing band and column information.
-    fastphot : bool, optional
-        If ``True``, omit spectroscopy-specific columns. Defaults to ``False``.
-    fitstack : bool, optional
-        If ``True``, format for stacked-spectra output. Defaults to ``False``.
+    mode : str or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Defaults to ``'fastspec'``.
 
     Returns
     -------
@@ -2323,11 +2365,12 @@ def create_output_meta(input_meta, phot, fastphot=False, fitstack=False):
     from astropy.table import Table
     import astropy.units as u
 
+    mode = get_mode(mode)
     nobj = len(input_meta)
 
     # The information stored in the metadata table depends on which spectra
     # were fitted (exposures, nightly coadds, deep coadds).
-    if fitstack:
+    if mode.stacked:
         fluxcols = ['PHOTSYS']
     else:
         fluxcols = []
@@ -2354,7 +2397,7 @@ def create_output_meta(input_meta, phot, fastphot=False, fitstack=False):
     skipcols = fluxcols + ['OBJTYPE', 'TARGET_RA', 'TARGET_DEC', 'BRICKNAME',
                            'BRICKID', 'BRICK_OBJID', 'RELEASE']
 
-    if fitstack:
+    if mode.stacked:
         redrockcols = ('Z')
     else:
         redrockcols = ('Z', 'ZWARN', 'DELTACHI2', 'SPECTYPE', 'SUBTYPE', 'Z_RR', 'ZWARN_RR',
@@ -2365,7 +2408,7 @@ def create_output_meta(input_meta, phot, fastphot=False, fitstack=False):
 
     # All of this business is so we can get the columns in the order we want
     # (i.e., the order that matches the data model).
-    if fitstack:
+    if mode.stacked:
         for metacol in ('STACKID', 'SURVEY', 'PROGRAM'):
             if metacol in metacols:
                 meta[metacol] = input_meta[metacol]
@@ -2410,7 +2453,7 @@ def create_output_meta(input_meta, phot, fastphot=False, fitstack=False):
     return meta
 
 
-def create_output_table(records, meta, units, fitstack=False):
+def create_output_table(records, meta, units, mode='fastspec'):
     """Generate the output FASTSPEC/FASTPHOT or SPECPHOT table.
 
     Parameters
@@ -2421,8 +2464,8 @@ def create_output_table(records, meta, units, fitstack=False):
         Output metadata table from :func:`create_output_meta`.
     units : dict
         Mapping from column name to astropy unit.
-    fitstack : bool, optional
-        If ``True``, format for stacked-spectra output. Defaults to ``False``.
+    mode : str or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Defaults to ``'fastspec'``.
 
     Returns
     -------
@@ -2433,10 +2476,12 @@ def create_output_table(records, meta, units, fitstack=False):
     """
     from astropy.table import hstack
 
+    mode = get_mode(mode)
+
     # Initialize the output table from the metadata table.
     metacols = set(meta.colnames)
 
-    if fitstack:
+    if mode.stacked:
         initcols = ('STACKID', 'SURVEY', 'PROGRAM')
     else:
         initcols = ('TARGETID', 'SURVEY', 'PROGRAM', 'UNIQPIX', 'HEALPIX',
