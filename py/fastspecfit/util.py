@@ -888,7 +888,8 @@ def round_mantissa(values, nbits):
     rounded = bits.view(values.dtype.newbyteorder('=')).astype(values.dtype)
 
     # leave NaN, infinity, and values which would round to infinity alone
-    return np.where(np.isfinite(values) & np.isfinite(rounded), rounded, values)
+    rounded = np.where(np.isfinite(values) & np.isfinite(rounded), rounded, values)
+    return rounded.astype(values.dtype, copy=False) # np.where changes the byte order
 
 
 def reduced_chi2(specphot, fit=None):

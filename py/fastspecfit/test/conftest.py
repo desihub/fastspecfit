@@ -271,3 +271,57 @@ def fastspec_suprime_output(suprime_filenames, templates):
            f'--templates {templates}')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
+
+
+@pytest.fixture(scope='session')
+def make_catalog():
+    """Function which makes a small catalog without any fitting."""
+    import numpy as np
+    from astropy.table import Table
+
+    def _make_catalog(nobj=10, survey='main', program='dark', healpix=100, first=0, nknots=3):
+        """Return the METADATA, SPECPHOT, and FASTSPEC tables of ``nobj``
+        objects with consecutive target IDs which start at ``first``."""
+        rng = np.random.default_rng(first)
+        ids = Table({'TARGETID': np.arange(first, first + nobj, dtype='i8'),
+                     'SURVEY': np.full(nobj, survey), 'PROGRAM': np.full(nobj, program),
+                     'HEALPIX': np.full(nobj, healpix, dtype='i4')})
+
+        def table(columns):
+            out = ids.copy()
+            for name, (shape, unit) in columns.items():
+                out[name] = rng.normal(size=(nobj,) + shape).astype('f4')
+                out[name].unit = unit
+            return out
+
+        meta = table({'FLUX_R': ((), 'nanomaggies')})
+        meta['RA'], meta['DEC'] = rng.uniform(0., 360., nobj), rng.uniform(-30., 80., nobj)
+        meta['Z'] = meta['Z_RR'] = rng.uniform(0., 1., nobj)
+        meta['Z'][0] += 1. # one corrected redshift
+        specphot = table({'COEFF': ((5,), None), 'VDISP': ((), 'km / s'), 'LOGMSTAR': ((), 'solMass')})
+        fastfit = table({'APERCORR': ((), None), 'SMOOTHKNOTS_B': ((nknots,), 'Angstrom'),
+                         'HALPHA_AMP': ((), None), 'HALPHA_AMP_IVAR': ((), None),
+                         'HALPHA_BOXFLUX': ((), None), 'HALPHA_FLUX': ((), '1e-17 erg / (s cm2)')})
+        return meta, specphot, fastfit
+
+    return _make_catalog
+
+
+@pytest.fixture
+def catalog_tree(make_catalog, tmp_path, monkeypatch):
+    """Per-healpix catalogs of several surveys and programs. Some of the
+    targets are in more than one of them."""
+    from fastspecfit.io import write_fastspecfit
+
+    monkeypatch.setenv('DESI_SPECTRO_REDUX', str(tmp_path))
+    nobj = {('sv1', 'dark'): 12, ('sv1', 'other'): 11, ('sv3', 'bright'): 13, ('sv3', 'dark'): 14,
+            ('special', 'dark'): 15, ('main', 'dark'): 16}
+    for (survey, program), nobj1 in nobj.items():
+        for ipix, healpix in enumerate((100, 2345)):
+            pixdir = tmp_path / 'test' / 'healpix' / survey / program / str(healpix // 100) / str(healpix)
+            pixdir.mkdir(parents=True)
+            write_fastspecfit(*make_catalog(nobj1, survey, program, healpix, first=100*ipix),
+                              outfile=str(pixdir / f'fastspec-{survey}-{program}-{healpix}.fits.gz'),
+                              specprod='test', coadd_type='healpix', nmonte=7)
+    # total number of objects of each survey and program
+    return tmp_path, {key: 2 * nobj1 for key, nobj1 in nobj.items()}

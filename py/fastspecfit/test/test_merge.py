@@ -2,8 +2,8 @@
 fastspecfit.test.test_merge
 ===========================
 
-Tests of mpi._domerge, which concatenates per-healpix/tile catalogs and
-rebuilds the primary header (see issue #290).
+Tests of merging per-healpix/tile catalogs, including rebuilding the primary
+header (see issue #290) and deciding what to merge together.
 
 """
 import os
@@ -120,10 +120,12 @@ def _check_tables(meta, specphot, fastfit, meta0, specphot0, fastfit0):
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+@pytest.mark.parametrize('ext', ['fits', 'h5'])
 @pytest.mark.parametrize('mode', ['fastspec', 'fastphot', 'fastspec_hii'])
-def test_domerge(mode, request, tmp_path):
+def test_domerge(mode, ext, request, tmp_path):
     """Merge two catalogs and check the primary header and tables."""
     import fitsio
+    from fastspecfit.io import read_fastspecfit
     from fastspecfit.mpi import _domerge, read_to_merge_one
 
     infile = request.getfixturevalue(f'{mode}_output')
@@ -134,9 +136,17 @@ def test_domerge(mode, request, tmp_path):
     outfiles, meta0, specphot0, fastfit0, emlinesfile = \
         _write_inputs(infile, tmp_path, mode)
 
-    mergefile = os.path.join(tmp_path, 'merged.fits')
+    mergefile = os.path.join(tmp_path, f'merged.{ext}')
     _domerge(outfiles, specprod=SPECPROD, coadd_type=COADD_TYPE,
              mergefile=mergefile, mode=mode)
+
+    if ext == 'h5':
+        cat = read_fastspecfit(mergefile)
+        cat.meta.remove_column('SPECPROD') # added by read_fastspecfit
+        assert cat.mode.name == mode
+        _check_header(cat.header, fastphot, emlinesfile)
+        _check_tables(cat.meta, cat.specphot, cat.fastfit, meta0, specphot0, fastfit0)
+        return
 
     hdr = fitsio.read_header(mergefile)
     assert hdr['FITMODE'] == mode
@@ -149,3 +159,117 @@ def test_domerge(mode, request, tmp_path):
         assert 'MORELINES' in extnames
     else:
         assert 'MORELINES' not in extnames
+
+
+def test_merge_groups():
+    """The SV and special surveys are merged only if they are complete."""
+    from fastspecfit.mpi import PROGRAMS, SV_SURVEYS, merge_groups
+
+    surveys = ['main', 'special', *SV_SURVEYS]
+    groups = merge_groups(surveys, PROGRAMS)
+    assert groups[0] == ('sv', list(SV_SURVEYS), list(PROGRAMS))
+    assert groups[1] == ('special', ['special'], list(PROGRAMS))
+    assert {name for name, _, _ in groups[2:]} == {f'main-{program}' for program in PROGRAMS}
+
+    # not all the programs or not all the SV surveys
+    assert merge_groups(['special', 'sv3'], ['dark']) == [
+        ('special-dark', ['special'], ['dark']), ('sv3-dark', ['sv3'], ['dark'])]
+    assert 'sv' not in [name for name, _, _ in merge_groups(['sv1', 'sv3'], PROGRAMS)]
+
+    # in FITS, never
+    groups = merge_groups(surveys, PROGRAMS, merge_format='fits')
+    assert len(groups) == len(surveys) * len(PROGRAMS)
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_merge_fastspecfit(catalog_tree):
+    """Merge a tree of catalogs into HDF5 and compare with the FITS ones."""
+    from fastspecfit.hdf5 import read_row_ranges
+    from fastspecfit.io import read_fastspecfit
+    from fastspecfit.mpi import PROGRAMS, SV_SURVEYS, merge_fastspecfit
+
+    outdir, nobj = catalog_tree
+    catdir = outdir / 'test' / 'catalogs'
+    kwargs = dict(specprod='test', coadd_type='healpix', survey=['main', 'special', *SV_SURVEYS],
+                  program=PROGRAMS, outdir_data=str(outdir))
+    merge_fastspecfit(**kwargs)
+    assert {path.name for path in catdir.iterdir()} == {
+        f'fastspec-test-{name}{suffix}.h5' for name in ('sv', 'special', 'main-dark')
+        for suffix in ('', '-lines', '-extra')}
+
+    merge_fastspecfit(merge_format='fits', nside=0, **kwargs)
+    for (survey, program), nobj1 in nobj.items():
+        fits = read_fastspecfit(str(catdir / f'fastspec-test-{survey}-{program}.fits'))
+        name = 'sv' if survey in SV_SURVEYS else survey if survey == 'special' else f'{survey}-{program}'
+        h5 = read_fastspecfit(str(catdir / f'fastspec-test-{name}.h5'), survey=survey, program=program)
+        assert len(h5.meta) == nobj1
+        assert h5.header['NMONTE'] == fits.header['NMONTE'] == 7
+        for table1, table2 in zip((h5.meta, h5.specphot, h5.fastfit), (fits.meta, fits.specphot, fits.fastfit)):
+            assert table1.colnames == table2.colnames
+            for col in table1.colnames:
+                assert np.array_equal(table1[col], table2[col]), col
+
+    # the rows of each survey and program are contiguous
+    svfile = str(catdir / 'fastspec-test-sv.h5')
+    ranges = read_row_ranges(svfile)
+    assert {(survey, program): stop - start for survey, program, start, stop in ranges} == {
+        key: value for key, value in nobj.items() if key[0] in SV_SURVEYS}
+    assert len(ranges) == 4
+
+    # existing files are not replaced by default
+    mtime = os.stat(svfile).st_mtime_ns
+    merge_fastspecfit(**kwargs)
+    assert os.stat(svfile).st_mtime_ns == mtime
+    merge_fastspecfit(overwrite=True, **kwargs)
+    assert os.stat(svfile).st_mtime_ns > mtime
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_merge_multiprocessing(catalog_tree):
+    """The order of the objects does not depend on the number of processes."""
+    from fastspecfit.hdf5 import read_header
+    from fastspecfit.mpi import _domerge_hdf5
+
+    outdir, nobj = catalog_tree
+    infiles = sorted(str(path) for path in outdir.glob('test/healpix/*/*/*/*/*.fits.gz'))
+    headers = []
+    for mp in (1, 2):
+        mergefile = str(outdir / f'merged-{mp}.h5')
+        _domerge_hdf5(infiles, mergefile, specprod='test', coadd_type='healpix', mp=mp, nbatch=1)
+        headers.append(read_header(mergefile))
+    assert headers[0] == headers[1] # includes ROWHASH
+    assert headers[0]['NOBJ'] == sum(nobj.values())
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_merge_units(catalog_tree):
+    """The units of the input files are in the merged HDF5 files."""
+    import h5py
+    from fastspecfit.io import read_units
+    from fastspecfit.mpi import merge_fastspecfit
+
+    outdir, _ = catalog_tree
+    merge_fastspecfit(specprod='test', coadd_type='healpix', survey=['main'], program=['dark'],
+                      outdir_data=str(outdir))
+    units = read_units(str(outdir / 'test/healpix/main/dark/1/100/fastspec-main-dark-100.fits.gz'))
+    assert units['VDISP'] and units['HALPHA_FLUX'] and 'COEFF' not in units
+    for suffix, table, col in (('', 'SPECPHOT', 'VDISP'), ('-lines', 'FASTSPEC', 'HALPHA_FLUX')):
+        with h5py.File(outdir / f'test/catalogs/fastspec-test-main-dark{suffix}.h5') as h5file:
+            assert h5file[table][col].attrs['unit'] == units[col]
+
+
+def test_merge_nside(catalog_tree):
+    """Only the large FITS catalogs are divided by healpixel."""
+    from fastspecfit.mpi import merge_fastspecfit
+
+    outdir, _ = catalog_tree
+    kwargs = dict(specprod='test', coadd_type='healpix', survey=['main', 'sv3'], program=['dark'],
+                  outdir_data=str(outdir))
+    merge_fastspecfit(merge_format='fits', nside=1, **kwargs)
+    names = [path.name for path in (outdir / 'test' / 'catalogs').iterdir()]
+    assert 'fastspec-test-sv3-dark.fits' in names
+    assert 'fastspec-test-main-dark.fits' not in names
+    assert any(name.startswith('fastspec-test-main-dark-nside1-hp') for name in names)
+
+    with pytest.raises(ValueError, match='Unknown merge format'):
+        merge_fastspecfit(merge_format='csv', **kwargs)
