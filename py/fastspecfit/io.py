@@ -1708,7 +1708,7 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
     specphot = Table(F['SPECPHOT'].read(rows=rows, columns=specphot_columns))
 
     fastfit, models, models_wave = None, None, None
-    if mode.hdu is not None and mode.hdu in F: # can be in a separate file; see mpi._domerge
+    if mode.hdu is not None and mode.hdu in F:
         fastfit = read_fastspec_table(F, rows=rows, columns=fastspec_columns)
         if read_models:
             if 'MODELS' in F:
@@ -1750,7 +1750,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
                       smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                       ignore_photometry=False, broadlinefit=True, use_quasarnet=True,
                       constrain_age=False, cosmology=None, omega_m=None,
-                      split_hdu=False, verbose=True):
+                      verbose=True):
     """Write fastspecfit results to a multi-extension FITS file."""
     import gzip, shutil
     from astropy.io import fits
@@ -1896,7 +1896,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
 
 
     # For large merged catalogs (e.g., main/dark), split the data into
-    # nside healpixels or the HDUs into individual files.
+    # nside healpixels.
     if nside:
         assert(modelspectra is None) # not supported atm
         from fastspecfit.util import radec2pix
@@ -1920,29 +1920,6 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
             else:
                 outfile_pixel = outfile.replace('.fits', f'-nside{nside}-hp{upixel:02}.fits')
             write(hdus, tmpfile, outfile_pixel)
-
-    elif split_hdu:
-        hdu_list = [hdu_meta, hdu_specphot]
-        suffix_list = ['metadata', 'specphot']
-        if fastfit is not None:
-            hdu_list.append(hdu_fastfit)
-            suffix_list.append('fastspec')
-        if morelines is not None:
-            hdu_list.append(hdu_morelines)
-            suffix_list.append('morelines')
-        if modelspectra is not None:
-            hdu_list.append(hdu_data)
-            suffix_list.append('models')
-
-        for hdu, suffix in zip(hdu_list, suffix_list):
-            if outfile.endswith('.gz'):
-                outfile_split = outfile.replace('.fits.gz', f'-{suffix}.fits.gz')
-            else:
-                outfile_split = outfile.replace('.fits', f'-{suffix}.fits')
-            hdus = fits.HDUList()
-            hdus.append(hdu_primary)
-            hdus.append(hdu)
-            write(hdus, tmpfile, outfile_split)
 
     else:
         hdus = fits.HDUList()

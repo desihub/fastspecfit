@@ -149,34 +149,3 @@ def test_domerge(mode, request, tmp_path):
         assert 'MORELINES' in extnames
     else:
         assert 'MORELINES' not in extnames
-
-
-@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
-def test_domerge_split_hdu(fastspec_hii_output, tmp_path):
-    """With split_hdu=True, each HDU (including MORELINES) is written to its
-    own file, each with the full primary header.
-
-    """
-    import fitsio
-    from fastspecfit.mpi import _domerge
-
-    outfiles, meta0, specphot0, fastfit0, emlinesfile = \
-        _write_inputs(fastspec_hii_output, tmp_path, mode='fastspec')
-
-    mergefile = os.path.join(tmp_path, 'merged.fits')
-    _domerge(outfiles, specprod=SPECPROD, coadd_type=COADD_TYPE,
-             mergefile=mergefile, split_hdu=True)
-    assert not os.path.isfile(mergefile)
-
-    for suffix in ('metadata', 'specphot', 'fastspec', 'morelines'):
-        splitfile = mergefile.replace('.fits', f'-{suffix}.fits')
-        assert os.path.isfile(splitfile)
-        _check_header(fitsio.read_header(splitfile), False, emlinesfile)
-        hdus = fitsio.FITS(splitfile)
-        assert len(hdus) == 2
-        assert hdus[1].get_nrows() == 2 * len(meta0)
-
-    # FASTSPEC and MORELINES together hold every FASTSPEC column
-    split_fastspec = fitsio.FITS(mergefile.replace('.fits', '-fastspec.fits'))['FASTSPEC'].get_colnames()
-    split_morelines = fitsio.FITS(mergefile.replace('.fits', '-morelines.fits'))['MORELINES'].get_colnames()
-    assert set(fastfit0.colnames) <= set(split_fastspec) | set(split_morelines)

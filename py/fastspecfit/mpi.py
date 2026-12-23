@@ -491,8 +491,7 @@ def read_to_merge_one(filename, mode='fastspec'):
 
 
 def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
-             mergefile=None, mode='fastspec', split_hdu=False,
-             nside_main=None, mp=1):
+             mergefile=None, mode='fastspec', nside_main=None, mp=1):
     """Read and concatenate a set of per-healpix/tile output files into one catalog."""
     from astropy.table import vstack
     from desiutil.depend import getdep, hasdep
@@ -596,20 +595,17 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
                       constrain_age=deps['CONSAGE'], use_quasarnet=deps['USEQNET'],
                       no_smooth_continuum=deps['NOSCORR'], smooth_knot_spacing=deps['SMKNOTS'],
                       cosmology=deps['COSMO'], omega_m=deps['OMEGAM'],
-                      split_hdu=split_hdu,
                       nside=nside_main)
 
 
 def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
-                      healpix=None, tile=None, night=None, sample=None, outsuffix=None,
+                      healpix=None, tile=None, night=None, sample=None,
                       mode='fastspec', specprod_dir=None, outdir_data='.',
-                      split_hdu=False, fastfiles_to_merge=None, merge_suffix=None,
-                      mergedir=None, supermerge=False, overwrite=False, nside_main=None,
+                      merge_suffix=None, mergedir=None, overwrite=False, nside_main=None,
                       mp=1):
     """Merge per-healpix or per-tile output catalogs into a single catalog.
 
-    Runs only on MPI rank 0. When ``supermerge=True``, merges previously
-    merged per-survey/program catalogs into one master file instead.
+    Runs only on MPI rank 0.
 
     Parameters
     ----------
@@ -632,46 +628,28 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
         Specific observing night(s) to merge.
     sample : :class:`astropy.table.Table` or None, optional
         Input sample catalog; overrides file-system discovery.
-    outsuffix : :class:`str` or None, optional
-        Suffix for the merged output filename; defaults to ``specprod``.
     mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
         Fitting mode of the catalogs to merge. Defaults to ``'fastspec'``.
     specprod_dir : :class:`str` or None, optional
         Override the standard specprod directory path.
     outdir_data : :class:`str`, optional
         Root output directory. Default is ``'.'``.
-    split_hdu : :class:`bool`, optional
-        If ``True``, write main-survey outputs as separate HDUs by
-        HEALPix nside. Default is ``False``.
-    fastfiles_to_merge : :class:`list` or None, optional
-        Explicit list of files to merge when ``supermerge=True``.
     merge_suffix : :class:`str` or None, optional
         Filename suffix for sample-based merges. Default is ``'sample'``.
     mergedir : :class:`str` or None, optional
         Directory for merged output files; defaults to
         ``<outdir_data>/<specprod>/catalogs``.
-    supermerge : :class:`bool`, optional
-        If ``True``, merge previously merged per-survey/program catalogs
-        into one master file. Default is ``False``.
     overwrite : :class:`bool`, optional
         If ``True``, overwrite existing merged output files. Default is
         ``False``.
     nside_main : :class:`int` or None, optional
-        HEALPix nside for splitting main-survey output by healpixel.
+        HEALPix nside for splitting main-survey output by healpixel. Not used
+        for sample-based merges.
     mp : :class:`int`, optional
         Number of multiprocessing workers. Default is 1.
 
     """
-    import fitsio
     from copy import copy
-    from astropy.io import fits
-    from astropy.table import Table, vstack
-    from fastspecfit.mpi import plan
-
-    if split_hdu and nside_main:
-        errmsg = 'Using split_hdu=True and nside_main!=None is not supported.'
-        log.critical(errmsg)
-        raise ValueError(errmsg)
 
     mode = get_mode(mode)
     outprefix = mode.prefix
@@ -681,45 +659,20 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
         if not os.path.isdir(mergedir):
             os.makedirs(mergedir, exist_ok=True)
 
-    if outsuffix is None:
-        outsuffix = specprod
-
-    # merge previously merged catalogs into one big catalog (and then return)
-    if supermerge:
-        if fastfiles_to_merge is None:
-            _outfiles = os.path.join(mergedir, f'{outprefix}-{outsuffix}-*.fits*')
-            outfiles = glob(_outfiles)
-        else:
-            _outfiles = fastfiles_to_merge
-            outfiles = _outfiles
-        if len(outfiles) > 0:
-            log.info(f'Merging {len(outfiles):,d} catalogs')
-            mergefile = os.path.join(mergedir, f'{outprefix}-{outsuffix}.fits')
-            _domerge(outfiles, mergefile=mergefile, outprefix=outprefix,
-                     specprod=specprod, coadd_type=coadd_type, mode=mode,
-                     split_hdu=split_hdu, nside_main=nside_main, mp=mp)
-        else:
-            log.info(f'No catalogs found: {_outfiles}')
-        return
-
     if sample is not None:
         if merge_suffix is None:
             merge_suffix = 'sample'
-        if nside_main:
-            print('WRITE ME!')
-        else:
-            mergefile = os.path.join(mergedir, f'{outprefix}-{specprod}-{merge_suffix}.fits')
-            if os.path.isfile(mergefile) and not overwrite:
-                log.info(f'Merged output file {mergefile} exists!')
-                return
+        mergefile = os.path.join(mergedir, f'{outprefix}-{specprod}-{merge_suffix}.fits')
+        if os.path.isfile(mergefile) and not overwrite:
+            log.info(f'Merged output file {mergefile} exists!')
+            return
 
         _, _, outfiles, _ = plan(specprod=specprod, sample=sample, merge=True,
                                  mode=mode, specprod_dir=specprod_dir,
                                  outdir_data=outdir_data, overwrite=overwrite)
         if len(outfiles) > 0:
             _domerge(outfiles, mergefile=mergefile, outprefix=outprefix,
-                     specprod=specprod, coadd_type=coadd_type, mode=mode,
-                     split_hdu=split_hdu, nside_main=nside_main, mp=mp)
+                     specprod=specprod, coadd_type=coadd_type, mode=mode, mp=mp)
 
     elif coadd_type in ('healpix', 'uniqpix') and sample is None:
         if survey is None or program is None:
@@ -738,18 +691,13 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
                                          merge=True, mode=mode, specprod_dir=specprod_dir,
                                          outdir_data=outdir_data, overwrite=overwrite)
                 if len(outfiles) > 0:
-                    # split main/dark and main/bright merge files
-                    # either by HDU or nside_main healpixels
-                    do_split_hdu = False
+                    # split main/dark and main/bright by healpixel
                     use_nside_main = None
-                    if survey == 'main' and ((program == 'dark') or (program == 'bright')):
-                        if nside_main:
-                            use_nside_main = nside_main
-                        elif split_hdu:
-                            do_split_hdu = True
-                        
+                    if survey == 'main' and program in ('dark', 'bright'):
+                        use_nside_main = nside_main
+
                     _domerge(outfiles, mergefile=mergefile, outprefix=outprefix, specprod=specprod,
-                             coadd_type=coadd_type, mode=mode, split_hdu=do_split_hdu, 
+                             coadd_type=coadd_type, mode=mode,
                              nside_main=use_nside_main, mp=mp)
     else:
         mergefile = os.path.join(mergedir, f'{outprefix}-{specprod}-{coadd_type}.fits')
@@ -762,7 +710,7 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
         if len(outfiles) > 0:
             _domerge(outfiles, mergefile=mergefile, outprefix=outprefix,
                      specprod=specprod, coadd_type=coadd_type, mode=mode,
-                     split_hdu=split_hdu, nside_main=nside_main, mp=mp)
+                     nside_main=nside_main, mp=mp)
 
 
 # ---------------------------------------------------------------------------
