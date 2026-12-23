@@ -8,8 +8,13 @@ A :class:`FitMode` holds what the I/O, MPI, and QA code needs to know about each
 mode. To add a mode, write its driver and add an entry to :data:`FITMODES`.
 
 """
+import re
 from dataclasses import dataclass
 from importlib import import_module
+
+# The most commonly used measurements of each emission line, e.g.,
+# HALPHA_FLUX_IVAR (but not HALPHA_BOXFLUX or HALPHA_MODELAMP).
+LINE_COLUMNS = re.compile(r'_(AMP|FLUX|EW|SIGMA|VSHIFT)(_IVAR)?$')
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,21 @@ class FitMode:
     gzip: bool = True
     production: bool = True
     qa: str = 'fastspecfit.qa:fastqa'
+
+    @property
+    def companions(self):
+        """Suffixes of the additional files of a merged HDF5 catalog, which
+        have the columns of the ``hdu`` table; see :mod:`fastspecfit.hdf5`."""
+        return () if self.hdu is None else ('lines', 'extra')
+
+    def get_companion(self, column):
+        """Return which of the ``companions`` has a column of the ``hdu`` table.
+
+        This depends on the kind of measurement and not on the emission line,
+        so it does not have to change with the line list.
+
+        """
+        return 'lines' if LINE_COLUMNS.search(column) else 'extra'
 
     def get_driver(self):
         """Import and return the driver function."""

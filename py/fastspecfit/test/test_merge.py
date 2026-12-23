@@ -78,7 +78,7 @@ def _write_inputs(infile, outdir, mode):
                           template_file='ftemplates-test.fits',
                           emlinesfile=emlinesfile,
                           constraintsfile='constraints-test.yaml',
-                          verbose=False, **kwargs)
+                          **kwargs)
         outfiles.append(outfile)
 
     return outfiles, meta, specphot, fastfit, emlinesfile

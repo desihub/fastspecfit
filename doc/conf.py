@@ -120,7 +120,7 @@ napoleon_include_special_with_doc = True
 # some external dependencies are not met at build time and break the
 # building process.
 autodoc_mock_imports = []
-for missing in ('numpy', 'scipy', 'fitsio', 'astropy', 'speclite', 'seaborn',
+for missing in ('numpy', 'scipy', 'fitsio', 'h5py', 'astropy', 'speclite', 'seaborn',
                 'matplotlib', 'desiutil', 'desitarget', 'desispec', 'numba'):
     try:
         foo = import_module(missing)

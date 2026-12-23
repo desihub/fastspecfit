@@ -136,6 +136,9 @@ def build_models(cat, row=0, wave=None, coadd=None, templates=None):
 
     tools = _load_tools(cat.header, templates, fit_lines=cat.fastfit is not None)
 
+    if mode.fit_spectra and (cat.fastfit is None or 'APERCORR' not in cat.fastfit.colnames):
+        _raise(f'All the columns of the {mode.hdu} table are needed to build the models.')
+
     specphot = cat.specphot[row]
     fastfit = None if cat.fastfit is None else cat.fastfit[row]
     redshift = max(cat.meta['Z'][row], 1e-8) # same as in io.DESISpectra
