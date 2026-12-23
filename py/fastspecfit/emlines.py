@@ -18,7 +18,7 @@ from scipy.special import chdtri
 from fastspecfit.logger import log
 from fastspecfit.photometry import Photometry
 from fastspecfit.util import (C_LIGHT, TINY, SQTINY, F32MAX,
-                              FLUXNORM, monte_ivar, fsftime, _uid)
+                              FLUXNORM, monte_ivar, reduced_chi2, fsftime, _uid)
 from fastspecfit.emline_fit import (EMLine_Solver,
     EMLine_MultiLines, EMLine_find_peak_amplitudes_and_fluxes,
     EMLine_build_model, EMLine_ParamsMapping)
@@ -2263,17 +2263,16 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     emlineflux_model_best = EMFit.emlinemodel_bestfit(
         fastfit, redshift, emlinewave, resolution_matrix, camerapix)
 
-    specphot['RCHI2_LINE'] = chi2_pref
-    #fastfit['NDOF_LINE'] = ndof_pref
+    specphot['CHI2_LINE'] = np.sum(emlineivar * (emlineflux - emlineflux_model_pref)**2)
+    specphot['NDATA_LINE'] = np.sum(emlineivar > 0)
+    specphot['NFREE_LINE'] = nfree_pref
     fastfit['DELTA_LINECHI2'] = delta_linechi2_balmer  # chi2_nobroad - chi2_broad
     fastfit['DELTA_LINENDOF'] = delta_linendof_balmer  # ndof_nobroad - ndof_broad
     fastfit['DELTA_KINECHI2'] = delta_kinechi2 # chi2_constrained - chi2_relaxed
     fastfit['DELTA_KINENDOF'] = delta_kinendof # ndof_constrained - ndof_relaxed
 
-    # full-fit reduced chi2
-    rchi2 = np.sum(emlineivar * (specflux - (continuummodel + smooth_continuum + emlineflux_model_best))**2)
-    rchi2 /= np.sum(emlineivar > 0)  # dof??
-    specphot['RCHI2'] = rchi2
+    # chi2 of the full model
+    specphot['CHI2'] = np.sum(emlineivar * (specflux - (continuummodel + smooth_continuum + emlineflux_model_best))**2)
 
     # The models are zero in pixels with no resolution data (and the smooth
     # continuum is also zero in pixels with no data), so fill in these gaps
@@ -2380,7 +2379,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
 
     if debug_plots or log.isEnabledFor(logging.DEBUG):
         print(f'--- emline [{data["uniqueid"]}] ---')
-        print(f'  rchi2(line) = {specphot["RCHI2_LINE"]:.3f}')
+        print(f'  rchi2(line) = {reduced_chi2(specphot.value, "LINE"):.3f}')
 
         # Kinematic group summary from line_stats (not stored in output table).
         def _kfmt(dv, dverr, sig, sigerr):
@@ -2467,9 +2466,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
             return s + (f' {unit}' if unit else '')
 
         print('  specphot:')
-        r2   = format(float(specphot['RCHI2']),      '.3f') if 'RCHI2'      in snames else '---'
-        r2c  = format(float(specphot['RCHI2_CONT']), '.3f') if 'RCHI2_CONT' in snames else '---'
-        r2p  = format(float(specphot['RCHI2_PHOT']), '.3f') if 'RCHI2_PHOT' in snames else '---'
+        r2, r2c, r2p = [format(reduced_chi2(specphot.value, fit), '.3f') for fit in (None, 'CONT', 'PHOT')]
         print(f'    rchi2 = {r2}   rchi2_cont = {r2c}   rchi2_phot = {r2p}')
         print(f'    vdisp = {_sv("VDISP", ".1f", "km/s")}   logmstar = {_sv("LOGMSTAR")}   age = {_sv("AGE", ".2f", "Gyr")}')
         print(f'    sfr = {_sv("SFR", ".2f", "Msun/yr")}   zzsun = {_sv("ZZSUN")}   AV = {_sv("AV")}')

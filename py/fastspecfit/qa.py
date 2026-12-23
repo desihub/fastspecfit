@@ -394,11 +394,11 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
         UV line entries.
 
     """
-    from fastspecfit.util import C_LIGHT
+    from fastspecfit.util import C_LIGHT, reduced_chi2
 
     leg = {
         'z': '$z={:.7f}$'.format(redshift),
-        'rchi2_phot': r'$\chi^{2}_{\nu,\mathrm{phot}}=$'+r'${:.2f}$'.format(specphot['RCHI2_PHOT']),
+        'rchi2_phot': r'$\chi^{2}_{\nu,\mathrm{phot}}=$'+r'${:.2f}$'.format(reduced_chi2(specphot, 'PHOT')),
         'dn4000_model': r'$D_{n}(4000)_{\mathrm{model}}=$'+r'${:.3f}$'.format(specphot['DN4000_MODEL']),
     }
 
@@ -451,8 +451,8 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
                 specphot['VDISP'], 1./np.sqrt(specphot['VDISP_IVAR']))
         else:
             leg['vdisp'] = r'$\sigma_{{star}}={:g}$ km/s'.format(specphot['VDISP'])
-        leg['rchi2'] = r'$\chi^{2}_{\nu,\mathrm{specphot}}$='+'{:.2f}'.format(specphot['RCHI2'])
-        leg['rchi2_cont'] = r'$\chi^{2}_{\nu,\mathrm{cont}}$='+'{:.2f}'.format(specphot['RCHI2_CONT'])
+        leg['rchi2'] = r'$\chi^{2}_{\nu,\mathrm{specphot}}$='+'{:.2f}'.format(reduced_chi2(specphot))
+        leg['rchi2_cont'] = r'$\chi^{2}_{\nu,\mathrm{cont}}$='+'{:.2f}'.format(reduced_chi2(specphot, 'CONT'))
 
     if not fitstack:
         if redshift != metadata['Z_RR']:
@@ -476,7 +476,7 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg_uv['ewmgii'] = r'EW(MgII)'+r'$={:.1f}$'.format(fastspec['MGII_2796_EW']+fastspec['MGII_2803_EW'])+r' $\AA$'
             leg_uv['mgii_doublet'] = r'MgII $\lambda2796/\lambda2803={:.3f}$'.format(fastspec['MGII_DOUBLET_RATIO'])
 
-        leg_broad['linerchi2'] = r'$\chi^{2}_{\nu,\mathrm{line}}=$'+r'${:.2f}$'.format(specphot['RCHI2_LINE'])
+        leg_broad['linerchi2'] = r'$\chi^{2}_{\nu,\mathrm{line}}=$'+r'${:.2f}$'.format(reduced_chi2(specphot, 'LINE'))
         leg_broad['deltachi2'] = r'$\Delta\chi^{2}_{\mathrm{nobroad}}=$'+r'${:.0f}$'.format(fastspec['DELTA_LINECHI2'])
         leg_broad['deltandof'] = r'$\Delta\nu_{\mathrm{nobroad}}=$'+r'${:.0f}$'.format(fastspec['DELTA_LINENDOF'])
 
@@ -2023,7 +2023,7 @@ def fastqa(args=None, comm=None):
     import fitsio
     from astropy.table import Table
     from fastspecfit.io import (DESISpectra, get_qa_filename,
-                                read_fastspecfit, read_fitmode, select)
+                                read_fastspecfit, select)
 
     if isinstance(args, (list, tuple, type(None))):
         args = parse(args)
@@ -2046,9 +2046,10 @@ def fastqa(args=None, comm=None):
 
     # NB: read_fastspecfit does not use any of the single-copy structures
     # allocated below.
-    metadata, specphot, fastfit, coadd_type, fastphot = \
-        read_fastspecfit(args.fastfitfile[0])
-    mode = read_fitmode(args.fastfitfile[0])
+    catalog = read_fastspecfit(args.fastfitfile[0])
+    metadata, specphot, fastfit = catalog.meta, catalog.specphot, catalog.fastfit
+    coadd_type, mode = catalog.coadd_type, catalog.mode
+    fastphot = fastfit is None
 
     if coadd_type == 'custom' and args.redrockfiles is None:
         errmsg = 'redrockfiles input is required if coadd_type==custom'

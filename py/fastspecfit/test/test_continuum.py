@@ -192,60 +192,31 @@ class TestStellarContinuumChi2:
         return ContinuumTools.stellar_continuum_chi2(
             None, resid, ncoeff, vdisp_fitted, **kwargs)
 
-    def test_zero_residuals_give_zero_chi2(self):
-        resid = np.zeros(20)
-        rchi2_spec, rchi2_phot, rchi2_tot = self._call(
-            resid, ncoeff=3, vdisp_fitted=False,
-            split=10, ndof_spec=10, ndof_phot=10)
-        assert rchi2_spec == 0.
-        assert rchi2_phot == 0.
-        assert rchi2_tot == 0.
+    def test_spec_and_phot(self):
+        """2 coefficients plus tau(V), fit to 10 pixels and 5 bands."""
+        resid = np.hstack([np.ones(10), 2.*np.ones(5)])
+        assert self._call(resid, ncoeff=2, vdisp_fitted=False,
+                          split=10, ndof_spec=10, ndof_phot=5) == {
+            'CHI2_CONT': 30., 'NDATA_CONT': 15,
+            'CHI2_PHOT': 20., 'NDATA_PHOT': 5, 'NFREE_CONT': 3}
 
     def test_spec_only(self):
-        """ndof_phot=0: rchi2_phot=0 and rchi2_tot equals rchi2_spec."""
-        resid = np.ones(10)
-        rchi2_spec, rchi2_phot, rchi2_tot = self._call(
-            resid, ncoeff=2, vdisp_fitted=False,
-            split=10, ndof_spec=10, ndof_phot=0)
-        assert rchi2_phot == 0.
-        assert rchi2_tot == rchi2_spec
+        stats = self._call(np.ones(10), ncoeff=2, vdisp_fitted=False,
+                           split=10, ndof_spec=10, ndof_phot=0)
+        assert stats['CHI2_PHOT'] == 0.
+        assert stats['CHI2_CONT'] == 10.
 
     def test_phot_only(self):
-        """ndof_spec=0: rchi2_spec=0 and rchi2_tot equals rchi2_phot."""
-        resid = np.ones(5)
-        rchi2_spec, rchi2_phot, rchi2_tot = self._call(
-            resid, ncoeff=2, vdisp_fitted=False,
-            split=0, ndof_spec=0, ndof_phot=5)
-        assert rchi2_spec == 0.
-        assert rchi2_tot == rchi2_phot
+        stats = self._call(np.ones(5), ncoeff=2, vdisp_fitted=False,
+                           split=0, ndof_spec=0, ndof_phot=5)
+        assert stats['CHI2_CONT'] == stats['CHI2_PHOT'] == 5.
 
-    def test_vdisp_fitted_increases_nfree(self):
-        """Fitting vdisp adds one degree of freedom, raising rchi2."""
-        resid = np.ones(20)
-        _, _, rchi2_no  = self._call(resid, ncoeff=3, vdisp_fitted=False,
-                                     split=10, ndof_spec=10, ndof_phot=10)
-        _, _, rchi2_yes = self._call(resid, ncoeff=3, vdisp_fitted=True,
-                                     split=10, ndof_spec=10, ndof_phot=10)
-        assert rchi2_yes > rchi2_no
-
-    def test_tauv_fixed_decreases_nfree(self):
-        """Fixing tau(V) removes one free parameter, lowering rchi2."""
-        resid = np.ones(20)
-        _, _, rchi2_free  = self._call(resid, ncoeff=3, vdisp_fitted=False,
-                                       split=10, ndof_spec=10, ndof_phot=10)
-        _, _, rchi2_fixed = self._call(resid, ncoeff=3, vdisp_fitted=False,
-                                       split=10, ndof_spec=10, ndof_phot=10,
-                                       tauv_fitted=False)
-        assert rchi2_fixed < rchi2_free
-
-    def test_split_correctly_separates_spec_and_phot(self):
-        """Residuals before split go to spec chi2; residuals after go to phot."""
-        resid = np.concatenate([np.zeros(10), np.ones(5)])
-        rchi2_spec, rchi2_phot, _ = self._call(
-            resid, ncoeff=2, vdisp_fitted=False,
-            split=10, ndof_spec=10, ndof_phot=5)
-        assert rchi2_spec == 0.
-        assert rchi2_phot > 0.
+    @pytest.mark.parametrize('vdisp_fitted, tauv_fitted, nfree', [
+        (False, True, 4), (True, True, 5), (False, False, 3)])
+    def test_nfree(self, vdisp_fitted, tauv_fitted, nfree):
+        stats = self._call(np.ones(20), ncoeff=3, vdisp_fitted=vdisp_fitted,
+                           split=10, ndof_spec=10, ndof_phot=10, tauv_fitted=tauv_fitted)
+        assert stats['NFREE_CONT'] == nfree
 
 
 # ── smooth_continuum ──────────────────────────────────────────────────────────

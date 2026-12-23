@@ -1171,7 +1171,7 @@ class ContinuumTools(object):
     def stellar_continuum_chi2(self, resid, ncoeff, vdisp_fitted,
                                split=0, ndof_spec=0, ndof_phot=0,
                                tauv_fitted=True):
-        """Compute the reduced spectroscopic and/or photometric chi2.
+        """Compute the spectroscopic and/or photometric chi2.
 
         Parameters
         ----------
@@ -1185,50 +1185,32 @@ class ContinuumTools(object):
             Index separating spectroscopic and photometric residuals.
             Defaults to 0.
         ndof_spec : int, optional
-            Number of spectroscopic degrees of freedom. Defaults to 0.
+            Number of spectroscopic data points. Defaults to 0.
         ndof_phot : int, optional
-            Number of photometric degrees of freedom. Defaults to 0.
+            Number of photometric data points. Defaults to 0.
         tauv_fitted : bool, optional
             ``True`` if tau(V) was a free parameter. Defaults to ``True``.
 
         Returns
         -------
-        rchi2_spec : float
-            Reduced chi2 for the spectroscopy.
-        rchi2_phot : float
-            Reduced chi2 for the photometry.
-        rchi2_tot : float
-            Reduced chi2 for the combined fit.
+        :class:`dict`
+            Fit statistics, keyed by the names of the output columns:
+            ``CHI2_CONT`` (spectroscopy plus photometry), ``CHI2_PHOT``
+            (photometry), ``NDATA_CONT`` and ``NDATA_PHOT`` (number of data
+            points), and ``NFREE_CONT`` (number of free parameters).
 
         """
-        nfree = ncoeff + int(tauv_fitted) + int(vdisp_fitted)
+        resid_spec, resid_phot = resid[:split], resid[split:]
+        chi2_spec = resid_spec.dot(resid_spec) if ndof_spec > 0 else 0.
+        chi2_phot = resid_phot.dot(resid_phot) if ndof_phot > 0 else 0.
 
-        def _get_rchi2(chi2, ndof, nfree):
-            """Guard against ndof=nfree."""
-            if ndof > nfree:
-                return chi2 / (ndof - nfree)
-            else:
-                return chi2 / ndof # ???
-
-        if ndof_spec > 0:
-            resid_spec = resid[:split]
-            chi2_spec = resid_spec.dot(resid_spec)
-            rchi2_spec = _get_rchi2(chi2_spec, ndof_spec, nfree)
-        else:
-            chi2_spec = 0.
-            rchi2_spec = 0.
-
-        if ndof_phot > 0:
-            resid_phot = resid[split:]
-            chi2_phot = resid_phot.dot(resid_phot)
-            rchi2_phot = _get_rchi2(chi2_phot, ndof_phot, nfree)
-        else:
-            chi2_phot = 0.
-            rchi2_phot = 0.
-
-        rchi2_tot = _get_rchi2(chi2_spec + chi2_phot, ndof_spec + ndof_phot, nfree)
-
-        return rchi2_spec, rchi2_phot, rchi2_tot
+        return {
+            'CHI2_CONT': chi2_spec + chi2_phot,
+            'CHI2_PHOT': chi2_phot,
+            'NDATA_CONT': ndof_spec + ndof_phot,
+            'NDATA_PHOT': ndof_phot,
+            'NFREE_CONT': ncoeff + int(tauv_fitted) + int(vdisp_fitted),
+        }
 
 
 def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
@@ -1396,7 +1378,7 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
     if ndof_phot == 0:
         log.info('All photometry is masked.')
         coeff = np.zeros(nage) # nage not nsed
-        rchi2_phot = 0.
+        fitstats = {}
         sedmodel = np.zeros(len(templates.wave))
         sedmodel_nolines = np.zeros(len(templates.wave))
         dn4000_model = 0.
@@ -1443,14 +1425,14 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
         (tauv, coeff, sedmodel, sedmodel_nolines, dn4000_model, resid) = do_fit(objflam)
 
         if np.all(coeff == 0.):
-            rchi2_phot = 0.
+            fitstats = {}
         else:
-            _, rchi2_phot, _ = CTools.stellar_continuum_chi2(
+            fitstats = CTools.stellar_continuum_chi2(
                 resid, ncoeff=len(coeff), vdisp_fitted=False,
                 ndof_phot=ndof_phot, tauv_fitted=not CTools.fixed_tauv)
 
         log.info(fsftime('fit_fastphot', time.time()-t0,
-                         context=f'nage={nage}, rchi2_phot={rchi2_phot:.1f}, ndof={ndof_phot:.0f}'))
+                         context=f'nage={nage}, chi2_phot={fitstats.get("CHI2_PHOT", 0.):.1f}, ndof={ndof_phot:.0f}'))
 
         # Monte Carlo to get tauv_ivar and coeff_monte.
         if nmonte > 0:
@@ -1487,7 +1469,7 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
             tauv_ivar = 0.
             dn4000_model_ivar = 0.
 
-    return (coeff, coeff_monte, rchi2_phot, tauv, tauv_monte, tauv_ivar, vdisp,
+    return (coeff, coeff_monte, fitstats, tauv, tauv_monte, tauv_ivar, vdisp,
             dn4000_model, dn4000_model_ivar, sedmodel, sedmodel_monte,
             sedmodel_nolines, sedmodel_nolines_monte)
 
@@ -1957,17 +1939,16 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         do_fit_full(objflam, specflux)
 
     if np.all(coeff == 0.):
-        rchi2_cont = 0.
-        rchi2_phot = 0.
+        fitstats = {}
     else:
-        _, rchi2_phot, rchi2_cont = CTools.stellar_continuum_chi2(
-        resid, ncoeff=nage, vdisp_fitted=False, split=len(specflux),
-        ndof_spec=ndof_cont, ndof_phot=ndof_phot,
-        tauv_fitted=not CTools.fixed_tauv)
+        fitstats = CTools.stellar_continuum_chi2(
+            resid, ncoeff=nage, vdisp_fitted=False, split=len(specflux),
+            ndof_spec=ndof_cont, ndof_phot=ndof_phot,
+            tauv_fitted=not CTools.fixed_tauv)
 
     log.debug(fsftime('fit_fastspec', time.time()-t0,
-                      context=f'nage={nage}, rchi2_cont={rchi2_cont:.1f}, ndof_cont={ndof_cont:.0f}, '
-                              f'rchi2_phot={rchi2_phot:.1f}, ndof_phot={ndof_phot:.0f}'))
+                      context=f'nage={nage}, chi2_cont={fitstats.get("CHI2_CONT", 0.):.1f}, ndof_cont={ndof_cont:.0f}, '
+                              f'chi2_phot={fitstats.get("CHI2_PHOT", 0.):.1f}, ndof_phot={ndof_phot:.0f}'))
 
     if specflux_monte is not None:
         res = [do_fit_full(*args) for args in zip(objflam_monte, specflux_monte)]
@@ -2060,7 +2041,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 
     log.debug(fsftime('smooth_continuum', time.time()-t0))
 
-    return (coeff, coeff_monte, rchi2_cont, rchi2_phot, median_apercorr, apercorrs,
+    return (coeff, coeff_monte, fitstats, median_apercorr, apercorrs,
             tauv, tauv_monte, tauv_ivar, vdisp, vdisp_ivar, dn4000, dn4000_ivar,
             dn4000_model, dn4000_model_ivar, sedmodel, sedmodel_nolines,
             desimodel_nolines, smoothcontinuum, smoothstats, specflux_monte,
@@ -2145,13 +2126,13 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
 
     if fastphot:
         # Photometry-only fitting.
-        (coeff, coeff_monte, rchi2_phot, tauv, tauv_monte, tauv_ivar, vdisp, dn4000_model,
+        (coeff, coeff_monte, fitstats, tauv, tauv_monte, tauv_ivar, vdisp, dn4000_model,
          dn4000_model_ivar, sedmodel, sedmodel_monte, sedmodel_nolines, sedmodel_nolines_monte) = \
             continuum_fastphot(redshift, objflam, objflamivar, CTools,
                                uniqueid=data['uniqueid'], debug_plots=debug_plots,
                                nmonte=nmonte, rng=rng)
     else:
-        (coeff, coeff_monte, rchi2_cont, rchi2_phot, median_apercorr, apercorrs,
+        (coeff, coeff_monte, fitstats, median_apercorr, apercorrs,
          tauv, tauv_monte, tauv_ivar, vdisp, vdisp_ivar, dn4000, dn4000_ivar,
          dn4000_model, dn4000_model_ivar, sedmodel, sedmodel_nolines, continuummodel,
          smoothcontinuum, smoothstats, specflux_monte, sedmodel_monte,
@@ -2181,7 +2162,10 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
     #result['Z'] = redshift
     specphot['SEED'] = seed
     specphot['COEFF'][CTools.agekeep] = coeff
-    specphot['RCHI2_PHOT'] = rchi2_phot
+    # zero if there is no fit; photometry-only modes do not have *CHI2_CONT
+    for col, val in fitstats.items():
+        if col in specphot.value.dtype.names:
+            specphot[col] = val
     vdisp_intrinsic = np.sqrt(vdisp**2 + templates.SIGMA_C3K**2)
     specphot['VDISP'] = vdisp_intrinsic
     if 0. < dn4000_model_ivar < F32MAX:
@@ -2191,8 +2175,6 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         specphot['DN4000_MODEL'] = dn4000_model
 
     if not fastphot:
-        specphot['RCHI2_CONT'] = rchi2_cont
-
         # add the initial line-masking parameters to the output table
         fastfit['INIT_SIGMA_UV'] = data['linesigma_broad']
         fastfit['INIT_SIGMA_NARROW'] = data['linesigma_narrow']

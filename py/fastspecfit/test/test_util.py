@@ -196,3 +196,23 @@ def test_monte_ivar():
     bad = np.hstack((values[:, 0], np.nan, np.inf, -np.inf))
     assert np.isclose(monte_ivar(bad), ivar[0])
     assert monte_ivar([np.nan, np.nan]) == 0.
+
+
+def test_reduced_chi2():
+    from astropy.table import Table
+    from fastspecfit.util import reduced_chi2
+    new = Table({'CHI2': [30.], 'CHI2_LINE': [20.], 'NDATA_LINE': [15], 'NFREE_LINE': [5],
+                 'CHI2_CONT': [40.], 'NDATA_CONT': [14], 'NFREE_CONT': [4],
+                 'CHI2_PHOT': [9.], 'NDATA_PHOT': [3]})[0]
+    assert reduced_chi2(new) == 2.
+    assert reduced_chi2(new, 'LINE') == 2.
+    assert reduced_chi2(new, 'CONT') == 4.
+    assert reduced_chi2(new, 'PHOT') == 3. # fewer bands than free parameters
+
+    # catalogs before version 4.0.0
+    old = Table({'RCHI2': [1.5], 'RCHI2_PHOT': [2.5]})[0]
+    assert reduced_chi2(old) == 1.5
+    assert reduced_chi2(old, 'PHOT') == 2.5
+
+    nofit = Table({'CHI2_PHOT': [0.], 'NDATA_PHOT': [0], 'NFREE_CONT': [0]})[0]
+    assert reduced_chi2(nofit, 'PHOT') == 0.

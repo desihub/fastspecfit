@@ -30,6 +30,10 @@ class FitMode:
     hdu : :class:`str` or None
         Name of the HDU with the results which are specific to this mode, or
         ``None`` if all the results are in the ``SPECPHOT`` HDU.
+    components : :class:`tuple` of :class:`str`
+        Continuum components which the mode fits. Each one adds a block of
+        columns to the ``SPECPHOT`` HDU; see
+        :func:`fastspecfit.io.get_output_dtype`.
     fit_spectra : :class:`bool`
         ``True`` if the mode fits spectra, not just broadband photometry.
     stacked : :class:`bool`
@@ -47,6 +51,7 @@ class FitMode:
     driver: str
     prefix: str
     hdu: str | None = 'FASTSPEC'
+    components: tuple[str, ...] = ('stellar',)
     fit_spectra: bool = True
     stacked: bool = False
     gzip: bool = True

@@ -72,3 +72,23 @@ def test_mpi_mode_option(tmp_path):
     argv = ['mpi-fastspecfit', '--nompi', '--mode', 'stackfit']
     with mock.patch.object(sys, 'argv', argv), pytest.raises(SystemExit):
         main()
+
+
+def test_component_columns():
+    """SPECPHOT only has the stellar columns if the mode fits stars."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from fastspecfit.io import get_output_dtype
+    from fastspecfit.modes import get_mode
+
+    phot = SimpleNamespace(bands=['r'], synth_bands=['r'], absmag_bands=['sdss_r'], band_shift=[0.1])
+
+    def columns(mode):
+        return get_output_dtype('loa', phot, None, 5, specphot=True, mode=mode)[0].names
+
+    mode = get_mode('fastspec')
+    stars, nostars = columns(mode), columns(replace(mode, components=()))
+    assert set(nostars) < set(stars)
+    missing = set(stars) - set(nostars)
+    assert {'COEFF', 'VDISP', 'TAUV', 'LOGMSTAR', 'DN4000'} <= missing
+    assert not any(col.startswith(('CHI2', 'NDATA', 'NFREE', 'ABSMAG', 'LOGL_')) for col in missing)
