@@ -3,7 +3,7 @@ fastspecfit.qa
 ==============
 
 """
-import os, time
+import os, sys, time
 import numpy as np
 
 from fastspecfit.logger import log
@@ -1949,7 +1949,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
 def parse(options=None):
     """Parse input arguments for the ``fastqa`` command."""
-    import sys, argparse
+    import argparse
 
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
@@ -2009,6 +2009,45 @@ def parse(options=None):
 
     return args
 
+def _get_redrockfile(meta, coadd_type, redux_dir, specprod=None):
+    """Build the full path to the redrock file of one object.
+
+    Parameters
+    ----------
+    meta : :class:`astropy.table.Row`
+        Row of the METADATA table.
+    coadd_type : str
+        Type of coadd.
+    redux_dir : str
+        Full path to the DESI spectroscopic reduction outputs.
+    specprod : str or None, optional
+        Production directory name, if different from ``meta['SPECPROD']``.
+
+    Returns
+    -------
+    str
+        Full path to the redrock file.
+
+    """
+    proddir = os.path.join(redux_dir, specprod or meta['SPECPROD'])
+
+    if coadd_type in ('healpix', 'uniqpix'):
+        subdir, col = ('healpix', 'HEALPIX') if coadd_type == 'healpix' else ('spectra', 'UNIQPIX')
+        survey, program, pixel = meta['SURVEY'], meta['PROGRAM'], meta[col]
+        return os.path.join(proddir, subdir, survey, program, str(pixel // 100), str(pixel),
+                            f'redrock-{survey}-{program}-{pixel}.fits')
+
+    tile, night, petal = str(meta['TILEID']), str(meta['NIGHT']), meta['FIBER'] // 500
+    if coadd_type == 'perexp':
+        subdir, suffix = f'{meta["EXPID"]:08d}', f'exp{meta["EXPID"]:08d}'
+    elif coadd_type == 'cumulative':
+        subdir, suffix = night, f'thru{night}'
+    else:
+        subdir, suffix = night, night
+    return os.path.join(proddir, 'tiles', coadd_type, tile, subdir,
+                        f'redrock-{petal}-{tile}-{suffix}.fits')
+
+
 def fastqa(args=None, comm=None):
     """Entry point for the ``fastqa`` CLI: read fitting results and generate QA figures.
 
@@ -2051,10 +2090,9 @@ def fastqa(args=None, comm=None):
     coadd_type, mode = catalog.coadd_type, catalog.mode
     fastphot = fastfit is None
 
-    if coadd_type == 'custom' and args.redrockfiles is None:
-        errmsg = 'redrockfiles input is required if coadd_type==custom'
-        log.critical(errmsg)
-        raise IOError(errmsg)
+    if coadd_type in ('custom', 'stacked') and args.redrockfiles is None:
+        log.critical(f'--redrockfiles is required if coadd_type=={coadd_type}')
+        sys.exit(1)
 
     # parse the targetids optional input
     if args.targetids:
@@ -2103,6 +2141,22 @@ def fastqa(args=None, comm=None):
         if len(metadata) == 0:
             log.info('Done making all QA files!')
             return 0
+
+    # Make sure all the redrock files exist before doing any work.
+    if args.redrockfiles is not None:
+        redrockfiles = {redrockfile: None for redrockfile in args.redrockfiles}
+    else:
+        allfiles = np.array([_get_redrockfile(meta, coadd_type, args.redux_dir, args.specprod)
+                             for meta in metadata])
+        redrockfiles = {redrockfile: np.where(allfiles == redrockfile)[0]
+                        for redrockfile in np.unique(allfiles)}
+
+    missing = [redrockfile for redrockfile in redrockfiles if not os.path.isfile(redrockfile)]
+    if missing:
+        log.critical(f'{len(missing)}/{len(redrockfiles)} redrock file(s) not found, e.g., {missing[0]}; '
+                     'set the correct path via --redrockfiles, --redux_dir, or the '
+                     '$DESI_SPECTRO_REDUX environment variable.')
+        sys.exit(1)
 
     log.info(f'Building QA for {len(metadata)} objects.')
 
@@ -2189,11 +2243,17 @@ def fastqa(args=None, comm=None):
             else:
                 input_redshifts = None
 
-            Spec.gather_metadata(redrockfiles=[redrockfile, ], targetids=targetids,
-                                 input_redshifts=input_redshifts,
-                                 redrockfile_prefix=args.redrockfile_prefix,
-                                 specfile_prefix=args.specfile_prefix,
-                                 qnfile_prefix=args.qnfile_prefix)
+            try:
+                Spec.gather_metadata(redrockfiles=[redrockfile, ], targetids=targetids,
+                                     input_redshifts=input_redshifts,
+                                     redrockfile_prefix=args.redrockfile_prefix,
+                                     specfile_prefix=args.specfile_prefix,
+                                     qnfile_prefix=args.qnfile_prefix)
+            except FileNotFoundError as err:
+                sys.exit(str(err)) # exit without a traceback
+            if len(Spec.specfiles) == 0:
+                log.critical(f'No spectra found for the objects in {args.fastfitfile[0]} using {redrockfile}')
+                sys.exit(1)
             data, meta = Spec.read(sc_data.photometry, fastphot=fastphot)
 
             minspecwave = args.minspecwave
@@ -2252,100 +2312,8 @@ def fastqa(args=None, comm=None):
         for _ in mp_pool.starmap(desiqa_one, qaargs): pass
 
     t0 = time.time()
-    if coadd_type == 'healpix':
-        if args.redrockfiles is not None:
-            for redrockfile in args.redrockfiles:
-                _wrap_qa(redrockfile)
-        else:
-            allspecprods = metadata['SPECPROD'].data
-            allsurveys = metadata['SURVEY'].data
-            allprograms = metadata['PROGRAM'].data
-            allpixels = metadata['HEALPIX'].data
-            for specprod in set(allspecprods):
-                for survey in set(allsurveys):
-                    for program in set(allprograms):
-                        for pixel in set(allpixels):
-                            indx = np.where((specprod == allspecprods) * (survey == allsurveys) *
-                                            (program == allprograms) * (pixel == allpixels))[0]
-                            if len(indx) == 0:
-                                continue
-                            redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'healpix', str(survey), str(program), str(pixel // 100),
-                                                       str(pixel), 'redrock-{}-{}-{}.fits'.format(survey, program, pixel))
-                            _wrap_qa(redrockfile, indx)
-    elif coadd_type == 'uniqpix':
-        if args.redrockfiles is not None:
-            for redrockfile in args.redrockfiles:
-                _wrap_qa(redrockfile)
-        else:
-            allspecprods = metadata['SPECPROD'].data
-            allsurveys = metadata['SURVEY'].data
-            allprograms = metadata['PROGRAM'].data
-            allpixels = metadata['UNIQPIX'].data
-            for specprod in set(allspecprods):
-                for survey in set(allsurveys):
-                    for program in set(allprograms):
-                        for pixel in set(allpixels):
-                            indx = np.where((specprod == allspecprods) * (survey == allsurveys) *
-                                            (program == allprograms) * (pixel == allpixels))[0]
-                            if len(indx) == 0:
-                                continue
-                            redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'spectra', str(survey), str(program), str(pixel // 100),
-                                                       str(pixel), 'redrock-{}-{}-{}.fits'.format(survey, program, pixel))
-                            _wrap_qa(redrockfile, indx)
-    elif coadd_type == 'custom':
-        for redrockfile in args.redrockfiles:
-            _wrap_qa(redrockfile)
-    elif coadd_type == 'stacked':
-        for redrockfile in args.redrockfiles:
-            _wrap_qa(redrockfile)
-    else:
-        if args.redrockfiles is not None:
-            for redrockfile in args.redrockfiles:
-                _wrap_qa(redrockfile)
-        else:
-            allspecprods = metadata['SPECPROD'].data
-            alltiles = metadata['TILEID'].astype(str).data
-            allnights = metadata['NIGHT'].astype(str).data
-            allpetals = metadata['FIBER'].data // 500
-            if coadd_type == 'cumulative':
-                for specprod in set(allspecprods):
-                    for tile in set(alltiles):
-                        for petal in set(allpetals):
-                            indx = np.where((specprod == allspecprods) * (tile == alltiles) * (petal == allpetals))[0]
-                            if len(indx) == 0:
-                                #log.warning('No object found with tileid={} and petal={}!'.format(
-                                #    tile, petal))
-                                continue
-                            redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'tiles', 'cumulative', str(tile), allnights[indx[0]],
-                                                       'redrock-{}-{}-thru{}.fits'.format(petal, tile, allnights[indx[0]]))
-                            _wrap_qa(redrockfile, indx)
-            elif coadd_type == 'pernight':
-                for specprod in set(allspecprods):
-                    for night in set(allnights):
-                        for tile in set(alltiles):
-                            for petal in set(allpetals):
-                                indx = np.where((specprod == allspecprods) * (night == allnights) *
-                                                (tile == alltiles) * (petal == allpetals))[0]
-                                if len(indx) == 0:
-                                    continue
-                                redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'tiles', 'pernight', str(tile), str(night),
-                                                           'redrock-{}-{}-{}.fits'.format(petal, tile, night))
-                                _wrap_qa(redrockfile, indx)
-            elif coadd_type == 'perexp':
-                allexpids = metadata['EXPID'].data
-                for specprod in set(allspecprods):
-                    for night in set(allnights):
-                        for expid in set(allexpids):
-                            for tile in set(alltiles):
-                                for petal in set(allpetals):
-                                    indx = np.where((specprod == allspecprods) * (night == allnights) *
-                                                    (expid == allexpids) * (tile == alltiles) *
-                                                    (petal == allpetals))[0]
-                                    if len(indx) == 0:
-                                        continue
-                                    redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'tiles', 'perexp', str(tile), '{:08d}'.format(expid),
-                                                               'redrock-{}-{}-exp{:08d}.fits'.format(petal, tile, expid))
-                                    _wrap_qa(redrockfile, indx)
+    for redrockfile, indx in redrockfiles.items():
+        _wrap_qa(redrockfile, indx)
 
     log.debug('QA for everything took: {:.2f} sec'.format(time.time()-t0))
 

@@ -308,6 +308,19 @@ def test_gather_tractorphot_bad_legacysurveydir(tmp_path):
         gather_tractorphot(cat, legacysurveydir=str(tmp_path / 'nonexistent'))
 
 
+def test_gather_tractorphot_missing_brick(tmp_path):
+    """The error message says how to specify the location of the catalogs."""
+    from fastspecfit.photometry import gather_tractorphot
+
+    cat = Table({
+        'TARGETID': [1], 'TARGET_RA': [OBJ_A['RA']], 'TARGET_DEC': [OBJ_A['DEC']],
+        'BRICKNAME': [BRICK], 'BRICKID': [OBJ_A['BRICKID']], 'BRICK_OBJID': [OBJ_A['OBJID']],
+        'RELEASE': [OBJ_A['RELEASE']], 'PHOTSYS': ['S'],
+    })
+    with pytest.raises(FileNotFoundError, match='--fphotodir'):
+        gather_tractorphot(cat, legacysurveydir=str(tmp_path))
+
+
 def test_gather_tractorphot_bad_photsys(legacysurveydir):
     from fastspecfit.photometry import gather_tractorphot
 

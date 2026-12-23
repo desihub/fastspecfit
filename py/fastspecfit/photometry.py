@@ -1234,9 +1234,10 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         tractorfile = os.path.join(legacysurveydir, region, 'tractor', brick[:3], f'tractor-{brick}.fits')
 
         if not os.path.isfile(tractorfile):
-            errmsg = f'Unable to find Tractor catalog {tractorfile}'
+            errmsg = (f'Tractor catalog {tractorfile} not found; set the correct '
+                      f'path via --fphotodir or the $FPHOTO_DIR environment variable.')
             log.critical(errmsg)
-            raise IOError(errmsg)
+            raise FileNotFoundError(errmsg)
 
         # Some commissioning and SV targets can have brick_primary==False, so don't require it here.
         #<Table length=1>
@@ -1406,7 +1407,7 @@ def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
         errmsg = (f'Legacy Surveys directory {legacysurveydir} not found; set the correct '
                   f'path via --fphotodir or the $FPHOTO_DIR environment variable.')
         log.critical(errmsg)
-        raise IOError(errmsg)
+        raise FileNotFoundError(errmsg)
 
     if 'dr9' in legacysurveydir:
         datarelease = 'dr9'

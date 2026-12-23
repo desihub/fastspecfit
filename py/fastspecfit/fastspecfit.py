@@ -365,12 +365,15 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
                                            stackids=targetids, ntargets=args.ntargets,
                                            constrain_age=args.constrain_age)
         else:
-            Spec.gather_metadata(args.redrockfiles, firsttarget=args.firsttarget,
-                                 targetids=targetids, input_redshifts=input_redshifts,
-                                 ntargets=args.ntargets, zmin=args.zmin,
-                                 redrockfile_prefix=args.redrockfile_prefix,
-                                 specfile_prefix=args.specfile_prefix, qnfile_prefix=args.qnfile_prefix,
-                                 use_quasarnet=args.use_quasarnet, specprod=args.specprod)
+            try:
+                Spec.gather_metadata(args.redrockfiles, firsttarget=args.firsttarget,
+                                     targetids=targetids, input_redshifts=input_redshifts,
+                                     ntargets=args.ntargets, zmin=args.zmin,
+                                     redrockfile_prefix=args.redrockfile_prefix,
+                                     specfile_prefix=args.specfile_prefix, qnfile_prefix=args.qnfile_prefix,
+                                     use_quasarnet=args.use_quasarnet, specprod=args.specprod)
+            except FileNotFoundError as err:
+                sys.exit(str(err)) # exit without a traceback
             if len(Spec.specfiles) == 0:
                 return 0
 

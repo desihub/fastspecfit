@@ -230,6 +230,16 @@ def test_qa_fastphot(fastphot_output, filenames, templates, outdir):
     assert len(list(Path(qa_outdir).glob('*.png'))) > 0
 
 
+def test_qa_missing_redrockfile(fastphot_output, outdir, capsys):
+    """fastqa exits immediately if the redrock files cannot be found."""
+    from fastspecfit.qa import fastqa
+    with pytest.raises(SystemExit) as err:
+        fastqa(args=[fastphot_output, '--redux_dir', str(outdir / 'nonexistent'),
+                     '--outdir', str(outdir / 'qa_missing')])
+    assert err.value.code == 1
+    assert '--redrockfiles' in capsys.readouterr().out
+
+
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_qa_constraintsfile(fastphot_output, filenames, templates, outdir):
     """Test that fastqa accepts a custom --constraintsfile argument."""
