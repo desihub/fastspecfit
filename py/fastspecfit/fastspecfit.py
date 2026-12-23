@@ -398,12 +398,12 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
                                 for cam, wave in zip(onedata['cameras'], onedata['wave0'])
                                 if cam == camera) for camera in cameras]
 
-        fastfit_dtype, fastfit_units = get_output_dtype(
+        fastfit_dtype, fastfit_units, fastfit_nbits = get_output_dtype(
             Spec.specprod, phot=sc_data.photometry,
             linetable=sc_data.emlines.table, ncoeff=ncoeff,
             cameras=cameras, mode=mode, nsmoothknots=nsmoothknots)
 
-        specphot_dtype, specphot_units = get_output_dtype(
+        specphot_dtype, specphot_units, specphot_nbits = get_output_dtype(
             Spec.specprod, phot=sc_data.photometry,
             linetable=sc_data.emlines.table, ncoeff=ncoeff,
             cameras=cameras, mode=mode, specphot=True)
@@ -488,11 +488,11 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
 
     if rank == 0:
         meta = create_output_meta(vstack(out[0]), phot=sc_data.photometry, mode=mode)
-        specphot = create_output_table(out[1], meta, specphot_units, mode=mode)
+        specphot = create_output_table(out[1], meta, specphot_units, specphot_nbits, mode=mode)
 
         fastfit, modelspectra = None, None
         if mode.fit_spectra:
-            fastfit = create_output_table(out[2], meta, fastfit_units, mode=mode)
+            fastfit = create_output_table(out[2], meta, fastfit_units, fastfit_nbits, mode=mode)
             if args.write_models:
                 modelspectra = vstack(out[3], join_type='exact', metadata_conflicts='error')
 

@@ -142,7 +142,7 @@ def test_fastspec_fixedtauv(fastspec_fixedtauv_output):
     the bounds are recorded in the primary header."""
     import fitsio
     data = fitsio.read(fastspec_fixedtauv_output, ext='SPECPHOT')
-    assert np.allclose(data['TAUV'], 0.3)
+    assert np.allclose(data['TAUV'], 0.3, rtol=1e-4) # rounded in the catalog
     assert np.all(data['TAUV_IVAR'] == 0.)
     assert np.all(data['LOGMSTAR'] > 0.)
     hdr = fitsio.read_header(fastspec_fixedtauv_output)

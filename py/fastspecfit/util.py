@@ -849,6 +849,48 @@ def radec2pix(nside, ra, dec):
     return hp.ang2pix(nside, theta, phi, nest=True)
 
 
+def round_mantissa(values, nbits):
+    """Round floating-point values to a given number of mantissa bits.
+
+    The remaining bits are zero, so the values take much less space when they
+    are compressed. The largest relative error is ``2**-(nbits+1)``. Rounding
+    a second time has no effect.
+
+    Parameters
+    ----------
+    values : array-like
+        Input values, which are not modified.
+    nbits : :class:`int` or None
+        Number of mantissa bits to keep, not including the implicit leading
+        bit. The values are returned unchanged if ``None``, if they are not
+        32- or 64-bit floating-point numbers, or if they do not have more than
+        this many bits (23 for 32-bit and 52 for 64-bit numbers).
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Rounded values, with the same shape and type as the input.
+
+    """
+    values = np.asarray(values)
+    if nbits is None or values.dtype.kind != 'f' or values.dtype.itemsize not in (4, 8):
+        return values
+
+    ndrop = np.finfo(values.dtype).nmant - nbits
+    if ndrop <= 0:
+        return values
+
+    # Round the integer with the same bits; overflowing the mantissa correctly
+    # increases the exponent.
+    itype = np.dtype(f'u{values.dtype.itemsize}')
+    bits = values.astype(values.dtype.newbyteorder('=')).view(itype)
+    bits = ((bits + itype.type(1 << (ndrop - 1))) >> itype.type(ndrop)) << itype.type(ndrop)
+    rounded = bits.view(values.dtype.newbyteorder('=')).astype(values.dtype)
+
+    # leave NaN, infinity, and values which would round to infinity alone
+    return np.where(np.isfinite(values) & np.isfinite(rounded), rounded, values)
+
+
 def reduced_chi2(specphot, fit=None):
     """Reduced chi2 of one object from the ``SPECPHOT`` table.
 
