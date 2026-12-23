@@ -7,15 +7,14 @@ import os, time
 import numpy as np
 from astropy.table import Table
 
-from fastspecfit.util import NMONTE_DEFAULT, fsftime
+from fastspecfit.util import fsftime
 from fastspecfit.logger import log
 from fastspecfit.modes import PRODUCTION_MODES, get_mode
+from fastspecfit.options import add_fitting_options, check_fitting_options
 
 
 def run_fastspecfit(args, comm=None, mode='fastspec', specprod_dir=None, makeqa=False,
-                    sample=None, input_redshifts=False, outdir_data='.', templates=None,
-                    templateversion=None, fphotodir=None, fphotofile=None, emlinesfile=None,
-                    constraintsfile=None, mp_per_file=False):
+                    sample=None, input_redshifts=False, outdir_data='.', mp_per_file=False):
     """Run one of the fitting modes or fastqa across MPI ranks.
 
     Parameters
@@ -36,18 +35,6 @@ def run_fastspecfit(args, comm=None, mode='fastspec', specprod_dir=None, makeqa=
         If ``True``, pass input redshifts from ``sample`` to the fitter.
     outdir_data : :class:`str`, optional
         Base output data directory.
-    templates : :class:`str` or None, optional
-        Full path to template file; auto-detected when ``None``.
-    templateversion : :class:`str` or None, optional
-        Template version string; auto-detected when ``None``.
-    fphotodir : :class:`str` or None, optional
-        Top-level photometry directory override.
-    fphotofile : :class:`str` or None, optional
-        Photometry configuration file override.
-    emlinesfile : :class:`str` or None, optional
-        Emission-line parameter file override.
-    constraintsfile : :class:`str` or None, optional
-        Emission-line constraints file override.
     mp_per_file : :class:`bool`, optional
         If ``True``, run multiple files in parallel (one file per worker).
 
@@ -233,9 +220,6 @@ def main():
     """MPI entry point for the fitting modes and fastqa."""
     import argparse
     from fastspecfit.mpi import plan
-    from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
-    from fastspecfit.util import SMOOTH_KNOT_SPACING
-    from fastspecfit.cosmo import COSMOLOGY_MODELS
 
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
@@ -261,34 +245,7 @@ def main():
                             help='Fit the broadband photometry (alias for --mode fastphot).')
     mode_group.add_argument('--makeqa', action='store_true', help='Build QA in parallel.')
 
-    monte_group = parser.add_argument_group('Monte Carlo')
-    monte_group.add_argument('--seed', type=int, default=1, help='Random seed for Monte Carlo reproducibility; ignored if --input-seeds is passed.')
-    monte_group.add_argument('--input-seeds', type=str, default=None, help='Comma-separated list of input random-number seeds corresponding to the (required) --targetids input.')
-    monte_group.add_argument('--nmonte', type=int, default=NMONTE_DEFAULT, help='Number of Monte Carlo realizations.')
-
-    model_group = parser.add_argument_group('Physical model')
-    model_group.add_argument('--templates', type=str, default=None, help='Optional full path and filename to the templates.')
-    model_group.add_argument('--templateversion', type=str, default=None, help='Template version number.')
-    model_group.add_argument('--fphotodir', type=str, default=None, help='Top-level location of the source photometry.')
-    model_group.add_argument('--fphotofile', type=str, default=None, help='Photometric information file.')
-    model_group.add_argument('--emlinesfile', type=str, default=None, help='Emission line parameter file.')
-    model_group.add_argument('--constraintsfile', type=str, default=None, help='Emission-line kinematic constraint YAML file.')
-    model_group.add_argument('--cosmology', type=str, default=None, choices=COSMOLOGY_MODELS,
-                        help='Use an alternate cosmology model instead of the tabulated DESI fiducial cosmology.')
-    model_group.add_argument('--omega-m', type=float, default=0.3,
-                        help='Matter density parameter; only used with --cosmology flatLCDM (h is fixed at 1).')
-
-    fit_group = parser.add_argument_group('Fitting options')
-    fit_group.add_argument('--vdisp-nominal', type=float, default=VDISP_NOMINAL, help='Nominal (default) velocity dispersion in km/s.')
-    fit_group.add_argument('--vdisp-bounds', type=float, default=VDISP_BOUNDS, nargs=2, metavar=('MIN', 'MAX'),
-                        help='Minimum and maximum velocity dispersion in km/s, given as two space-separated values, e.g. --vdisp-bounds 50 500.')
-    fit_group.add_argument('--tauv-bounds', type=float, default=TAUV_BOUNDS, nargs=2, metavar=('MIN', 'MAX'),
-                        help='Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; '
-                        'equal values fix tau(V), e.g. --tauv-bounds 0 0.')
-    fit_group.add_argument('--ignore-quasarnet', default=False, action='store_true', help='Do not use QuasarNet to improve QSO redshifts.')
-    fit_group.add_argument('--ignore-photometry', default=False, action='store_true', help='Ignore the broadband photometry during model fitting.')
-    fit_group.add_argument('--no-smooth-continuum', default=False, action='store_true', help='Do not fit the smooth continuum.')
-    fit_group.add_argument('--smooth-knot-spacing', type=float, default=SMOOTH_KNOT_SPACING, help='Approximate knot spacing of the smooth-continuum spline in Angstroms.')
+    add_fitting_options(parser)
 
     parallel_group = parser.add_argument_group('Parallelism')
     parallel_group.add_argument('--mp', type=int, default=1, help='Number of multiprocessing processes per MPI rank or node.')
@@ -320,6 +277,10 @@ def main():
 
     if args.healpix is not None and args.uniqpix is not None:
         parser.error('--healpix and --uniqpix are mutually exclusive.')
+
+    if args.input_seeds is not None and args.samplefile is not None:
+        parser.error('--input-seeds cannot be used with --samplefile.')
+    check_fitting_options(args)
 
     # Normalize: store whichever pixel list was given back into args.healpix so
     # all downstream code that reads args.healpix continues to work unchanged.
@@ -474,10 +435,7 @@ def main():
 
         nfailed = run_fastspecfit(args, comm=comm, mode=args.mode, specprod_dir=specprod_dir,
                                   makeqa=args.makeqa, outdir_data=outdir_data, sample=sample,
-                                  input_redshifts=args.input_redshifts, templates=args.templates,
-                                  templateversion=args.templateversion, fphotodir=args.fphotodir,
-                                  fphotofile=args.fphotofile, emlinesfile=args.emlinesfile, 
-                                  constraintsfile=args.constraintsfile, mp_per_file=args.mp_per_file)
+                                  input_redshifts=args.input_redshifts, mp_per_file=args.mp_per_file)
 
         if args.profile:
             profiler.disable()

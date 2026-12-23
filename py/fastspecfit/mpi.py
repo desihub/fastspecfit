@@ -15,6 +15,7 @@ from astropy.table import Table, vstack
 from fastspecfit.io import get_qa_filename
 from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
+from fastspecfit.options import add_fitting_options, add_model_options, format_options
 from fastspecfit.util import SMOOTH_KNOT_SPACING, fsftime, spawn_executor
 
 
@@ -800,46 +801,12 @@ def build_cmdargs(args, redrockfile, outfile, sample=None, mode='fastspec',
         cmd = 'fastqa'
         cmdargs = f'{outfile} -o={redrockfile} --mp={args.mp}'
 
-        if args.cosmology:
-            cmdargs += f' --cosmology={args.cosmology}'
-            cmdargs += f' --omega-m={args.omega_m}'
+        options = format_options(args, add_model_options)
     else:
         cmd = get_mode(mode).name
         cmdargs = f'{redrockfile} -o={outfile} --mp={args.mp}'
 
-        if args.ignore_quasarnet:
-            cmdargs += ' --ignore-quasarnet'
-        if args.ignore_photometry:
-            cmdargs += ' --ignore-photometry'
-        if args.no_smooth_continuum:
-            cmdargs += ' --no-smooth-continuum'
-        if args.smooth_knot_spacing is not None:
-            cmdargs += f' --smooth-knot-spacing={args.smooth_knot_spacing}'
-        if args.templates:
-            cmdargs += f' --templates={args.templates}'
-        if args.templateversion:
-            cmdargs += f' --templateversion={args.templateversion}'
-        if args.fphotodir:
-            cmdargs += f' --fphotodir={args.fphotodir}'
-        if args.fphotofile:
-            cmdargs += f' --fphotofile={args.fphotofile}'
-        if args.emlinesfile:
-            cmdargs += f' --emlinesfile={args.emlinesfile}'
-        if args.constraintsfile:
-            cmdargs += f' --constraintsfile={args.constraintsfile}'
-        if args.cosmology:
-            cmdargs += f' --cosmology={args.cosmology}'
-            cmdargs += f' --omega-m={args.omega_m}'
-        if args.nmonte:
-            cmdargs += f' --nmonte={args.nmonte}'
-        if args.vdisp_nominal:
-            cmdargs += f' --vdisp-nominal={args.vdisp_nominal}'
-        if args.vdisp_bounds:
-            cmdargs += f' --vdisp-bounds {float(args.vdisp_bounds[0])} {float(args.vdisp_bounds[1])}'
-        if args.tauv_bounds:
-            cmdargs += f' --tauv-bounds {float(args.tauv_bounds[0])} {float(args.tauv_bounds[1])}'
-        if args.seed:
-            cmdargs += f' --seed={args.seed}'
+        options = format_options(args, add_fitting_options)
 
         if sample is not None:
             _, survey, program, pixnum = os.path.basename(redrockfile).split('-')
@@ -856,6 +823,8 @@ def build_cmdargs(args, redrockfile, outfile, sample=None, mode='fastspec',
             if args.targetids is not None:
                 cmdargs += f' --targetids={args.targetids}'
 
+    if options:
+        cmdargs += ' ' + ' '.join(options)
     if args.verbose:
         cmdargs += ' --verbose'
     if args.ntargets is not None:

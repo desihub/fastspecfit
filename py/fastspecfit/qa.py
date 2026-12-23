@@ -8,10 +8,10 @@ import numpy as np
 
 from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
-from fastspecfit.templates import Templates
+from fastspecfit.options import add_model_options
 from fastspecfit.singlecopy import sc_data
 from fastspecfit.util import MPPool, SMOOTH_KNOT_SPACING
-from fastspecfit.cosmo import COSMOLOGY_MODELS, build_cosmology
+from fastspecfit.cosmo import build_cosmology
 
 # Sticky per-process flag: once the Legacy Survey viewer is found
 # unreachable, stop retrying it for every subsequent object in this process
@@ -1981,20 +1981,8 @@ def parse(options=None):
     data_group.add_argument('--specprod', type=str, default=None, help="""Optional override of the on-disk spectroscopic
         production directory name under --redux_dir, when it differs from the SPECPROD recorded in the fastspecfit
         output file (e.g., a relocated or "mini" production tree).""")
-    data_group.add_argument('--mapdir', type=str, default=None, help='Optional directory name for the dust maps.')
-    data_group.add_argument('--fphotodir', type=str, default=None, help='Top-level location of the source photometry.')
-    data_group.add_argument('--fphotofile', type=str, default=None, help='Photometric information file.')
 
-    model_group = parser.add_argument_group('Physical model')
-    model_group.add_argument('--templates', type=str, default=None, help='Optional full path and filename to the templates.')
-    model_group.add_argument('--templateversion', type=str, default=Templates.DEFAULT_TEMPLATEVERSION, help='Template version number.')
-    model_group.add_argument('--imf', type=str, default=Templates.DEFAULT_IMF, help='Initial mass function.')
-    model_group.add_argument('--emlinesfile', type=str, default=None, help='Emission line parameter file.')
-    model_group.add_argument('--constraintsfile', type=str, default=None, help='Emission line constraints file.')
-    model_group.add_argument('--cosmology', type=str, default=None, choices=COSMOLOGY_MODELS,
-                        help='Use an alternate cosmology model instead of the tabulated DESI fiducial cosmology.')
-    model_group.add_argument('--omega-m', type=float, default=0.3,
-                        help='Matter density parameter; only used with --cosmology flatLCDM (h is fixed at 1).')
+    add_model_options(parser)
 
     plot_group = parser.add_argument_group('Plot options')
     plot_group.add_argument('--emline-snrmin', type=float, default=0.0, help='Minimum emission-line S/N to be displayed.')
