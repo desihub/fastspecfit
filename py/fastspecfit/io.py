@@ -1795,7 +1795,7 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
     # Add specprod to the metadata table so that we can stack across
     # productions (e.g., Fuji+Guadalupe).
     if 'SPECPROD' in hdr:
-        meta['SPECPROD'] = hdr['SPECPROD']
+        meta['SPECPROD'] = np.full(len(meta), hdr['SPECPROD']) # works if there are no rows
 
     if 'COADDTYP' in hdr:
         coadd_type = hdr['COADDTYP']
