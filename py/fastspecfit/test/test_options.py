@@ -19,7 +19,7 @@ NONDEFAULT = {
     'tauv_bounds': [0., 0.], 'vdisp_nbin': 8, 'broadlinefit': False,
     'ignore_photometry': True, 'use_quasarnet': False, 'constrain_age': True,
     'no_smooth_continuum': True, 'smooth_knot_spacing': 300.,
-    'uncertainty_floor': 0., 'minsnr_balmer_broad': 0.,
+    'uncertainty_floor': 0., 'minsnr_balmer_broad': 0., 'write_models': True,
 }
 
 

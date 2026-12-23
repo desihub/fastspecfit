@@ -42,7 +42,7 @@ def add_model_options(parser):
 
 
 def add_fitting_options(parser):
-    """Add all the options which affect the fitting results.
+    """Add all the options which affect the fitting results or the output.
 
     Parameters
     ----------
@@ -75,6 +75,9 @@ def add_fitting_options(parser):
     group.add_argument('--smooth-knot-spacing', type=float, default=SMOOTH_KNOT_SPACING, help='Approximate knot spacing of the smooth-continuum spline in Angstroms.')
     group.add_argument('--uncertainty-floor', type=float, default=0.01, help='Minimum fractional uncertainty to add in quadrature to the formal inverse variance spectrum.')
     group.add_argument('--minsnr-balmer-broad', type=float, default=2.5, help='Minimum broad Balmer S/N to force broad+narrow-line model.')
+
+    group = parser.add_argument_group('Output')
+    group.add_argument('--write-models', action='store_true', help='Write the best-fitting model spectra to a MODELS extension.')
 
 
 def check_fitting_options(args):

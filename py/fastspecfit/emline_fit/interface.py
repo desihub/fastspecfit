@@ -224,10 +224,12 @@ def build_model(redshift,
         Nominal rest-frame wavelengths of all fitted lines in Angstroms.
     obs_bin_centers : :class:`numpy.ndarray`
         Center wavelength of each observed wavelength bin.
-    resolution_matrices : tuple of :class:`fastspecfit.resolution.Resolution`
-        Resolution matrices for each camera.
+    resolution_matrices : tuple of :class:`fastspecfit.resolution.Resolution` or None
+        Resolution matrices for each camera, or ``None`` for the intrinsic
+        line profiles.
     camerapix : :class:`numpy.ndarray` of int
-        Start and end wavelength bin indices for each camera.
+        Start and end wavelength bin indices for each camera; not used if
+        ``resolution_matrices`` is ``None``.
     continuum_patches : dict or None, optional
         Patch pedestal parameters, or ``None`` if not used.
 
@@ -240,16 +242,23 @@ def build_model(redshift,
 
     log_obs_bin_centers = np.log(obs_bin_centers)
 
-    model_fluxes = np.empty_like(obs_bin_centers, dtype=obs_bin_centers.dtype)
+    if resolution_matrices is None:
+        model_fluxes = emline_model(line_wavelengths,
+                                    line_parameters,
+                                    log_obs_bin_centers,
+                                    redshift,
+                                    0.)
+    else:
+        model_fluxes = np.empty_like(obs_bin_centers, dtype=obs_bin_centers.dtype)
 
-    _build_model_core(line_parameters,
-                      line_wavelengths,
-                      redshift,
-                      log_obs_bin_centers,
-                      SIGMA0_ANGSTROM,
-                      resolution_matrices,
-                      camerapix,
-                      model_fluxes)
+        _build_model_core(line_parameters,
+                          line_wavelengths,
+                          redshift,
+                          log_obs_bin_centers,
+                          SIGMA0_ANGSTROM,
+                          resolution_matrices,
+                          camerapix,
+                          model_fluxes)
 
     if continuum_patches is not None:
         # add patch pedestals to model fluxes

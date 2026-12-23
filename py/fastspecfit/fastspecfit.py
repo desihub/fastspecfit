@@ -490,12 +490,11 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
         meta = create_output_meta(vstack(out[0]), phot=sc_data.photometry, mode=mode)
         specphot = create_output_table(out[1], meta, specphot_units, mode=mode)
 
+        fastfit, modelspectra = None, None
         if mode.fit_spectra:
             fastfit = create_output_table(out[2], meta, fastfit_units, mode=mode)
-            modelspectra = vstack(out[3], join_type='exact', metadata_conflicts='error')
-        else:
-            fastfit = None
-            modelspectra = None
+            if args.write_models:
+                modelspectra = vstack(out[3], join_type='exact', metadata_conflicts='error')
 
         if comm is None and _own_pool:
             mp_pool.close()
@@ -523,7 +522,8 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             broadlinefit=args.broadlinefit, constrain_age=args.constrain_age,
             use_quasarnet=args.use_quasarnet,
             no_smooth_continuum=args.no_smooth_continuum,
-            smooth_knot_spacing=args.smooth_knot_spacing)
+            smooth_knot_spacing=args.smooth_knot_spacing,
+            cosmology=args.cosmology, omega_m=args.omega_m)
 
         return 0
 

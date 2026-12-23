@@ -1010,7 +1010,9 @@ class EMFitTools(object):
     def emlinemodel_bestfit(self, fastfit, redshift, emlinewave, resolution_matrix,
                             camerapix, snrcut=None):
         """Construct the best-fitting emission-line model
-        from a fitted result structure (used below and in QA)"""
+        from a fitted result structure (used below, in QA, and in
+        :func:`fastspecfit.models.build_models`). If ``resolution_matrix`` is
+        ``None``, the lines have their intrinsic widths."""
 
         line_parameters = np.array([fastfit[param] for param in self.param_table['modelname'] ])
 
@@ -1499,6 +1501,30 @@ def synthphot_spectrum(phot, data, specphot, modelwave, modelflux, smoothflux):
         specphot[f'FLUX_SYNTH_SPECMODEL_{bname}'] = model_synthmag[iband] # * 'nanomaggies'
 
 
+def coadded_wavelengths(coadd_wave):
+    """Wavelengths of the coadded model spectra.
+
+    Assumes constant dispersion in wavelength.
+
+    Parameters
+    ----------
+    coadd_wave : :class:`numpy.ndarray`
+        Wavelengths of the camera-coadded spectrum in Angstroms.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Uniform wavelengths in Angstroms, without the round-off.
+
+    """
+    minwave = np.floor(np.min(coadd_wave) * 1000.) / 1000
+    maxwave = np.floor(np.max(coadd_wave) * 1000.) / 1000
+    dwave = np.round(coadd_wave[1] - coadd_wave[0], decimals=3)
+
+    npix = int(np.round((maxwave-minwave)/dwave)) + 1
+    return minwave + dwave * np.arange(npix, dtype=np.float64)
+
+
 def build_coadded_models(data, emlinewave, emlineflux_model, continuum_flux,
                          smooth_continuum_flux):
     """Interpolate per-camera model spectra onto a uniform wavelength grid.
@@ -1514,16 +1540,10 @@ def build_coadded_models(data, emlinewave, emlineflux_model, continuum_flux,
     # interpolation. However, because of round-off, etc., it's probably
     # easiest to use np.interp.
     coadd_waves = data['coadd_wave']
-    minwave = np.min(coadd_waves)
-    maxwave = np.max(coadd_waves)
-    dwave = coadd_waves[1] - coadd_waves[0]
-
-    minwave = np.floor(minwave * 1000.) / 1000
-    maxwave = np.floor(maxwave * 1000.) / 1000
-    dwave = np.round(dwave, decimals=3)
-
-    npix = int(np.round((maxwave-minwave)/dwave)) + 1
-    wave_out = minwave + dwave * np.arange(npix, dtype=np.float64)
+    wave_out = coadded_wavelengths(coadd_waves)
+    npix = len(wave_out)
+    minwave = wave_out[0]
+    dwave = np.round(coadd_waves[1] - coadd_waves[0], decimals=3)
 
     wavesrt = np.argsort(emlinewave)
     sorted_waves = emlinewave[wavesrt]

@@ -561,6 +561,8 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
     deps['UFLOOR'] = 0.01
     deps['SNRBBALM'] = 2.5
     deps['VDISPNOM'] = VDISP_NOMINAL
+    deps['COSMO'] = None
+    deps['OMEGAM'] = None
     for key in deps.keys():
         if key in hdr:
             deps[key] = hdr[key]
@@ -593,6 +595,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
                       ignore_photometry=deps['NOPHOTO'], broadlinefit=deps['BRDLFIT'],
                       constrain_age=deps['CONSAGE'], use_quasarnet=deps['USEQNET'],
                       no_smooth_continuum=deps['NOSCORR'], smooth_knot_spacing=deps['SMKNOTS'],
+                      cosmology=deps['COSMO'], omega_m=deps['OMEGAM'],
                       split_hdu=split_hdu,
                       nside=nside_main)
 

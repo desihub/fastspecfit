@@ -462,6 +462,7 @@ class ContinuumTools(object):
                 except (ValueError, np.linalg.LinAlgError):
                     log.warning(f'Smooth-continuum spline fit of the realizations failed [{uniqueid}].')
                 else:
+                    # scipy is much faster for many realizations, which are not stored
                     smoothflux_monte = spl_monte(np.clip(camwave, minwave, maxwave)).T
                     smoothflux_monte[:, camgaps] = 0.
                     # no smooth continuum for a realization which is not finite
@@ -1296,7 +1297,7 @@ class ContinuumTools(object):
 
 def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
                             vdisp=None, fluxnorm=FLUXNORM, massnorm=MASSNORM,
-                            dust_emission=True):
+                            dust_emission=True, nebular=True):
 
     r"""Build a stellar continuum model from template coefficients.
 
@@ -1334,6 +1335,9 @@ def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
     dust_emission : bool, optional
         If ``True``, add the energy-balance infrared dust emission spectrum.
         Defaults to ``True``.
+    nebular : bool, optional
+        If ``True``, include the nebular emission lines of the templates, as
+        when fitting photometry but not spectra. Defaults to ``True``.
 
     Returns
     -------
@@ -1352,7 +1356,7 @@ def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
     zfactors *= fluxnorm * massnorm * (10. / (1e6 * dlum))**2 / (1. + redshift)
 
     # Compute the weighted sum of the templates.
-    contmodel = coeff.dot(templates.flux)
+    contmodel = coeff.dot(templates.flux if nebular else templates.flux_nolines)
 
     # Optionally convolve to the desired velocity dispersion.
     if vdisp is not None:

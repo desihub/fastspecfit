@@ -16,6 +16,7 @@ from fastspecfit.logger import log
 from fastspecfit.modes import FitMode, get_mode
 from fastspecfit.singlecopy import sc_data
 from fastspecfit.photometry import Photometry, release_to_photsys, desitarget_resolve_dec, releasedict
+from fastspecfit.cosmo import DEFAULT_COSMOLOGY
 from fastspecfit.util import SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, _uid
 from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
 
@@ -1559,7 +1560,12 @@ class FastSpecFitCatalog:
     mode : :class:`~fastspecfit.modes.FitMode`
         Fitting mode.
     models : :class:`numpy.ndarray` or None
-        Model spectra, or ``None`` if not requested or not available.
+        Model spectra, or ``None`` if not requested or not available; see also
+        :func:`fastspecfit.models.build_models`.
+    models_wave : :class:`numpy.ndarray` or None
+        Observed-frame wavelengths of ``models`` in Angstroms.
+    header : :class:`fitsio.FITSHDR`
+        Primary header.
 
     """
     meta: Table | None = None
@@ -1568,6 +1574,8 @@ class FastSpecFitCatalog:
     coadd_type: str | None = None
     mode: FitMode | None = None
     models: np.ndarray | None = None
+    models_wave: np.ndarray | None = None
+    header: fitsio.FITSHDR | None = None
 
 
 def read_fastspec_table(F, rows=None, columns=None):
@@ -1672,13 +1680,14 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
     fastspec_columns : list of str or None, optional
         Column names to read from the FASTSPEC extension. If ``None``, read all.
     read_models : bool, optional
-        If ``True``, also read the MODELS extension. Defaults to ``False``.
+        If ``True``, also read the MODELS extension, which is only available
+        if the fitting used ``--write-models``. Defaults to ``False``.
 
     Returns
     -------
     :class:`FastSpecFitCatalog`
         Object with attributes ``meta``, ``specphot``, ``fastfit``,
-        ``coadd_type``, ``mode``, and ``models``.
+        ``coadd_type``, ``mode``, ``models``, ``models_wave``, and ``header``.
 
     """
     if not os.path.isfile(fastfitfile):
@@ -1690,13 +1699,18 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
     meta = Table(F['METADATA'].read(rows=rows, columns=metadata_columns))
     specphot = Table(F['SPECPHOT'].read(rows=rows, columns=specphot_columns))
 
-    fastfit, models = None, None
+    fastfit, models, models_wave = None, None, None
     if mode.hdu is not None and mode.hdu in F: # can be in a separate file; see mpi._domerge
         fastfit = read_fastspec_table(F, rows=rows, columns=fastspec_columns)
         if read_models:
-            models = F['MODELS'].read()
-            if rows is not None:
-                models = models[rows, :, :]
+            if 'MODELS' in F:
+                models = F['MODELS'].read()
+                if rows is not None:
+                    models = models[rows, :, :]
+                modelhdr = F['MODELS'].read_header()
+                models_wave = modelhdr['CRVAL1'] + modelhdr['CDELT1'] * np.arange(models.shape[2])
+            else:
+                log.warning(f'No MODELS extension in {fastfitfile}; see fastspecfit.models.build_models.')
 
     log.info(f'Read {len(specphot):,d} object(s) from {fastfitfile}')
 
@@ -1713,7 +1727,8 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
         coadd_type = 'healpix' # hack??
 
     return FastSpecFitCatalog(meta=meta, specphot=specphot, fastfit=fastfit,
-                              coadd_type=coadd_type, mode=mode, models=models)
+                              coadd_type=coadd_type, mode=mode, models=models,
+                              models_wave=models_wave, header=hdr)
 
 
 def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
@@ -1726,7 +1741,8 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
                       minsnr_balmer_broad=2.5, nside=None, no_smooth_continuum=False,
                       smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                       ignore_photometry=False, broadlinefit=True, use_quasarnet=True,
-                      constrain_age=False, split_hdu=False, verbose=True):
+                      constrain_age=False, cosmology=None, omega_m=None,
+                      split_hdu=False, verbose=True):
     """Write fastspecfit results to a multi-extension FITS file."""
     import gzip, shutil
     from astropy.io import fits
@@ -1766,6 +1782,10 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
     primhdr.append(('VDISPBND', (",".join(np.array(vdisp_bounds).astype(str)), 'velocity dispersion bounds (km/s)')))
     primhdr.append(('TAUVBND', (",".join(np.array(tauv_bounds).astype(str)), 'tau(V) bounds')))
     primhdr.append(('SEED', (seed, 'random seed for Monte Carlo reproducibility')))
+    cosmology = cosmology or DEFAULT_COSMOLOGY
+    primhdr.append(('COSMO', (cosmology, 'cosmology')))
+    if cosmology != DEFAULT_COSMOLOGY:
+        primhdr.append(('OMEGAM', (omega_m, 'matter density parameter')))
     if mode.fit_spectra:
         primhdr.append(('NOSCORR', (no_smooth_continuum is True, 'no smooth continuum correction')))
         primhdr.append(('SMKNOTS', (smooth_knot_spacing, 'smooth continuum knot spacing (Angstrom)')))

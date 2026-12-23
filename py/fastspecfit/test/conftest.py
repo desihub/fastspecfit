@@ -111,7 +111,7 @@ def fastspec_output(filenames, templates):
     cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
-           f'--specprod {filenames["specprod"]} --templates {templates}')
+           f'--specprod {filenames["specprod"]} --templates {templates} --write-models')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 
@@ -174,7 +174,7 @@ def fastspec_smooth_output(filenames, templates, outdir):
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--specprod {filenames["specprod"]} --templates {templates} '
-           f'--smooth-knot-spacing 500')
+           f'--smooth-knot-spacing 500 --write-models')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 
