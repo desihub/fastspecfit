@@ -384,6 +384,54 @@ def read_header(filename):
         return _get_header(h5file)
 
 
+def read_row_ranges(filename):
+    """Read which rows have each survey and program.
+
+    Parameters
+    ----------
+    filename : :class:`str`
+        Name of any of the files.
+
+    Returns
+    -------
+    :class:`list` of :class:`tuple`
+        Survey, program, first row, and last row (exclusive) of each contiguous
+        set of objects; empty if the catalog does not have surveys and programs.
+
+    """
+    with _open(filename) as h5file:
+        if 'ROWRANGES' not in h5file:
+            return []
+        group = h5file['ROWRANGES']
+        return [(survey.decode(), program.decode(), int(start), int(stop)) for survey, program, start, stop in
+                zip(*(group[name][()] for name in ('SURVEY', 'PROGRAM', 'START', 'STOP')))]
+
+
+def list_columns(filename):
+    """List the columns of a merged catalog, including its companion files.
+
+    Parameters
+    ----------
+    filename : :class:`str`
+        Name of the main file.
+
+    Returns
+    -------
+    :class:`dict`
+        Set of columns in each table, e.g., ``METADATA``.
+
+    """
+    columns = {}
+    mode = get_mode(read_header(filename)['FITMODE'])
+    for name in [filename] + [companion_file(filename, suffix) for suffix in mode.companions]:
+        if os.path.isfile(name):
+            with _open(name) as h5file:
+                for table in ('METADATA', 'SPECPHOT', mode.hdu):
+                    if table in h5file:
+                        columns.setdefault(table, set()).update(h5file[table])
+    return columns
+
+
 class _Rows:
     """Rows to read from every dataset, in any order and with repeats.
 
@@ -544,3 +592,72 @@ def read_catalog(filename, rows=None, survey=None, program=None, metadata_column
     if mode.hdu is not None and (fastspec_columns is None or len(fastspec_columns) > 0):
         fastfit = _read_fastfit(filename, mode, header, rows, fastspec_columns)
     return *tables, fastfit, mode, header
+
+
+# ---------------------------------------------------------------------------
+# validation
+# ---------------------------------------------------------------------------
+
+def _check_dataset(dset, nobj):
+    """Read one dataset, which also verifies its checksums."""
+    if len(dset) != nobj:
+        return [f'{len(dset):,d} rows instead of {nobj:,d}']
+    nbad = 0
+    for start in range(0, nobj, CHUNK):
+        try:
+            values = dset[start:start + CHUNK]
+        except OSError as err:
+            return [f'read error ({err})']
+        if values.dtype.kind == 'f':
+            nbad += np.count_nonzero(~np.isfinite(values))
+    return [f'{nbad:,d} NaN/inf value(s)'] if nbad > 0 else []
+
+
+def check_file(filename):
+    """Check one of the files of a merged catalog.
+
+    Reads all the data, which verifies the checksums; looks for NaN and infinite
+    values; and verifies that the main file and its companions are row-matched.
+
+    Parameters
+    ----------
+    filename : :class:`str`
+        Name of the main file or of a companion file.
+
+    Returns
+    -------
+    :class:`list` of :class:`str`
+        Description of each problem; empty if there are none.
+
+    """
+    problems = []
+    try:
+        with _open(filename) as h5file:
+            header = _get_header(h5file)
+            mode, nobj = get_mode(header['FITMODE']), header['NOBJ']
+            tables = ('METADATA', 'SPECPHOT') if 'METADATA' in h5file else (mode.hdu,)
+            for table in tables:
+                group = h5file[table]
+                bad = {name: _check_dataset(dset, nobj) for name, dset in group.items()}
+                problems += [f'{table}.{name}: {problem}' for name in bad for problem in bad[name]]
+
+                # were the objects in this order when the file was written?
+                idcol = next(name for name in ID_COLUMNS if name in group)
+                if not bad[idcol] and group[idcol].dtype.kind != 'S': # strings can be padded
+                    rowhash = hashlib.sha256()
+                    for start in range(0, nobj, CHUNK):
+                        rowhash.update(group[idcol][start:start + CHUNK].tobytes())
+                    if rowhash.hexdigest() != header['ROWHASH']:
+                        problems.append(f'{table}.{idcol}: does not match ROWHASH')
+
+            companions = mode.companions if 'METADATA' in h5file else ()
+
+        for suffix in companions:
+            companion = companion_file(filename, suffix)
+            if not os.path.isfile(companion):
+                problems.append(f'missing {companion}')
+            elif read_header(companion)['ROWHASH'] != header['ROWHASH']:
+                problems.append(f'not row-matched to {companion}')
+    except Exception as err: # e.g., truncated or not written by CatalogWriter
+        problems.append(f'could not check ({type(err).__name__}: {err})')
+    return problems

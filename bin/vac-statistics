@@ -13,10 +13,13 @@ from glob import glob
 import numpy as np
 import fitsio
 
+from fastspecfit.hdf5 import companion_file, is_hdf5, read_header, read_row_ranges
+from fastspecfit.io import read_fastspecfit
 from fastspecfit.logger import getFastspecLogger
+from fastspecfit.modes import get_mode
 log = getFastspecLogger()
 
-_SURVEY_ORDER = {'cmx': 0, 'sv1': 1, 'sv2': 2, 'sv3': 3, 'special': 4, 'main': 5}
+_SURVEY_ORDER = {'cmx': 0, 'sv1': 1, 'sv2': 2, 'sv3': 3, 'sv': 3, 'special': 4, 'main': 5}
 _PROGRAM_ORDER = {'backup': 0, 'bright': 1, 'dark': 2, 'other': 3}
 
 _PACKAGES = ['python', 'numpy', 'scipy', 'astropy', 'yaml', 'matplotlib',
@@ -29,7 +32,7 @@ _ENV_VARS = ['DESI_SPECTRO_REDUX', 'DUST_DIR', 'FPHOTO_DIR', 'FTEMPLATES_DIR',
 
 
 def _parse_survey_program(filepath, specprod, script):
-    base = os.path.basename(filepath).replace('.fits', '')
+    base = os.path.splitext(os.path.basename(filepath))[0]
     rest = base[len(f'{script}-{specprod}'):].lstrip('-')
     parts = rest.split('-') if rest else []
     survey = parts[0] if parts else ''
@@ -68,8 +71,24 @@ def _format_size(sz):
     return '{:.{decimals}f} {unit}'.format(value, decimals=decimals, unit=unit)
 
 
+def read_primary_header(filepath):
+    return read_header(filepath) if is_hdf5(filepath) else fitsio.read_header(filepath, ext=0)
+
+
+def _companion_files(filepath, script):
+    """Existing -lines and -extra files of a merged HDF5 catalog."""
+    if not is_hdf5(filepath):
+        return []
+    companions = [companion_file(filepath, suffix) for suffix in get_mode(script).companions]
+    return [companion for companion in companions if os.path.isfile(companion)]
+
+
 def gather_catalogs(vacdir, specprod, script):
+    """Return the merged catalogs, without the companions of the HDF5 files."""
     catdir = os.path.join(vacdir, 'catalogs')
+    suffixes = tuple(f'-{suffix}.h5' for suffix in get_mode(script).companions)
+    h5files = [f for f in sorted(glob(os.path.join(catdir, f'{script}-{specprod}-*.h5')))
+               if not f.endswith(suffixes)]
     files = (
         sorted(glob(os.path.join(catdir, f'{script}-{specprod}-*-*.fits'))) +
         glob(os.path.join(catdir, f'{script}-{specprod}.fits')) +
@@ -77,24 +96,33 @@ def gather_catalogs(vacdir, specprod, script):
         glob(os.path.join(catdir, f'{script}-{specprod}-sv.fits')) +
         glob(os.path.join(catdir, f'{script}-{specprod}-main.fits'))
     )
+    if h5files:
+        if files:
+            log.warning(f'Ignoring {len(files)} {script} FITS catalogs because there are also HDF5 catalogs.')
+        files = h5files
     files = sorted(files, key=lambda f: _catalog_sort_key(f, specprod, script))
     return np.array(files)
 
 
-def fileinfo(filelist):
+def fileinfo(filelist, script):
 
     headers = ['File Name', 'File Size', 'Number of Targets']
 
-    nrows_raw, szs_raw = [], []
+    # the companion files are listed, but their objects are only counted once
+    allfiles, nrows_raw, szs_raw, ntotal = [], [], [], 0
     for onefile in filelist:
-        szs_raw.append(os.stat(onefile).st_size)
-        nrows_raw.append(fitsio.FITS(onefile)[1].get_nrows())
+        nrow = read_header(onefile)['NOBJ'] if is_hdf5(onefile) else fitsio.FITS(onefile)[1].get_nrows()
+        ntotal += nrow
+        for name in [onefile] + _companion_files(onefile, script):
+            allfiles.append(name)
+            nrows_raw.append(nrow)
+            szs_raw.append(os.stat(name).st_size)
     szs_raw = np.array(szs_raw)
     nrows_raw = np.array(nrows_raw)
 
     lines = []
     widths = np.array([len(header) for header in headers])
-    for onefile, nrow, sz in zip(filelist, nrows_raw, szs_raw):
+    for onefile, nrow, sz in zip(allfiles, nrows_raw, szs_raw):
         basefile = os.path.basename(onefile)
         sz_str = _format_size(sz)
         nrow_str = '{:,d}'.format(nrow)
@@ -107,7 +135,7 @@ def fileinfo(filelist):
 
         lines.append(oneline)
 
-    return widths, lines, headers, nrows_raw, szs_raw
+    return widths, lines, headers, ntotal, szs_raw
 
 
 def build_table(widths, lines, headers, insert_after=None):
@@ -141,22 +169,43 @@ def print_file_statistics(files, specprod, script):
     """Print one RST table per survey for file sizes and target counts."""
     for survey, i, j in _survey_groups(files, specprod, script):
         survey_files = files[i:j]
-        widths, lines, headers, nrows_raw, szs_raw = fileinfo(survey_files)
+        widths, lines, headers, ntotal, szs_raw = fileinfo(survey_files, script)
 
         insert_after = {}
-        if j - i > 1:
+        if len(lines) > 1:
             totals_line = [
                 f'Total ({survey})',
                 _format_size(int(np.sum(szs_raw))),
-                '{:,d}'.format(int(np.sum(nrows_raw))),
+                '{:,d}'.format(ntotal),
             ]
             for ii, val in enumerate(totals_line):
                 if len(val) > widths[ii]:
                     widths[ii] = len(val)
-            insert_after[j - i - 1] = totals_line
+            insert_after[len(lines) - 1] = totals_line
 
         build_table(widths, lines, headers, insert_after=insert_after)
         print()
+
+
+def count_corrected_redshifts(fastfile):
+    """Return the label, number of objects, and number with corrected redshifts
+    of a catalog or, if there is more than one, of each survey and program."""
+    basefile = os.path.basename(fastfile)
+    if is_hdf5(fastfile):
+        meta = read_fastspecfit(fastfile, metadata_columns=['Z', 'Z_RR'],
+                                specphot_columns=['TARGETID'], fastspec_columns=[]).meta
+        rows = {}
+        for survey, program, start, stop in read_row_ranges(fastfile):
+            rows.setdefault(f'{survey}-{program}', []).append(slice(start, stop))
+    else:
+        meta = fitsio.read(fastfile, ext='METADATA', columns=['Z', 'Z_RR'])
+        rows = {}
+
+    corrected = np.asarray(meta['Z'] != meta['Z_RR'])
+    if len(rows) < 2:
+        return [(basefile, len(corrected), int(np.sum(corrected)))]
+    return [(f'{basefile} ({name})', sum(len(corrected[these]) for these in slices),
+             int(sum(np.sum(corrected[these]) for these in slices))) for name, slices in rows.items()]
 
 
 def print_qso_statistics(files, specprod, script):
@@ -171,26 +220,21 @@ def print_qso_statistics(files, specprod, script):
 
         for fastfile in survey_files:
             log.debug(f'Reading {fastfile}')
-            fast = fitsio.read(fastfile, ext='METADATA', columns=['Z', 'Z_RR'])
-            nrow = len(fast)
-            nznew = int(np.sum(fast['Z'] != fast['Z_RR']))
-            nrows_raw.append(nrow)
-            nznews_raw.append(nznew)
+            for label, nrow, nznew in count_corrected_redshifts(fastfile):
+                nrows_raw.append(nrow)
+                nznews_raw.append(nznew)
 
-            basefile = os.path.basename(fastfile)
-            nrow_str = '{:,d}'.format(nrow)
-            nznew_str = '{:,d}'.format(nznew)
-
-            for ii, dd in enumerate([basefile, nrow_str, nznew_str]):
-                if len(dd) > widths[ii]:
-                    widths[ii] = len(dd)
-            lines.append([basefile, nrow_str, nznew_str])
+                oneline = [label, '{:,d}'.format(nrow), '{:,d}'.format(nznew)]
+                for ii, dd in enumerate(oneline):
+                    if len(dd) > widths[ii]:
+                        widths[ii] = len(dd)
+                lines.append(oneline)
 
         nrows_raw = np.array(nrows_raw)
         nznews_raw = np.array(nznews_raw)
 
         insert_after = {}
-        if j - i > 1:
+        if len(lines) > 1:
             totals_line = [
                 f'Total ({survey})',
                 '{:,d}'.format(int(np.sum(nrows_raw))),
@@ -199,7 +243,7 @@ def print_qso_statistics(files, specprod, script):
             for ii, val in enumerate(totals_line):
                 if len(val) > widths[ii]:
                     widths[ii] = len(val)
-            insert_after[j - i - 1] = totals_line
+            insert_after[len(lines) - 1] = totals_line
 
         build_table(widths, lines, headers, insert_after=insert_after)
         print()
@@ -257,7 +301,7 @@ def print_code_versions(vacdir, all_files, sample=True):
         log.info(f'Reading code versions from {len(source_files)} {script} files.')
         for filepath in source_files:
             try:
-                hdr = fitsio.read_header(filepath, ext=0)
+                hdr = read_primary_header(filepath)
                 for pkg, ver in Dependencies(hdr).items():
                     if pkg in pkg_versions:
                         pkg_versions[pkg].add(str(ver))
@@ -306,7 +350,7 @@ def print_env_vars(vacdir, all_files, sample=True):
             source_files = list(merged_files)
         for filepath in source_files:
             try:
-                hdr = fitsio.read_header(filepath, ext=0)
+                hdr = read_primary_header(filepath)
                 deps = dict(Dependencies(hdr).items())
                 for var in _ENV_VARS:
                     if var in deps:
