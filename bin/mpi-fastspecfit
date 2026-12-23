@@ -255,9 +255,16 @@ def main():
                                 'concurrency, not compute parallelism, and is independent of --mp.')
 
     merge_group = parser.add_argument_group('Merging')
-    merge_group.add_argument('--merge', action='store_true', help='Merge all individual catalogs (for a given survey and program) into one large file.')
+    merge_group.add_argument('--merge', action='store_true', help='Merge all the individual catalogs of each survey and program.')
     merge_group.add_argument('--mergedir', type=str, help='Output directory for merged catalogs.')
     merge_group.add_argument('--merge-suffix', type=str, help='Filename suffix of the merged catalog (only used with --samplefile).')
+
+    merge_group.add_argument('--merge-format', type=str, default='hdf5', choices=['hdf5', 'fits'],
+                             help='Format of the merged catalogs. In HDF5, the SV and special surveys are each merged into '
+                                  'one catalog, if all their programs are requested.')
+    merge_group.add_argument('--merge-nside', type=int, default=1,
+                             help='Only used with --merge-format fits: divide the largest catalogs using healpixels with '
+                                  'this nside, or 0 to not divide them.')
 
     exec_group = parser.add_argument_group('Execution control')
     exec_group.add_argument('--verbose', action='store_true', help='More verbose output.')
@@ -369,7 +376,8 @@ def main():
                           tile=args.tile, night=args.night, sample=sample,
                           merge_suffix=args.merge_suffix, outdir_data=outdir_data,
                           mergedir=args.mergedir, overwrite=args.overwrite,
-                          mode=args.mode, mp=args.mp, nside_main=1)
+                          mode=args.mode, mp=args.mp, merge_format=args.merge_format,
+                          nside=args.merge_nside, nthreads=args.plan_threads)
         return
 
 

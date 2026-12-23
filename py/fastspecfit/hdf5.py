@@ -16,8 +16,10 @@ group. The ``ROWRANGES`` group has the rows of each survey and program.
 
 """
 import os
+import zlib
 import hashlib
 import numpy as np
+from concurrent.futures import ThreadPoolExecutor
 import h5py
 from astropy.table import Table
 
@@ -28,9 +30,10 @@ from fastspecfit.modes import get_mode
 # amount of data which can be read (up to 512 KB for most columns).
 CHUNK = 65536
 
-# Any reader of HDF5 files supports these; the checksums are verified on read.
-DATASET_OPTIONS = {'compression': 'gzip', 'compression_opts': 1,
-                   'shuffle': True, 'fletcher32': True}
+# Any reader of HDF5 files supports these. The gzip format includes a checksum
+# which is verified on read, so the fletcher32 option is not needed.
+GZIP_LEVEL = 1
+DATASET_OPTIONS = {'compression': 'gzip', 'compression_opts': GZIP_LEVEL, 'shuffle': True}
 
 # columns which identify an object and are repeated in every table
 ID_COLUMNS = ('TARGETID', 'STACKID', 'SURVEY', 'PROGRAM', 'UNIQPIX', 'HEALPIX',
@@ -81,12 +84,65 @@ def _native(name, column):
     return values.astype(values.dtype.newbyteorder('='), copy=False)
 
 
+def _check_columns(table, data, columns):
+    """Raise an exception unless ``data`` can be appended to a table with these
+    ``columns``, which are ``{name: (dtype, shape of one row, ...)}``."""
+    different = sorted(set(data) ^ set(columns))
+    if different:
+        _raise(f'Cannot combine {table} tables with different columns: '
+               f'{", ".join(different[:5])}{", ..." if len(different) > 5 else ""}.')
+    for name, values in data.items():
+        dtype, shape = columns[name][:2]
+        if values.shape[1:] != shape:
+            _raise(f'Cannot combine {table} tables because {name} has {values.shape[1:]} and '
+                   f'{shape} values per object. Were they fit using different options (e.g., '
+                   '--smooth-knot-spacing)?')
+        if values.dtype != dtype and not values.dtype.kind == dtype.kind == 'S':
+            _raise(f'Cannot combine {table} tables because {name} has type {values.dtype} and {dtype}.')
+
+
+def concatenate_tables(tables, name):
+    """Concatenate tables which must have the same columns.
+
+    Unlike :func:`astropy.table.vstack`, missing columns are not allowed.
+
+    Parameters
+    ----------
+    tables : :class:`list` of :class:`astropy.table.Table`
+        Input tables.
+    name : :class:`str`
+        Name of the table for error messages, e.g., ``METADATA``.
+
+    Returns
+    -------
+    :class:`astropy.table.Table`
+
+    """
+    data = [{col: _native(col, table[col]) for col in table.colnames} for table in tables]
+    columns = {col: (values.dtype, values.shape[1:]) for col, values in data[0].items()}
+    for data1 in data[1:]:
+        _check_columns(name, data1, columns)
+    return Table({col: np.concatenate([data1[col] for data1 in data]) for col in columns}, copy=False)
+
+
+def _compress(values):
+    """Apply the same filters as HDF5 (see ``DATASET_OPTIONS``) to one chunk.
+
+    HDF5 only uses one thread, and compression takes most of the time.
+
+    """
+    values = np.ascontiguousarray(values)
+    shuffled = values.view(np.uint8).reshape(-1, values.dtype.itemsize).T
+    return zlib.compress(shuffled.tobytes(), GZIP_LEVEL)
+
+
 class _TableWriter:
     """Append rows to one table, writing whole chunks at a time."""
 
-    def __init__(self, group, strlen):
+    def __init__(self, group, units, executor):
         self.group = group
-        self.strlen = strlen
+        self.units = units
+        self.executor = executor # for compressing the chunks
         self.columns = None # {name: (dtype, shape of one row, unit, index)}
         self.buffer, self.nbuffer = [], 0
 
@@ -97,63 +153,66 @@ class _TableWriter:
         data = {name: _native(name, table[name]) for name in table.colnames if keep(name)}
 
         if self.columns is None:
-            self.columns = {name: (data[name].dtype, data[name].shape[1:], table[name].unit, index)
+            self.columns = {name: (data[name].dtype, data[name].shape[1:],
+                                   self.units.get(name, table[name].unit), index)
                             for index, name in enumerate(table.colnames) if name in data}
         else:
-            self._check_columns(data)
+            _check_columns(self.group.name.strip('/'), data, self.columns)
 
         self.buffer.append(data)
         self.nbuffer += len(table)
         if self.nbuffer >= CHUNK:
             self._flush(self.nbuffer - self.nbuffer % CHUNK)
 
-    def _check_columns(self, data):
-        table = self.group.name.strip('/')
-        different = sorted(set(data) ^ set(self.columns))
-        if different:
-            _raise(f'Cannot combine {table} tables with different columns: '
-                   f'{", ".join(different[:5])}{", ..." if len(different) > 5 else ""}.')
-        for name, values in data.items():
-            dtype, shape = self.columns[name][:2]
-            if values.shape[1:] != shape:
-                _raise(f'Cannot combine {table} tables because {name} has {values.shape[1:]} and '
-                       f'{shape} values per object. Were they fit using different options (e.g., '
-                       '--smooth-knot-spacing)?')
-            if values.dtype != dtype and not values.dtype.kind == dtype.kind == 'S':
-                _raise(f'Cannot combine {table} tables because {name} has type {values.dtype} and {dtype}.')
-
     def _flush(self, nrow):
         """Write the first ``nrow`` buffered rows."""
-        remainder = {}
+        remainder, chunks = {}, []
         for name, (_, shape, unit, index) in self.columns.items():
             values = np.concatenate([data[name] for data in self.buffer])
             remainder[name] = values[nrow:].copy() # do not keep all of values in memory
             values = values[:nrow]
 
             if name not in self.group:
-                dtype = values.dtype
-                if dtype.kind == 'S':
-                    dtype = np.dtype(f'S{max(dtype.itemsize, self.strlen.get(name, 1))}')
-                dset = self.group.create_dataset(name, shape=(0,) + shape, dtype=dtype,
-                                                 maxshape=(None,) + shape,
-                                                 chunks=(min(nrow, CHUNK),) + shape,
-                                                 **DATASET_OPTIONS)
+                dset = self._create(name, values.dtype, (min(nrow, CHUNK),) + shape)
                 dset.attrs['index'] = index
                 if unit is not None:
                     dset.attrs['unit'] = str(unit)
             else:
                 dset = self.group[name]
                 if values.dtype.kind == 'S' and values.dtype.itemsize > dset.dtype.itemsize:
-                    # the input strings can have trailing blanks (nulls)
-                    if np.max(np.char.str_len(values)) > dset.dtype.itemsize:
-                        _raise(f'{name} has strings with more than {dset.dtype.itemsize} characters; '
-                               'use strlen to specify the maximum length.')
+                    dset = self._widen(name, values.dtype)
 
             start = dset.shape[0]
             dset.resize(start + nrow, axis=0)
-            dset[start:] = values
+            values = values.astype(dset.dtype, copy=False) # strings can be shorter
+            nwhole = nrow - nrow % CHUNK
+            for lo in range(0, nwhole, CHUNK):
+                offset = (start + lo,) + (0,) * len(shape)
+                chunks.append((name, offset, self.executor.submit(_compress, values[lo:lo + CHUNK])))
+            if nwhole < nrow:
+                dset[start + nwhole:] = values[nwhole:]
+
+        for name, offset, chunk in chunks:
+            self.group[name].id.write_direct_chunk(offset, chunk.result())
 
         self.buffer, self.nbuffer = [remainder], self.nbuffer - nrow
+
+    def _create(self, name, dtype, chunks):
+        return self.group.create_dataset(name, shape=(0,) + chunks[1:], dtype=dtype, chunks=chunks,
+                                         maxshape=(None,) + chunks[1:], **DATASET_OPTIONS)
+
+    def _widen(self, name, dtype):
+        """Rewrite a column of strings with a larger maximum length."""
+        old = self.group[name]
+        new = self._create(f'{name}.new', dtype, old.chunks)
+        new.resize(old.shape)
+        for start in range(0, len(old), CHUNK):
+            new[start:start + CHUNK] = old[start:start + CHUNK]
+        for key, value in old.attrs.items():
+            new.attrs[key] = value
+        del self.group[name] # the space is reused
+        self.group.move(f'{name}.new', name)
+        return self.group[name]
 
     def close(self):
         if self.nbuffer > 0:
@@ -179,13 +238,13 @@ class CatalogWriter:
         Keywords from :func:`fastspecfit.io.create_output_header`.
     mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
         Fitting mode. Defaults to ``'fastspec'``.
-    strlen : :class:`dict` or None, optional
-        Maximum number of characters in each string column. Only needed if
-        there are more than ``CHUNK`` objects and the longest string might not
-        be in the first ``CHUNK`` rows.
+    units : :class:`dict` or None, optional
+        Units of each column; only needed if they are not in the tables.
+    nthreads : :class:`int`, optional
+        Number of threads used to compress the data. Defaults to 1.
 
     """
-    def __init__(self, outfile, header, mode='fastspec', strlen=None):
+    def __init__(self, outfile, header, mode='fastspec', units=None, nthreads=1):
         self.mode = get_mode(mode)
         self.header = header
         self.nobj = 0
@@ -196,13 +255,14 @@ class CatalogWriter:
         self.outfiles = {suffix: companion_file(outfile, suffix) for suffix in self.mode.companions}
         self.outfiles[''] = str(outfile)
 
+        self.executor = ThreadPoolExecutor(nthreads)
         self.files, self.tables = {}, {}
         try:
             for suffix, filename in self.outfiles.items():
                 self.files[suffix] = h5py.File(f'{filename}.tmp', 'w')
                 for name in (self.mode.hdu,) if suffix else ('METADATA', 'SPECPHOT'):
                     self.tables[suffix, name] = _TableWriter(
-                        self.files[suffix].create_group(name), strlen or {})
+                        self.files[suffix].create_group(name), units or {}, self.executor)
         except Exception:
             self._abort()
             raise
@@ -268,6 +328,7 @@ class CatalogWriter:
             _raise('No objects to write.')
         for table in self.tables.values():
             table.close()
+        self.executor.shutdown()
         for h5file in self.files.values():
             for key, value in self.header.items():
                 h5file.attrs[key] = value
@@ -282,6 +343,7 @@ class CatalogWriter:
             os.replace(f'{filename}.tmp', filename)
 
     def _abort(self):
+        self.executor.shutdown(cancel_futures=True)
         for suffix, h5file in self.files.items():
             h5file.close()
             tmpfile = f'{self.outfiles[suffix]}.tmp'

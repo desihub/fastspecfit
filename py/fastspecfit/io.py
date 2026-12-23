@@ -1648,6 +1648,36 @@ def read_fastspec_table(F, rows=None, columns=None):
     return fastfit
 
 
+def read_units(fastfitfile):
+    """Read the units of the columns of a FITS catalog.
+
+    Parameters
+    ----------
+    fastfitfile : str
+        Full path to the fastspecfit output FITS file.
+
+    Returns
+    -------
+    dict
+        Units of the columns in all the binary tables, using the current
+        column names (see ``LEGACY_LINE_PREFIXES``).
+
+    """
+    units = {}
+    with fitsio.FITS(fastfitfile) as F:
+        for hdu in F:
+            if hdu.get_exttype() != 'BINARY_TBL':
+                continue
+            hdr = hdu.read_header()
+            for ii, col in enumerate(hdu.get_colnames(), start=1):
+                if f'TUNIT{ii}' in hdr:
+                    for old, new in LEGACY_LINE_PREFIXES.items():
+                        if col.startswith(old):
+                            col = new + col[len(old):]
+                    units[col] = hdr[f'TUNIT{ii}'].strip()
+    return units
+
+
 def read_fitmode(fastfitfile):
     """Determine which fitting mode was used to generate a catalog.
 
@@ -1798,7 +1828,7 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
 
     mode = get_mode(mode)
 
-    # Remember to also update mpi._domerge!
+    # Remember to also update mpi._read_header_options!
     primhdr = []
     if specprod:
         primhdr.append(('EXTNAME', 'PRIMARY'))

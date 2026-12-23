@@ -7,6 +7,7 @@ MPI tools.
 """
 import os, time
 import numpy as np
+from collections import deque
 from glob import glob
 from concurrent.futures import ThreadPoolExecutor
 import fitsio
@@ -17,6 +18,10 @@ from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
 from fastspecfit.options import add_fitting_options, add_model_options, format_options
 from fastspecfit.util import SMOOTH_KNOT_SPACING, fsftime, spawn_executor
+
+# surveys and programs which are merged into a single HDF5 file; see merge_groups
+SV_SURVEYS = ('cmx', 'sv1', 'sv2', 'sv3')
+PROGRAMS = ('bright', 'dark', 'other', 'backup')
 
 
 def _get_ntargets_one(args):
@@ -490,13 +495,134 @@ def read_to_merge_one(filename, mode='fastspec'):
     return meta, specphot, fastfit
 
 
-def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
-             mergefile=None, mode='fastspec', nside_main=None, mp=1):
-    """Read and concatenate a set of per-healpix/tile output files into one catalog."""
-    from astropy.table import vstack
+def _read_header_options(filename):
+    """Get the arguments of :func:`fastspecfit.io.create_output_header` from the
+    primary header of a catalog, except for ``specprod``, ``coadd_type``, and
+    ``mode``."""
     from desiutil.depend import getdep, hasdep
-    from fastspecfit.io import write_fastspecfit
     from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
+
+    hdr = fitsio.read_header(filename)
+
+    # sensible defaults
+    deps = {}
+    deps['INPUTZ'] = False
+    deps['INPUTS'] = False
+    deps['CONSAGE'] = False
+    deps['USEQNET'] = True
+    deps['NMONTE'] = 50
+    deps['SEED'] = 1
+    deps['NOSCORR'] = False
+    deps['SMKNOTS'] = SMOOTH_KNOT_SPACING
+    deps['NOPHOTO'] = False
+    deps['BRDLFIT'] = True
+    deps['UFLOOR'] = 0.01
+    deps['SNRBBALM'] = 2.5
+    deps['VDISPNOM'] = VDISP_NOMINAL
+    deps['COSMO'] = None
+    deps['OMEGAM'] = None
+    for key in deps.keys():
+        if key in hdr:
+            deps[key] = hdr[key]
+
+    # bounds are stored as comma-separated strings
+    bounds = {'VDISPBND': VDISP_BOUNDS, 'TAUVBND': TAUV_BOUNDS}
+    for key in bounds.keys():
+        if key in hdr:
+            bounds[key] = tuple(float(val) for val in hdr[key].split(','))
+
+    deps2 = {}
+    deps2['FPHOTO_FILE'] = None
+    deps2['FTEMPLATES_FILE'] = None
+    deps2['EMLINES_FILE'] = None
+    deps2['CONSTRAINTS_FILE'] = None
+    for key in deps2.keys():
+        if hasdep(hdr, key):
+            deps2[key] = getdep(hdr, key)
+
+    return {
+        'fphotofile': deps2['FPHOTO_FILE'], 'template_file': deps2['FTEMPLATES_FILE'],
+        'emlinesfile': deps2['EMLINES_FILE'], 'constraintsfile': deps2['CONSTRAINTS_FILE'],
+        'inputz': deps['INPUTZ'], 'inputseeds': deps['INPUTS'],
+        'nmonte': deps['NMONTE'], 'seed': deps['SEED'],
+        'uncertainty_floor': deps['UFLOOR'],
+        'minsnr_balmer_broad': deps['SNRBBALM'],
+        'vdisp_nominal': deps['VDISPNOM'],
+        'vdisp_bounds': bounds['VDISPBND'], 'tauv_bounds': bounds['TAUVBND'],
+        'ignore_photometry': deps['NOPHOTO'], 'broadlinefit': deps['BRDLFIT'],
+        'constrain_age': deps['CONSAGE'], 'use_quasarnet': deps['USEQNET'],
+        'no_smooth_continuum': deps['NOSCORR'], 'smooth_knot_spacing': deps['SMKNOTS'],
+        'cosmology': deps['COSMO'], 'omega_m': deps['OMEGAM'],
+    }
+
+
+def _read_to_merge_batch(filenames, mode):
+    """Read and concatenate the tables from several output files."""
+    from fastspecfit.hdf5 import concatenate_tables
+
+    tables = zip(*[read_to_merge_one(filename, mode) for filename in filenames])
+    return [None if tables1[0] is None else concatenate_tables(tables1, name)
+            for name, tables1 in zip(('METADATA', 'SPECPHOT', mode.hdu), tables)]
+
+
+def _map_in_order(func, args, mp):
+    """Like ``executor.map`` but with a limited number of results in memory,
+    since the workers can be faster than whatever uses the results."""
+    with spawn_executor(mp) as executor:
+        pending = deque()
+        for args1 in args:
+            pending.append(executor.submit(func, *args1))
+            if len(pending) >= 2 * mp:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+
+
+def _domerge_hdf5(outfiles, mergefile, specprod=None, coadd_type=None,
+                  mode='fastspec', mp=1, nbatch=8):
+    """Merge output files into an HDF5 catalog without holding all of it in
+    memory. There are ``mp`` processes, each of which reads ``nbatch`` files at
+    a time, and ``mp`` threads to compress the merged data."""
+    from fastspecfit.hdf5 import CatalogWriter
+    from fastspecfit.io import create_output_header, read_units
+
+    t0 = time.time()
+    mode = get_mode(mode)
+    nfiles = len(outfiles)
+    log.info(f'Merging {nfiles:,d} files into {mergefile} with {mp} worker(s).')
+
+    header = create_output_header(specprod=specprod, coadd_type=coadd_type, mode=mode,
+                                  **_read_header_options(outfiles[0]))
+
+    args = [(outfiles[ii:ii+nbatch], mode) for ii in range(0, nfiles, nbatch)]
+    if mp > 1:
+        batches = _map_in_order(_read_to_merge_batch, args, mp)
+    else:
+        batches = (_read_to_merge_batch(*args1) for args1 in args)
+
+    nlog = max(len(args) // 10, 1) # report every 10%
+    with CatalogWriter(mergefile, header, mode=mode, units=read_units(outfiles[0]), nthreads=mp) as writer:
+        for ibatch, tables in enumerate(batches, start=1):
+            writer.append(*tables)
+            if ibatch % nlog == 0 and ibatch < len(args):
+                dt = time.time() - t0
+                log.info(f'Merged {writer.nobj:,d} objects ({100.*ibatch/len(args):.0f}% of the files) in '
+                         f'{dt/60.:.1f} min; about {dt*(len(args)-ibatch)/ibatch/60.:.1f} min left.')
+
+    log.info(fsftime('merge_catalogs', time.time()-t0,
+                     context=f'nobj={writer.nobj:,d}, nfiles={nfiles}, file={os.path.basename(mergefile)}'))
+
+
+def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
+             mergefile=None, mode='fastspec', nside=None, mp=1):
+    """Read and concatenate a set of per-healpix/tile output files into one
+    catalog, which is HDF5 or FITS depending on the name of ``mergefile``."""
+    from fastspecfit.hdf5 import is_hdf5
+    from fastspecfit.io import write_fastspecfit
+
+    if is_hdf5(mergefile):
+        return _domerge_hdf5(outfiles, mergefile, specprod=specprod,
+                             coadd_type=coadd_type, mode=mode, mp=mp)
 
     mode = get_mode(mode)
 
@@ -543,66 +669,49 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
         _ctx += f', prefix={outprefix}'
     log.info(fsftime('merge_catalogs', time.time()-t0, context=_ctx))
 
-    hdr = fitsio.read_header(outfiles[0])
+    write_fastspecfit(meta, specphot, fastfit, outfile=mergefile, specprod=specprod,
+                      coadd_type=coadd_type, mode=mode, nside=nside,
+                      **_read_header_options(outfiles[0]))
 
-    # sensible defaults
-    deps = {}
-    deps['INPUTZ'] = False
-    deps['INPUTS'] = False
-    deps['CONSAGE'] = False
-    deps['USEQNET'] = True
-    deps['NMONTE'] = 50
-    deps['SEED'] = 1
-    deps['NOSCORR'] = False
-    deps['SMKNOTS'] = SMOOTH_KNOT_SPACING
-    deps['NOPHOTO'] = False
-    deps['BRDLFIT'] = True
-    deps['UFLOOR'] = 0.01
-    deps['SNRBBALM'] = 2.5
-    deps['VDISPNOM'] = VDISP_NOMINAL
-    deps['COSMO'] = None
-    deps['OMEGAM'] = None
-    for key in deps.keys():
-        if key in hdr:
-            deps[key] = hdr[key]
 
-    # bounds are stored as comma-separated strings
-    bounds = {'VDISPBND': VDISP_BOUNDS, 'TAUVBND': TAUV_BOUNDS}
-    for key in bounds.keys():
-        if key in hdr:
-            bounds[key] = tuple(float(val) for val in hdr[key].split(','))
+def merge_groups(surveys, programs, merge_format='hdf5'):
+    """Decide which surveys and programs to merge together.
 
-    deps2 = {}
-    deps2['FPHOTO_FILE'] = None
-    deps2['FTEMPLATES_FILE'] = None
-    deps2['EMLINES_FILE'] = None
-    deps2['CONSTRAINTS_FILE'] = None
-    for key in deps2.keys():
-        if hasdep(hdr, key):
-            deps2[key] = getdep(hdr, key)
+    In HDF5, all the programs of the (relatively small) SV and special surveys
+    are merged into ``sv`` (which includes ``cmx``) and ``special``, but only if
+    all of them are requested, so that these files are always complete.
+    Otherwise, and in FITS, there is one catalog per survey and program.
 
-    write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=mergefile,
-                      specprod=specprod, coadd_type=coadd_type, mode=mode,
-                      fphotofile=deps2['FPHOTO_FILE'], template_file=deps2['FTEMPLATES_FILE'],
-                      emlinesfile=deps2['EMLINES_FILE'], constraintsfile=deps2['CONSTRAINTS_FILE'],
-                      inputz=deps['INPUTZ'], inputseeds=deps['INPUTS'],
-                      nmonte=deps['NMONTE'], seed=deps['SEED'],
-                      uncertainty_floor=deps['UFLOOR'],
-                      minsnr_balmer_broad=deps['SNRBBALM'],
-                      vdisp_nominal=deps['VDISPNOM'],
-                      vdisp_bounds=bounds['VDISPBND'], tauv_bounds=bounds['TAUVBND'],
-                      ignore_photometry=deps['NOPHOTO'], broadlinefit=deps['BRDLFIT'],
-                      constrain_age=deps['CONSAGE'], use_quasarnet=deps['USEQNET'],
-                      no_smooth_continuum=deps['NOSCORR'], smooth_knot_spacing=deps['SMKNOTS'],
-                      cosmology=deps['COSMO'], omega_m=deps['OMEGAM'],
-                      nside=nside_main)
+    Parameters
+    ----------
+    surveys, programs : :class:`list` of :class:`str`
+        Requested surveys and programs.
+    merge_format : :class:`str`, optional
+        ``'hdf5'`` or ``'fits'``.
+
+    Returns
+    -------
+    :class:`list` of :class:`tuple`
+        Name (e.g., ``'main-dark'``), surveys, and programs of each catalog.
+
+    """
+    surveys, programs = list(surveys), list(programs)
+    groups = []
+    if merge_format == 'hdf5' and set(PROGRAMS) <= set(programs):
+        for name, members in (('sv', SV_SURVEYS), ('special', ('special',))):
+            if set(members) <= set(surveys):
+                groups.append((name, list(members), programs))
+                surveys = [survey for survey in surveys if survey not in members]
+    groups += [(f'{survey}-{program}', [survey], [program])
+               for survey in surveys for program in programs]
+    return groups
 
 
 def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
                       healpix=None, tile=None, night=None, sample=None,
                       mode='fastspec', specprod_dir=None, outdir_data='.',
-                      merge_suffix=None, mergedir=None, overwrite=False, nside_main=None,
-                      mp=1):
+                      merge_suffix=None, mergedir=None, overwrite=False, mp=1,
+                      merge_format='hdf5', nside=1, nthreads=1):
     """Merge per-healpix or per-tile output catalogs into a single catalog.
 
     Runs only on MPI rank 0.
@@ -642,75 +751,54 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
     overwrite : :class:`bool`, optional
         If ``True``, overwrite existing merged output files. Default is
         ``False``.
-    nside_main : :class:`int` or None, optional
-        HEALPix nside for splitting main-survey output by healpixel. Not used
-        for sample-based merges.
     mp : :class:`int`, optional
         Number of multiprocessing workers. Default is 1.
+    merge_format : :class:`str`, optional
+        ``'hdf5'`` (the default; see :mod:`fastspecfit.hdf5`) or ``'fits'``.
+    nside : :class:`int` or None, optional
+        Only used if ``merge_format='fits'``: HEALPix nside for dividing the
+        main-survey dark and bright catalogs, and any tile-based catalog, into
+        multiple files, or 0 or ``None`` to not divide them. Default is 1.
+    nthreads : :class:`int`, optional
+        Number of threads used to find the files; see :func:`findfiles`.
 
     """
-    from copy import copy
+    if merge_format not in ('hdf5', 'fits'):
+        errmsg = f'Unknown merge format {merge_format}; choose hdf5 or fits.'
+        log.critical(errmsg)
+        raise ValueError(errmsg)
 
     mode = get_mode(mode)
     outprefix = mode.prefix
 
     if mergedir is None:
         mergedir = os.path.join(outdir_data, specprod, 'catalogs')
-        if not os.path.isdir(mergedir):
-            os.makedirs(mergedir, exist_ok=True)
+    os.makedirs(mergedir, exist_ok=True)
 
+    # list the catalogs to write: name, arguments of plan, and nside
     if sample is not None:
-        if merge_suffix is None:
-            merge_suffix = 'sample'
-        mergefile = os.path.join(mergedir, f'{outprefix}-{specprod}-{merge_suffix}.fits')
-        if os.path.isfile(mergefile) and not overwrite:
-            log.info(f'Merged output file {mergefile} exists!')
-            return
-
-        _, _, outfiles, _ = plan(specprod=specprod, sample=sample, merge=True,
-                                 mode=mode, specprod_dir=specprod_dir,
-                                 outdir_data=outdir_data, overwrite=overwrite)
-        if len(outfiles) > 0:
-            _domerge(outfiles, mergefile=mergefile, outprefix=outprefix,
-                     specprod=specprod, coadd_type=coadd_type, mode=mode, mp=mp)
-
-    elif coadd_type in ('healpix', 'uniqpix') and sample is None:
+        catalogs = [(merge_suffix or 'sample', {'sample': sample}, None)]
+    elif coadd_type in ('healpix', 'uniqpix'):
         if survey is None or program is None:
             log.warning(f'coadd_type={coadd_type} requires survey and program inputs.')
             return
-        surveys = copy(survey)
-        programs = copy(program)
-        for survey in surveys:
-            for program in programs:
-                mergefile = os.path.join(mergedir, f'{outprefix}-{specprod}-{survey}-{program}.fits')
-                if os.path.isfile(mergefile) and not overwrite:
-                    log.info(f'Merged output file {mergefile} exists!')
-                    continue
-                _, _, outfiles, _ = plan(specprod=specprod, coadd_type=coadd_type,
-                                         survey=survey, program=program, healpix=healpix,
-                                         merge=True, mode=mode, specprod_dir=specprod_dir,
-                                         outdir_data=outdir_data, overwrite=overwrite)
-                if len(outfiles) > 0:
-                    # split main/dark and main/bright by healpixel
-                    use_nside_main = None
-                    if survey == 'main' and program in ('dark', 'bright'):
-                        use_nside_main = nside_main
-
-                    _domerge(outfiles, mergefile=mergefile, outprefix=outprefix, specprod=specprod,
-                             coadd_type=coadd_type, mode=mode,
-                             nside_main=use_nside_main, mp=mp)
+        catalogs = [(name, {'coadd_type': coadd_type, 'survey': surveys, 'program': programs, 'healpix': healpix},
+                     nside if name in ('main-dark', 'main-bright') else None)
+                    for name, surveys, programs in merge_groups(survey, program, merge_format)]
     else:
-        mergefile = os.path.join(mergedir, f'{outprefix}-{specprod}-{coadd_type}.fits')
+        catalogs = [(coadd_type, {'coadd_type': coadd_type, 'tile': tile, 'night': night}, nside)]
+
+    ext = 'h5' if merge_format == 'hdf5' else 'fits'
+    for name, plan_args, nside1 in catalogs:
+        mergefile = os.path.join(mergedir, f'{outprefix}-{specprod}-{name}.{ext}')
         if os.path.isfile(mergefile) and not overwrite:
             log.info(f'Merged output file {mergefile} exists!')
-            return
-        _, _, outfiles, _ = plan(specprod=specprod, coadd_type=coadd_type, tile=tile, night=night,
-                                 merge=True, mode=mode, specprod_dir=specprod_dir,
-                                 outdir_data=outdir_data, overwrite=overwrite)
+            continue
+        _, _, outfiles, _ = plan(specprod=specprod, merge=True, mode=mode, specprod_dir=specprod_dir,
+                                 outdir_data=outdir_data, overwrite=overwrite, nthreads=nthreads, **plan_args)
         if len(outfiles) > 0:
-            _domerge(outfiles, mergefile=mergefile, outprefix=outprefix,
-                     specprod=specprod, coadd_type=coadd_type, mode=mode,
-                     nside_main=nside_main, mp=mp)
+            _domerge(outfiles, mergefile=mergefile, outprefix=outprefix, specprod=specprod,
+                     coadd_type=coadd_type, mode=mode, nside=nside1 or None, mp=mp)
 
 
 # ---------------------------------------------------------------------------
