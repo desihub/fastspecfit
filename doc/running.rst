@@ -39,8 +39,8 @@ described in the :ref:`data model<fastspec datamodel>` pages.
                         [--cosmology {flatLCDM}] [--omega-m OMEGA_M] [--mapdir MAPDIR] [--fphotodir FPHOTODIR] [--fphotofile FPHOTOFILE] [--seed SEED]
                         [--input-seeds INPUT_SEEDS] [--nmonte NMONTE] [--zmin ZMIN] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds MIN MAX] [--tauv-bounds MIN MAX]
                         [--vdisp-nbin VDISP_NBIN] [--no-broadlinefit] [--ignore-photometry] [--ignore-quasarnet] [--constrain-age] [--no-smooth-continuum]
-                        [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR] [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--debug-plots]
-                        [--verbose]
+                        [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR] [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--write-models]
+                        [--debug-plots] [--verbose]
                         redrockfiles [redrockfiles ...]
 
         options:
@@ -123,6 +123,9 @@ described in the :ref:`data model<fastspec datamodel>` pages.
           --minsnr-balmer-broad MINSNR_BALMER_BROAD
                                 Minimum broad Balmer S/N to force broad+narrow-line model. (default: 2.5)
 
+        Output:
+          --write-models        Write the best-fitting model spectra to a MODELS extension. (default: False)
+
         Debugging:
           --debug-plots         Generate a variety of debugging plots (written to $PWD). (default: False)
           --verbose             Be verbose (for debugging purposes). (default: False)
@@ -174,6 +177,10 @@ See the :ref:`fastspec data model<fastspec datamodel>` for a full description
 of the output file. Visualize the results using ``fastqa``::
 
   fastqa ./fastspec-example.fits --outdir ./
+
+``fastqa`` gets the templates, line list, cosmology, and other non-default
+fitting options from the header of the catalog; command-line options, if any, take
+precedence.
 
 .. dropdown:: Click to view the logging output.
 
@@ -388,46 +395,45 @@ description of the output file.
 Plotting the Best-Fit Model
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``MODELS`` extension stores the best-fit spectral components, making it
-straightforward to generate custom figures:
+The best-fitting model spectra can be built from the catalog, making it
+straightforward to generate custom figures (see :ref:`Model Spectra<model
+spectra>`):
 
 .. code-block:: python
 
-  import numpy as np
-  import fitsio
-  from astropy.table import Table
+  import os
   import matplotlib.pyplot as plt
 
   from desiutil.dust import dust_transmission
   from desispec.io import read_spectra
   from desispec.coaddition import coadd_cameras
 
-  specfile = '$DESI_SPECTRO_REDUX/iron/healpix/sv1/bright/71/7108/coadd-sv1-bright-7108.fits'
+  from fastspecfit.io import read_fastspecfit
+  from fastspecfit.models import build_models
+
+  specfile = os.path.expandvars('$DESI_SPECTRO_REDUX/loa/healpix/sv1/bright/71/7108/coadd-sv1-bright-7108.fits')
   fastfile = 'fastspec-example.fits'
 
-  meta = Table(fitsio.read(fastfile, 'METADATA'))
-  fast = Table(fitsio.read(fastfile, 'FASTSPEC'))
+  cat = read_fastspecfit(fastfile)
+  spec = read_spectra(specfile).select(targets=cat.meta['TARGETID'])
+  models = build_models(cat, coadd=spec) # at the DESI resolution
 
-  models, hdr = fitsio.read(fastfile, 'MODELS', header=True)
-  modelwave = hdr['CRVAL1'] + np.arange(hdr['NAXIS1']) * hdr['CDELT1']
-
-  spec = read_spectra(specfile).select(targets=meta['TARGETID'])
   coadd_spec = coadd_cameras(spec)
   bands = coadd_spec.bands[0]
 
-  mw_transmission_spec = dust_transmission(coadd_spec.wave[bands], meta['EBV'])
+  mw_transmission_spec = dust_transmission(coadd_spec.wave[bands], cat.meta['EBV'])
 
   fig, (ax1, ax2) = plt.subplots(2, 1, sharex=True)
   ax1.plot(coadd_spec.wave[bands], coadd_spec.flux[bands].flatten() / mw_transmission_spec,
            color='gray', alpha=0.7, label='Data')
-  ax1.plot(modelwave, models[0, 0, :], label='Stellar Continuum Model', ls='-', color='blue')
-  ax1.plot(modelwave, models[0, 1, :], label='Smooth Continuum Correction', ls='--', color='k')
+  ax1.plot(models.wave, models.continuum, label='Stellar Continuum Model', ls='-', color='blue')
+  ax1.plot(models.wave, models.smooth, label='Smooth Continuum Correction', ls='--', color='k')
   ax1.set_ylim(-2.5, 7.5)
   ax1.legend(fontsize=8, loc='upper right')
 
   ax2.plot(coadd_spec.wave[bands], coadd_spec.flux[bands].flatten() / mw_transmission_spec,
            color='gray', alpha=0.7, label='Data')
-  ax2.plot(modelwave, np.sum(models, axis=1).flatten(), label='Final Model', ls='-', color='red')
+  ax2.plot(models.wave, models.total, label='Final Model', ls='-', color='red')
   ax2.legend(fontsize=8, loc='upper left')
   ax2.set_xlabel(r'Observed-frame Wavelength ($\AA$)')
 

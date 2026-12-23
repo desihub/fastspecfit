@@ -19,7 +19,7 @@ NONDEFAULT = {
     'tauv_bounds': [0., 0.], 'vdisp_nbin': 8, 'broadlinefit': False,
     'ignore_photometry': True, 'use_quasarnet': False, 'constrain_age': True,
     'no_smooth_continuum': True, 'smooth_knot_spacing': 300.,
-    'uncertainty_floor': 0., 'minsnr_balmer_broad': 0.,
+    'uncertainty_floor': 0., 'minsnr_balmer_broad': 0., 'write_models': True,
 }
 
 
@@ -78,3 +78,86 @@ def test_check_fitting_options(kwargs):
         setattr(args, key, val)
     with pytest.raises(ValueError):
         check_fitting_options(args)
+
+
+def _infer(header, **kwargs):
+    """Infer the options from a header; by default none are specified."""
+    from fastspecfit.options import infer_model_options
+    names = ('templates', 'templateversion', 'imf', 'emlinesfile', 'constraintsfile',
+             'fphotofile', 'cosmology', 'omega_m')
+    args = argparse.Namespace(**{**dict.fromkeys(names), **kwargs})
+    infer_model_options(args, header)
+    return args
+
+
+def _header(**kwargs):
+    from desiutil.depend import setdep
+    header = {'FITMODE': 'fastspec'}
+    for key, val in kwargs.items():
+        if key.endswith('_FILE'):
+            setdep(header, key, val)
+        else:
+            header[key] = val
+    return header
+
+
+@pytest.fixture
+def fake_templates(tmp_path, monkeypatch):
+    for version, imf in (('2.2.0', 'chabrier'), ('9.9.9', 'chabrier'), ('9.9.9', 'salpeter')):
+        (tmp_path / version).mkdir(exist_ok=True)
+        (tmp_path / version / f'ftemplates-{imf}-{version}.fits').touch()
+    monkeypatch.setenv('FTEMPLATES_DIR', str(tmp_path))
+    return tmp_path
+
+
+def test_infer_templates(fake_templates, monkeypatch):
+    """Command-line options, then the header, then the defaults."""
+    header = _header(FTEMPLATES_FILE='ftemplates-salpeter-9.9.9.fits')
+    assert _infer(header).templates == str(fake_templates / '9.9.9/ftemplates-salpeter-9.9.9.fits')
+    assert _infer(header, imf='chabrier').templates.endswith('9.9.9/ftemplates-chabrier-9.9.9.fits')
+    assert _infer(header, templates='mine.fits').templates == 'mine.fits'
+    assert _infer(_header()).templates.endswith('ftemplates-chabrier-2.2.0.fits')
+
+    # never silently use different templates
+    with pytest.raises(FileNotFoundError, match='--templates'):
+        _infer(header, templateversion='2.2.0') # no salpeter
+    with pytest.raises(FileNotFoundError, match='--templates'):
+        _infer(_header(FTEMPLATES_FILE='custom.fits'))
+    monkeypatch.delenv('FTEMPLATES_DIR')
+    with pytest.raises(FileNotFoundError, match='--templates'):
+        _infer(header)
+
+
+def test_infer_datafiles(tmp_path):
+    """Custom files are read from their original location, and those which are
+    part of fastspecfit from this installation if they are missing or old."""
+    from importlib import resources
+    installed = str(resources.files('fastspecfit').joinpath('data/emlines.ecsv'))
+    custom = tmp_path / 'emlines.ecsv'
+    custom.touch()
+    assert _infer(_header(EMLINES_FILE=str(custom)), templates='x').emlinesfile == str(custom)
+    assert _infer(_header(EMLINES_FILE=str(custom)), templates='x', emlinesfile='y').emlinesfile == 'y'
+    assert _infer(_header(), templates='x').emlinesfile is None
+
+    with pytest.raises(FileNotFoundError, match='--emlinesfile'):
+        _infer(_header(EMLINES_FILE=str(tmp_path / 'missing.ecsv')), templates='x')
+
+    original = tmp_path / 'fastspecfit' / 'data' / 'emlines.ecsv'
+    header = _header(EMLINES_FILE=str(original))
+    assert _infer(header, templates='x').emlinesfile == installed
+    original.parent.mkdir(parents=True)
+    original.touch()
+    assert _infer(header, templates='x').emlinesfile == str(original)
+    del header['FITMODE'] # before version 4.0.0
+    assert _infer(header, templates='x').emlinesfile == installed
+
+
+def test_infer_cosmology():
+    args = _infer(_header(COSMO='DESI'), templates='x')
+    assert (args.cosmology, args.omega_m) == (None, 0.3)
+    header = _header(COSMO='flatLCDM', OMEGAM=0.25)
+    args = _infer(header, templates='x')
+    assert (args.cosmology, args.omega_m) == ('flatLCDM', 0.25)
+    assert _infer(header, templates='x', omega_m=0.4).omega_m == 0.4
+    args = _infer(_header(), templates='x', cosmology='flatLCDM')
+    assert (args.cosmology, args.omega_m) == ('flatLCDM', 0.3)

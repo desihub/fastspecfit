@@ -337,6 +337,83 @@ def test_qa_stackfit(stackfit_output, filenames, templates, outdir):
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+@pytest.mark.parametrize('zcat', [None, 1e-4])
+def test_qa_header_options(fastspec_nondefault_output, filenames, templates, outdir, monkeypatch, zcat):
+    """fastqa gets the non-default fitting options from the header, and keeps
+    the objects which are below the default minimum redshift."""
+    import fastspecfit.io as io
+    from fastspecfit.qa import fastqa
+    from fastspecfit.singlecopy import sc_data
+
+    if zcat is not None:
+        read_fastspecfit = io.read_fastspecfit
+
+        def _read(*args, **kwargs):
+            cat = read_fastspecfit(*args, **kwargs)
+            cat.meta['Z'] = zcat
+            return cat
+
+        monkeypatch.setattr(io, 'read_fastspecfit', _read)
+
+    # stop before reading the spectra
+    kwargs = {}
+
+    def _gather_metadata(self, **kw):
+        kwargs.update(kw)
+        raise FileNotFoundError
+
+    monkeypatch.setattr(io.DESISpectra, 'gather_metadata', _gather_metadata)
+    with pytest.raises(SystemExit):
+        fastqa(args=[fastspec_nondefault_output, '--redrockfiles', str(filenames['redrockfile']),
+                     '--mapdir', str(filenames['mapdir']), '--fphotodir', str(filenames['fphotodir']),
+                     '--templates', templates, '--outdir', str(outdir / 'qa_nondefault'), '--overwrite'])
+
+    assert sc_data.cosmology.omega_m == 0.25
+    assert sc_data.templates.vdisp_nominal == 220.
+    assert kwargs['use_quasarnet'] is False
+    assert kwargs['zmin'] == 1e-3 if zcat is None else kwargs['zmin'] < zcat
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_smooth_continuum_columns(fastspec_output, fastspec_smooth_output, stackfit_output):
+    """The width of the columns depends on the knot spacing and wavelengths."""
+    import fitsio
+    for outfile, nknots in ((fastspec_output, {'B': 4, 'R': 3, 'Z': 4}),
+                            (fastspec_smooth_output, {'B': 5, 'R': 5, 'Z': 6}),
+                            (stackfit_output, {'BRZ': None})):
+        data = fitsio.read(outfile, 'FASTSPEC')
+        for cam, nknot in nknots.items():
+            knots, coeff = data[f'SMOOTHKNOTS_{cam}'], data[f'SMOOTHCOEFF_{cam}']
+            assert coeff.shape[1] == knots.shape[1] + 2
+            if nknot is not None:
+                assert knots.shape[1] == nknot
+            ndof = data[f'DELTA_SMOOTHNDOF_{cam}'][0]
+            assert ndof >= 4
+            assert np.count_nonzero(knots[0]) == ndof - 2
+            assert np.all(np.diff(knots[0][:ndof - 2]) > 0.)
+            assert np.all(coeff[0][ndof:] == 0.)
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_write_models(fastspec_output, stackfit_output):
+    """The MODELS extension is optional, and off by default."""
+    import fitsio
+    from fastspecfit.io import read_fastspecfit
+    assert 'MODELS' in fitsio.FITS(fastspec_output)
+    assert 'MODELS' not in fitsio.FITS(stackfit_output)
+    assert read_fastspecfit(stackfit_output, read_models=True).models is None
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_cosmology_header(fastspec_output, fastspec_nondefault_output):
+    import fitsio
+    hdr = fitsio.read_header(fastspec_output)
+    assert hdr['COSMO'] == 'DESI' and 'OMEGAM' not in hdr
+    hdr = fitsio.read_header(fastspec_nondefault_output)
+    assert hdr['COSMO'] == 'flatLCDM' and hdr['OMEGAM'] == 0.25
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_read_fastspecfit(fastspec_output, fastphot_output):
     """The catalog object, and chi2 statistics which agree with the reduced chi2."""
     from fastspecfit.io import read_fastspecfit

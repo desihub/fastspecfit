@@ -8,10 +8,11 @@ import numpy as np
 
 from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
-from fastspecfit.options import add_model_options
+from fastspecfit.options import add_model_options, infer_model_options
 from fastspecfit.singlecopy import sc_data
 from fastspecfit.util import MPPool, SMOOTH_KNOT_SPACING
 from fastspecfit.cosmo import build_cosmology
+from fastspecfit.templates import VDISP_NOMINAL
 
 # Sticky per-process flag: once the Legacy Survey viewer is found
 # unreachable, stop retrying it for every subsequent object in this process
@@ -1982,7 +1983,9 @@ def parse(options=None):
         production directory name under --redux_dir, when it differs from the SPECPROD recorded in the fastspecfit
         output file (e.g., a relocated or "mini" production tree).""")
 
+    # By default, use the same model as the fitting; see infer_model_options.
     add_model_options(parser)
+    parser.set_defaults(templateversion=None, imf=None, omega_m=None)
 
     plot_group = parser.add_argument_group('Plot options')
     plot_group.add_argument('--emline-snrmin', type=float, default=0.0, help='Minimum emission-line S/N to be displayed.')
@@ -2059,7 +2062,6 @@ def fastqa(args=None, comm=None):
         MPI communicator for parallel execution.
 
     """
-    import fitsio
     from astropy.table import Table
     from fastspecfit.io import (DESISpectra, get_qa_filename,
                                 read_fastspecfit, select)
@@ -2160,8 +2162,14 @@ def fastqa(args=None, comm=None):
 
     log.info(f'Building QA for {len(metadata)} objects.')
 
+    # Unless specified, get the templates, cosmology, etc., from the header.
+    hdr = catalog.header
+    try:
+        infer_model_options(args, hdr)
+    except FileNotFoundError:
+        sys.exit(1) # exit without a traceback
+
     # check for various header cards
-    hdr = fitsio.read_header(args.fastfitfile[0])
     inputz = False
     no_smooth_continuum = False
     ignore_photometry = False
@@ -2178,6 +2186,8 @@ def fastqa(args=None, comm=None):
             log.info(f'Using the legacy smooth-continuum algorithm (window, step)={smooth_legacy}.')
 
     uncertainty_floor = hdr['UFLOOR'] if 'UFLOOR' in hdr else 0.01
+    vdisp_nominal = hdr['VDISPNOM'] if 'VDISPNOM' in hdr else VDISP_NOMINAL
+    use_quasarnet = bool(hdr['USEQNET']) if 'USEQNET' in hdr else True
 
     if 'INPUTZ' in hdr and hdr['INPUTZ']:
         inputz = True
@@ -2199,6 +2209,7 @@ def fastqa(args=None, comm=None):
         'log_verbose':       False,
         'mapdir':            args.mapdir,
         'cosmology':         build_cosmology(args.cosmology, args),
+        'vdisp_nominal':     vdisp_nominal,
     }
 
     sc_data.initialize(**init_sc_args)
@@ -2244,8 +2255,11 @@ def fastqa(args=None, comm=None):
                 input_redshifts = None
 
             try:
+                # do not drop any objects (e.g., if they were fit using --zmin)
+                zmin = min(1e-3, np.min(metadata['Z'][indx]) - 1e-6)
                 Spec.gather_metadata(redrockfiles=[redrockfile, ], targetids=targetids,
-                                     input_redshifts=input_redshifts,
+                                     input_redshifts=input_redshifts, zmin=zmin,
+                                     use_quasarnet=use_quasarnet,
                                      redrockfile_prefix=args.redrockfile_prefix,
                                      specfile_prefix=args.specfile_prefix,
                                      qnfile_prefix=args.qnfile_prefix)

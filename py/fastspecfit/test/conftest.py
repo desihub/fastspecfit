@@ -111,7 +111,22 @@ def fastspec_output(filenames, templates):
     cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
-           f'--specprod {filenames["specprod"]} --templates {templates}')
+           f'--specprod {filenames["specprod"]} --templates {templates} --write-models')
+    fastspec(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
+def fastspec_nondefault_output(filenames, templates, outdir):
+    """fastspec with non-default options which fastqa and build_models must
+    get from the header."""
+    from fastspecfit.fastspecfit import fastspec, parse
+    outfile = os.path.join(outdir, 'fastspec-nondefault.fits')
+    cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
+           f'--redux_dir {filenames["redux_dir"]} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates} --write-models '
+           f'--nmonte 0 --cosmology flatLCDM --omega-m 0.25 --vdisp-nominal 220 --ignore-quasarnet')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 
@@ -174,7 +189,7 @@ def fastspec_smooth_output(filenames, templates, outdir):
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--specprod {filenames["specprod"]} --templates {templates} '
-           f'--smooth-knot-spacing 500')
+           f'--smooth-knot-spacing 500 --write-models')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 

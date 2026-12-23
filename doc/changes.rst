@@ -8,6 +8,15 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.0.0 (unreleased)
 ------------------
 
+* Store the smooth continuum and make the ``MODELS`` extension optional
+  [`PR #325`_]:
+
+  * New ``SMOOTHKNOTS_{B,R,Z}`` and ``SMOOTHCOEFF_{B,R,Z}`` columns.
+  * New function ``fastspecfit.models.build_models`` to build the best-fitting
+    model spectra from a catalog; only write ``MODELS`` with ``--write-models``.
+  * ``fastqa`` gets the templates, cosmology, and other non-default fitting
+    options from the catalog header; record the cosmology in the header.
+
 * Generalize the fitting modes in preparation for new ones [`PR #323`_]:
 
   * ``read_fastspecfit`` returns an object instead of a tuple.
@@ -42,6 +51,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #320`: https://github.com/desihub/fastspecfit/pull/320
 .. _`PR #322`: https://github.com/desihub/fastspecfit/pull/322
 .. _`PR #323`: https://github.com/desihub/fastspecfit/pull/323
+.. _`PR #325`: https://github.com/desihub/fastspecfit/pull/325
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)

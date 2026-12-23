@@ -219,6 +219,43 @@ class TestStellarContinuumChi2:
         assert stats['NFREE_CONT'] == nfree
 
 
+# ── eval_smooth_continuum ─────────────────────────────────────────────────────
+
+class TestEvalSmoothContinuum:
+
+    @pytest.mark.parametrize('nknot', [2, 3, 4, 12])
+    def test_matches_scipy(self, nknot):
+        """The in-house spline agrees with scipy, with or without padding."""
+        from scipy.interpolate import BSpline
+        from fastspecfit.continuum import eval_smooth_continuum
+        rng = np.random.default_rng(nknot)
+        wave = np.arange(3600., 5800., 0.8)
+        knots = np.hstack((3650., np.sort(rng.uniform(3700., 5700., nknot - 2)), 5750.))
+        coeff = rng.normal(size=nknot + 2)
+        t = np.hstack((np.repeat(knots[0], 3), knots, np.repeat(knots[-1], 3)))
+        expected = BSpline(t, coeff, 3)(np.clip(wave, knots[0], knots[-1]))
+
+        result = eval_smooth_continuum(wave, knots, coeff)
+        assert np.allclose(result, expected, rtol=0., atol=1e-12)
+        # constant beyond the knots
+        assert np.allclose(result[wave <= knots[0]], coeff[0])
+        assert np.allclose(result[wave >= knots[-1]], coeff[-1])
+
+        padded = eval_smooth_continuum(wave, np.pad(knots, (0, 3)), np.pad(coeff, (0, 3)))
+        assert np.array_equal(padded, result)
+
+    def test_no_knots(self):
+        from fastspecfit.continuum import eval_smooth_continuum
+        wave = np.arange(3600., 3700.)
+        assert np.all(eval_smooth_continuum(wave, np.zeros(4), np.zeros(6)) == 0.)
+
+    def test_n_smooth_knots(self):
+        from fastspecfit.continuum import n_smooth_knots
+        assert n_smooth_knots(3600., 5800., 800.) == 4
+        assert n_smooth_knots(3600., 5800., 100.) == 23
+        assert n_smooth_knots(3600., 3700., 800.) == 2 # both ends
+
+
 # ── smooth_continuum ──────────────────────────────────────────────────────────
 
 class TestSmoothContinuum:
@@ -322,6 +359,21 @@ class TestSmoothContinuum:
         assert stats['dchi2'].shape == (1, ) and stats['ndof'].shape == (1, )
         assert stats['ndof'][0] >= 4 # cubic
         assert stats['dchi2'][0] > stats['ndof'][0]
+
+    def test_knots_and_coefficients(self, flat_spectrum):
+        """The knots and coefficients of each camera reproduce the model."""
+        from fastspecfit.continuum import ContinuumTools, eval_smooth_continuum
+        wave, flux, ivar, linemask, _ = flat_spectrum
+        n = len(wave)
+        camerapix = np.array([[0, n // 2], [n // 2, n]])
+        mask = linemask.copy()
+        mask[n // 2:] = True # second camera is fully masked
+        result, stats = ContinuumTools.smooth_continuum(wave, flux, ivar, mask,
+                                                        camerapix, return_stats=True)
+        for (ss, ee), knots, coeff, ndof in zip(camerapix, stats['knots'], stats['coeff'], stats['ndof']):
+            assert len(coeff) == ndof and len(knots) == max(ndof - 2, 0)
+            assert np.array_equal(eval_smooth_continuum(wave[ss:ee], knots, coeff), result[ss:ee])
+        assert stats['ndof'][0] > 0 and stats['ndof'][1] == 0
 
     def test_stats_of_masked_cameras_are_zero(self, flat_spectrum):
         """A camera without data or without unmasked pixels has no smooth

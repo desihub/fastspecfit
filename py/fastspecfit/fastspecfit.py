@@ -275,6 +275,7 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
 
     """
     from astropy.table import vstack
+    from fastspecfit.continuum import n_smooth_knots
     from fastspecfit.io import (DESISpectra, get_output_dtype, create_output_meta,
                                 create_output_table, write_fastspecfit)
 
@@ -388,12 +389,19 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
 
         ntargets = len(meta)
         ncoeff = sc_data.templates.ntemplates
-        cameras = data[0]['cameras'] if mode.fit_spectra else None
+        cameras, nsmoothknots = None, None
+        if mode.fit_spectra:
+            cameras = data[0]['cameras']
+            # stacked spectra can have different wavelength ranges
+            nsmoothknots = [max(n_smooth_knots(wave[0], wave[-1], args.smooth_knot_spacing)
+                                for onedata in data
+                                for cam, wave in zip(onedata['cameras'], onedata['wave0'])
+                                if cam == camera) for camera in cameras]
 
         fastfit_dtype, fastfit_units = get_output_dtype(
             Spec.specprod, phot=sc_data.photometry,
             linetable=sc_data.emlines.table, ncoeff=ncoeff,
-            cameras=cameras, mode=mode)
+            cameras=cameras, mode=mode, nsmoothknots=nsmoothknots)
 
         specphot_dtype, specphot_units = get_output_dtype(
             Spec.specprod, phot=sc_data.photometry,
@@ -482,12 +490,11 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
         meta = create_output_meta(vstack(out[0]), phot=sc_data.photometry, mode=mode)
         specphot = create_output_table(out[1], meta, specphot_units, mode=mode)
 
+        fastfit, modelspectra = None, None
         if mode.fit_spectra:
             fastfit = create_output_table(out[2], meta, fastfit_units, mode=mode)
-            modelspectra = vstack(out[3], join_type='exact', metadata_conflicts='error')
-        else:
-            fastfit = None
-            modelspectra = None
+            if args.write_models:
+                modelspectra = vstack(out[3], join_type='exact', metadata_conflicts='error')
 
         if comm is None and _own_pool:
             mp_pool.close()
@@ -515,7 +522,8 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             broadlinefit=args.broadlinefit, constrain_age=args.constrain_age,
             use_quasarnet=args.use_quasarnet,
             no_smooth_continuum=args.no_smooth_continuum,
-            smooth_knot_spacing=args.smooth_knot_spacing)
+            smooth_knot_spacing=args.smooth_knot_spacing,
+            cosmology=args.cosmology, omega_m=args.omega_m)
 
         return 0
 

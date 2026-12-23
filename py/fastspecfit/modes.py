@@ -32,8 +32,9 @@ class FitMode:
         ``None`` if all the results are in the ``SPECPHOT`` HDU.
     components : :class:`tuple` of :class:`str`
         Continuum components which the mode fits. Each one adds a block of
-        columns to the ``SPECPHOT`` HDU; see
-        :func:`fastspecfit.io.get_output_dtype`.
+        columns to the ``SPECPHOT`` HDU (see
+        :func:`fastspecfit.io.get_output_dtype`) and needs a function to rebuild
+        it from those columns (see :data:`fastspecfit.models.CONTINUUM_MODELS`).
     fit_spectra : :class:`bool`
         ``True`` if the mode fits spectra, not just broadband photometry.
     stacked : :class:`bool`
