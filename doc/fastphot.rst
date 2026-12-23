@@ -49,11 +49,12 @@ Required Header Keywords
 
     .. rst-class:: keywords
 
-    ======== ================ ==== ==============================================
+    ======== ================ ==== ==============================================================================
     KEY      Example Value    Type Comment
-    ======== ================ ==== ==============================================
+    ======== ================ ==== ==============================================================================
     SPECPROD iron             str  Spectroscopic production name
     COADDTYP healpix          str  Type of spectral coadd (healpix,cumulative,pernight,perexp)
+    FITMODE  fastphot         str  Fitting mode (fastspec|fastphot|stackfit); not present before version 4.0.0.
     INPUTZ   F                bool Input redshifts provided.
     INPUTS   F                bool Input seeds provided.
     CONSAGE  F                bool Stellar population synthesis ages constrained by redshift.
@@ -62,7 +63,7 @@ Required Header Keywords
     SEED     1                int  Random seed used for Monte Carlo realizations.
     CHECKSUM UKXHaIWHUIWHaIWH str  HDU checksum updated 2022-08-02T00:24:13
     DATASUM  0                str  data unit checksum updated 2022-08-02T00:24:13
-    ======== ================ ==== ==============================================
+    ======== ================ ==== ==============================================================================
 
 Empty HDU.
 
@@ -213,12 +214,10 @@ Name                          Type         Units                         Descrip
                    EXPID [3]_        int32                               Exposure ID number.
                          SEED        int64                               Random seed used for Monte Carlo realizations.
                         COEFF   float32[5]  1e-17 erg / (Angstrom cm2 s) Stellar continuum coefficients.
-                        RCHI2      float32                               Reduced chi-squared of the full-spectrophotometric fit.
-                   RCHI2_LINE      float32                               Reduced chi-squared of the emission-line model fit.
-                   RCHI2_CONT      float32                               Reduced chi-squared of the fit to the stellar continuum.
-                   RCHI2_PHOT      float32                               Reduced chi-squared of the fit to the broadband photometry.
+               CHI2_PHOT [7]_      float64                               Chi-squared of the stellar continuum fit to the broadband photometry.
+                   NDATA_PHOT        int32                               Number of bandpasses used to compute CHI2_PHOT.
+                   NFREE_CONT        int32                               Number of free parameters of the stellar continuum fit.
                         VDISP      float32                        km / s Stellar velocity dispersion.
-                   VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP.
                          TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
                     TAUV_IVAR      float32                               Inverse variance of TAUV.
                           AGE      float32                           Gyr Light-weighted age (at rest-frame 5500 Angstrom).
@@ -229,17 +228,8 @@ Name                          Type         Units                         Descrip
                 LOGMSTAR_IVAR      float32                     1 / Msun2 Inverse variance of LOGMSTAR.
                           SFR      float32                     Msun / yr Star formation rate averaged over the most recent 100 Myr (h=1.0, Chabrier+2003 initial mass function).
                      SFR_IVAR      float32                   yr2 / Msun2 Inverse variance of SFR.
-                       DN4000      float32                               Narrow 4000-A break index (from Balogh et al. 1999) measured from the emission-line subtracted spectrum.
-                   DN4000_OBS      float32                               Narrow 4000-A break index measured from the observed spectrum.
-                  DN4000_IVAR      float32                               Inverse variance of DN4000_OBS and of DN4000.
                  DN4000_MODEL      float32                               Narrow 4000-A break index measured from the best-fitting continuum model.
             DN4000_MODEL_IVAR      float32                               Inverse variance of DN4000_MODEL.
-                 FLUX_SYNTH_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the observed spectrum.
-                 FLUX_SYNTH_R      float32                          nmgy Like FLUX_SYNTH_G but for the *r*-band.
-                 FLUX_SYNTH_Z      float32                          nmgy Like FLUX_SYNTH_G but for the *z*-band.
-       FLUX_SYNTH_SPECMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the best-fitting spectroscopic model.
-       FLUX_SYNTH_SPECMODEL_R      float32                          nmgy Like FLUX_SYNTH_SPECMODEL_G but in the *r*-band.
-       FLUX_SYNTH_SPECMODEL_Z      float32                          nmgy Like FLUX_SYNTH_SPECMODEL_G but in the *z*-band.
        FLUX_SYNTH_PHOTMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the best-fitting photometric continuum model.
        FLUX_SYNTH_PHOTMODEL_R      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *r*-band.
        FLUX_SYNTH_PHOTMODEL_Z      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *z*-band.
@@ -355,8 +345,17 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
        (16th to 84th percentile) of the realizations, which is insensitive to a
        few outliers. The standard deviation is used instead if more than about
        16% of the realizations are exactly at a bound, and always for TAUV, AGE, and
-       SFR, which can pile up near a lower limit. The exceptions are DN4000_IVAR and
+       SFR, which can pile up near a lower limit. The exceptions are
        the ``ABSMAG*_IVAR_*`` columns (other than ``ABSMAG*_SYNTH_IVAR_*``), which
        are propagated from the measurement uncertainties. In catalogs generated
        with ``FastSpecFit`` versions earlier than ``4.0.0``, all the Monte Carlo
        uncertainties are based on the standard deviation.
+
+.. [7] The statistics are zero if there is no fit. NFREE_CONT includes every
+       template, even those with a coefficient of zero, and tau(V) if it is
+       fitted, but not the velocity dispersion, which is fixed in the final fit.
+
+       These columns replace the RCHI2_PHOT column in catalogs generated with
+       ``FastSpecFit`` versions earlier than ``4.0.0``, which can be computed using
+       CHI2_PHOT / (NDATA_PHOT - NFREE_CONT), or CHI2_PHOT / NDATA_PHOT if there are
+       not more bandpasses than free parameters.

@@ -33,23 +33,27 @@ described in the :ref:`data model<fastspec datamodel>` pages.
     .. code-block:: bash
 
         fastspec --help
-        usage: fastspec [-h] -o OUTFILE [--mp MP] [-n NTARGETS] [--firsttarget FIRSTTARGET] [--targetids TARGETIDS] [--input-redshifts INPUT_REDSHIFTS] [--input-seeds INPUT_SEEDS]
-                        [--seed SEED] [--nmonte NMONTE] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds VDISP_BOUNDS VDISP_BOUNDS] [--zmin ZMIN] [--no-broadlinefit]
-                        [--ignore-photometry] [--ignore-quasarnet] [--constrain-age] [--no-smooth-continuum] [--imf IMF] [--templateversion TEMPLATEVERSION] [--templates TEMPLATES]
-                        [--redrockfile-prefix REDROCKFILE_PREFIX] [--specfile-prefix SPECFILE_PREFIX] [--qnfile-prefix QNFILE_PREFIX] [--mapdir MAPDIR] [--fphotodir FPHOTODIR]
-                        [--fphotofile FPHOTOFILE] [--emlinesfile EMLINESFILE] [--redux_dir REDUX_DIR] [--specproddir SPECPRODDIR] [--uncertainty-floor UNCERTAINTY_FLOOR]
-                        [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--debug-plots] [--verbose]
+        usage: fastspec [-h] -o OUTFILE [--mp MP] [-n NTARGETS] [--firsttarget FIRSTTARGET] [--targetids TARGETIDS] [--input-redshifts INPUT_REDSHIFTS] [--redux_dir REDUX_DIR]
+                        [--specprod SPECPROD] [--redrockfile-prefix REDROCKFILE_PREFIX] [--specfile-prefix SPECFILE_PREFIX] [--qnfile-prefix QNFILE_PREFIX]
+                        [--templates TEMPLATES] [--templateversion TEMPLATEVERSION] [--imf IMF] [--emlinesfile EMLINESFILE] [--constraintsfile CONSTRAINTSFILE]
+                        [--cosmology {flatLCDM}] [--omega-m OMEGA_M] [--mapdir MAPDIR] [--fphotodir FPHOTODIR] [--fphotofile FPHOTOFILE] [--seed SEED]
+                        [--input-seeds INPUT_SEEDS] [--nmonte NMONTE] [--zmin ZMIN] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds MIN MAX] [--tauv-bounds MIN MAX]
+                        [--vdisp-nbin VDISP_NBIN] [--no-broadlinefit] [--ignore-photometry] [--ignore-quasarnet] [--constrain-age] [--no-smooth-continuum]
+                        [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR] [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--debug-plots]
+                        [--verbose]
                         redrockfiles [redrockfiles ...]
-
-        positional arguments:
-          redrockfiles          Full path to input redrock file(s).
 
         options:
           -h, --help            show this help message and exit
-          -o OUTFILE, --outfile OUTFILE
-                                Full path to output filename (required). (default: None)
+
+        I/O and parallelism:
+          redrockfiles          Full path to input redrock file(s).
+          -o, --outfile OUTFILE
+                                Full path to output filename (required).
           --mp MP               Number of multiprocessing threads per MPI rank. (default: 1)
-          -n NTARGETS, --ntargets NTARGETS
+
+        Target selection:
+          -n, --ntargets NTARGETS
                                 Number of targets to process in each file. (default: None)
           --firsttarget FIRSTTARGET
                                 Index of first object to to process in each file, zero-indexed. (default: 0)
@@ -57,47 +61,69 @@ described in the :ref:`data model<fastspec datamodel>` pages.
                                 Comma-separated list of TARGETIDs to process. (default: None)
           --input-redshifts INPUT_REDSHIFTS
                                 Comma-separated list of input redshifts corresponding to the (required) --targetids input. (default: None)
-          --input-seeds INPUT_SEEDS
-                                Comma-separated list of input random-number seeds corresponding to the (required) --targetids input. (default: None)
-          --seed SEED           Random seed for Monte Carlo reproducibility; ignored if --input-seeds is passed. (default: 1)
-          --nmonte NMONTE       Number of Monte Carlo realizations. (default: 50)
-          --vdisp-nominal VDISP_NOMINAL
-                                Nominal (default) velocity dispersion in km/s. (default: 250.0)
-          --vdisp-bounds VDISP_BOUNDS VDISP_BOUNDS
-                                Nominal (default) velocity dispersion in km/s. (default: (75.0, 500.0))
-          --zmin ZMIN           Override the default minimum redshift required for modeling. (default: None)
-          --no-broadlinefit     Do not model broad Balmer and helium line-emission. (default: True)
-          --ignore-photometry   Ignore the broadband photometry during model fitting. (default: False)
-          --ignore-quasarnet    Do not use QuasarNet to improve QSO redshifts. (default: True)
-          --constrain-age       Constrain the age of the SED. (default: False)
-          --no-smooth-continuum
-                                Do not fit the smooth continuum. (default: False)
-          --imf IMF             Initial mass function. (default: chabrier)
-          --templateversion TEMPLATEVERSION
-                                Template version number. (default: 2.0.0)
-          --templates TEMPLATES
-                                Optional full path and filename to the templates. (default: None)
+
+        Data locations:
+          --redux_dir REDUX_DIR
+                                Optional full path $DESI_SPECTRO_REDUX. (default: None)
+          --specprod SPECPROD   Optional override of the on-disk spectroscopic production directory name under --redux_dir, when it differs from the SPECPROD dependency
+                                recorded in the Redrock/coadd file headers (e.g., a relocated or "mini" production tree). (default: None)
           --redrockfile-prefix REDROCKFILE_PREFIX
                                 Prefix of the input Redrock file name(s). (default: redrock-)
           --specfile-prefix SPECFILE_PREFIX
                                 Prefix of the spectral file(s). (default: coadd-)
           --qnfile-prefix QNFILE_PREFIX
                                 Prefix of the QuasarNet afterburner file(s). (default: qso_qn-)
+
+        Physical model and photometry:
+          --templates TEMPLATES
+                                Optional full path and filename to the templates. (default: None)
+          --templateversion TEMPLATEVERSION
+                                Template version number. (default: 2.2.0)
+          --imf IMF             Initial mass function. (default: chabrier)
+          --emlinesfile EMLINESFILE
+                                Emission line parameter file. (default: None)
+          --constraintsfile CONSTRAINTSFILE
+                                Emission-line kinematic constraint YAML file. (default: None)
+          --cosmology {flatLCDM}
+                                Use an alternate cosmology model instead of the tabulated DESI fiducial cosmology. (default: None)
+          --omega-m OMEGA_M     Matter density parameter; only used with --cosmology flatLCDM (h is fixed at 1). (default: 0.3)
           --mapdir MAPDIR       Optional directory name for the dust maps. (default: None)
           --fphotodir FPHOTODIR
                                 Top-level location of the source photometry. (default: None)
           --fphotofile FPHOTOFILE
                                 Photometric information file. (default: None)
-          --emlinesfile EMLINESFILE
-                                Emission line parameter file. (default: None)
-          --redux_dir REDUX_DIR
-                                Optional full path $DESI_SPECTRO_REDUX. (default: None)
-          --specproddir SPECPRODDIR
-                                Optional directory name for the spectroscopic production. (default: None)
+
+        Monte Carlo:
+          --seed SEED           Random seed for Monte Carlo reproducibility; ignored if --input-seeds is passed. (default: 1)
+          --input-seeds INPUT_SEEDS
+                                Comma-separated list of input random-number seeds corresponding to the (required) --targetids input. (default: None)
+          --nmonte NMONTE       Number of Monte Carlo realizations. (default: 50)
+
+        Fitting options:
+          --zmin ZMIN           Override the default minimum redshift required for modeling. (default: None)
+          --vdisp-nominal VDISP_NOMINAL
+                                Nominal (default) velocity dispersion in km/s. (default: 150.0)
+          --vdisp-bounds MIN MAX
+                                Minimum and maximum velocity dispersion in km/s, given as two space-separated values, e.g. --vdisp-bounds 50 500. (default: (50.0, 500.0))
+          --tauv-bounds MIN MAX
+                                Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; equal values fix tau(V), e.g. --tauv-
+                                bounds 0 0. (default: (0.0, 2.0))
+          --vdisp-nbin VDISP_NBIN
+                                Number of grid points for the velocity dispersion chi2 scan. (default: 6)
+          --no-broadlinefit     Do not model broad Balmer and helium line-emission. (default: True)
+          --ignore-photometry   Ignore the broadband photometry during model fitting. (default: False)
+          --ignore-quasarnet    Do not use QuasarNet to improve QSO redshifts. (default: True)
+          --constrain-age       Constrain the age of the SED. (default: False)
+          --no-smooth-continuum
+                                Do not fit the smooth continuum. (default: False)
+          --smooth-knot-spacing SMOOTH_KNOT_SPACING
+                                Approximate knot spacing of the smooth-continuum spline in Angstroms. (default: 800.0)
           --uncertainty-floor UNCERTAINTY_FLOOR
                                 Minimum fractional uncertainty to add in quadrature to the formal inverse variance spectrum. (default: 0.01)
           --minsnr-balmer-broad MINSNR_BALMER_BROAD
                                 Minimum broad Balmer S/N to force broad+narrow-line model. (default: 2.5)
+
+        Debugging:
           --debug-plots         Generate a variety of debugging plots (written to $PWD). (default: False)
           --verbose             Be verbose (for debugging purposes). (default: False)
 
@@ -658,9 +684,10 @@ iterate over all available values. For example, to plan a full SV3 run::
   INFO:mpi.py:309:plan: Found 1023/1023 redrockfiles (left) to do.
   INFO:mpi.py:326:plan: Skipping 70 files with no targets.
 
-To fit broadband photometry instead of spectroscopy, add ``--fastphot``::
+To fit broadband photometry instead of spectroscopy, add ``--mode fastphot`` (or
+its alias, ``--fastphot``)::
 
-  mpi-fastspecfit --specprod iron --survey sv3 --outdir-data . --plan --fastphot
+  mpi-fastspecfit --specprod iron --survey sv3 --outdir-data . --plan --mode fastphot
   INFO:mpi.py:223:_findfiles: Building file list for survey=sv3 and program=bright
   INFO:mpi.py:223:_findfiles: Building file list for survey=sv3 and program=dark
   INFO:mpi.py:223:_findfiles: Building file list for survey=sv3 and program=other
@@ -678,6 +705,10 @@ To fit broadband photometry instead of spectroscopy, add ``--fastphot``::
 
   mpi-fastspecfit --specprod iron --coadd-type perexp --tile 80613 --outdir-data . --plan
   INFO:mpi.py:309:plan: Found 283/283 redrockfiles (left) to do.
+
+All the options which affect the fitting results (e.g., ``--nmonte``,
+``--uncertainty-floor``, or ``--no-broadlinefit``) are the same as for
+``fastspec`` and ``fastphot``.
 
 Slurm Batch Jobs
 ~~~~~~~~~~~~~~~~

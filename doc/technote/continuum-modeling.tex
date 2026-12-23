@@ -628,14 +628,13 @@ photometry from the best-fit SED at the observer-frame and rest-frame filter
 effective wavelengths; absolute magnitudes follow from the distance modulus
 and K-correction.
 
-\paragraph{Reduced $\chi^2$.}
-The reduced chi-squared is reported for the photometry alone
-(\texttt{RCHI2\_PHOT}) and for the spectroscopy and photometry together
-(\texttt{RCHI2\_CONT}).  The number of free parameters is the number of
+\paragraph{Goodness of fit.}
+We report $\chi^2$ and the number of data points for the photometry alone
+(\texttt{CHI2\_PHOT}, \texttt{NDATA\_PHOT}) and for the spectroscopy and
+photometry together (\texttt{CHI2\_CONT}, \texttt{NDATA\_CONT}), as well as the
+number of free parameters (\texttt{NFREE\_CONT}), which is the number of
 templates (whether or not their coefficients are zero), plus one for $\tauv$
-if it is fitted; $\vdisp$ is fixed in the final fit and is not counted.  If
-there are not more data points than free parameters, as can happen for the
-photometry, $\chi^2$ is divided by the number of data points instead.
+if it is fitted; $\vdisp$ is fixed in the final fit and is not counted.
 
 
 \section*{Acknowledgments}

@@ -10,6 +10,18 @@ README.
 4.0.0 (unreleased)
 ------------------
 
+* Generalize the fitting modes in preparation for new ones [`PR #323`_]:
+
+  * ``read_fastspecfit`` returns an object instead of a tuple.
+  * Replace the ``RCHI2*`` columns with the chi-squared, number of data points,
+    and number of free parameters of each fit.
+  * Replace the ``fastphot`` and ``fitstack`` arguments with ``mode``, and add a
+    ``FITMODE`` header keyword.
+  * ``mpi-fastspecfit`` accepts all the fitting options, and no longer ignores
+    ``--input-seeds``, ``--nmonte 0``, and ``--seed 0``.
+  * Fix ``--input-seeds`` being assigned to the wrong objects when used with
+    ``--input-redshifts``.
+
 * Estimate most Monte Carlo uncertainties using percentiles instead of the
   variance [`PR #322`_].
 * Remove the ``LINENAME_FLUX_LIMIT`` columns and add a public function,
@@ -31,6 +43,7 @@ README.
 .. _`PR #319`: https://github.com/desihub/fastspecfit/pull/319
 .. _`PR #320`: https://github.com/desihub/fastspecfit/pull/320
 .. _`PR #322`: https://github.com/desihub/fastspecfit/pull/322
+.. _`PR #323`: https://github.com/desihub/fastspecfit/pull/323
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)

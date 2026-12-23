@@ -51,11 +51,12 @@ Required Header Keywords
 
     .. rst-class:: keywords
 
-    ======== ================ ===== ==============================================
+    ======== ================ ===== ==============================================================================
     KEY      Example Value    Type  Comment
-    ======== ================ ===== ==============================================
+    ======== ================ ===== ==============================================================================
     SPECPROD iron             str   Spectroscopic production name.
     COADDTYP healpix          str   Type of spectral coadd (healpix|cumulative|pernight|perexp).
+    FITMODE  fastspec         str   Fitting mode (fastspec|fastphot|stackfit); not present before version 4.0.0.
     INPUTZ   F                bool  Input redshifts provided.
     INPUTS   F                bool  Input seeds provided.
     CONSAGE  F                bool  Stellar population synthesis ages constrained by redshift.
@@ -69,7 +70,7 @@ Required Header Keywords
     SNRBBALM 2.5              float Minimum broad Balmer signal-to-noise ratio.
     CHECKSUM ZHWHZHVFZHVFZHVF str   HDU checksum updated 2022-08-02T19:06:22
     DATASUM  0                str   data unit checksum updated 2022-08-02T19:06:22
-    ======== ================ ===== ==============================================
+    ======== ================ ===== ==============================================================================
 
 Empty HDU.
 
@@ -221,10 +222,15 @@ Name                          Type         Units                         Descrip
                    EXPID [3]_        int32                               Exposure ID number.
                          SEED        int64                               Random seed used for Monte Carlo realizations.
                         COEFF   float32[5]  1e-17 erg / (Angstrom cm2 s) Stellar continuum coefficients.
-                        RCHI2      float32                               Reduced chi-squared of the full-spectrophotometric fit.
-                   RCHI2_LINE      float32                               Reduced chi-squared of the emission-line model fit.
-                   RCHI2_CONT      float32                               Reduced chi-squared of the fit to the stellar continuum.
-                   RCHI2_PHOT      float32                               Reduced chi-squared of the fit to the broadband photometry.
+                    CHI2 [9]_      float64                               Chi-squared of the full model (continuum plus emission lines).
+                    CHI2_LINE      float64                               Chi-squared of the emission-line model.
+                   NDATA_LINE        int32                               Number of pixels used to compute CHI2 and CHI2_LINE.
+                   NFREE_LINE        int32                               Number of free parameters of the emission-line model.
+               CHI2_CONT [9]_      float64                               Chi-squared of the stellar continuum fit to the spectroscopy and photometry.
+                   NDATA_CONT        int32                               Number of pixels and bandpasses used to compute CHI2_CONT.
+               CHI2_PHOT [9]_      float64                               Chi-squared of the stellar continuum fit to the broadband photometry.
+                   NDATA_PHOT        int32                               Number of bandpasses used to compute CHI2_PHOT.
+                   NFREE_CONT        int32                               Number of free parameters of the stellar continuum fit.
                         VDISP      float32                        km / s Stellar velocity dispersion.
                    VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP.
                          TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
@@ -552,3 +558,21 @@ Data: FITS image [int32, 7781x3,338]
        earlier than ``4.0.0``, all the Monte Carlo uncertainties are based on the
        standard deviation, and those of the equivalent widths and line moments can
        be dominated by outliers.
+
+.. [9] The statistics are zero if there is no fit. NFREE_CONT includes every
+       template, even those with a coefficient of zero, and tau(V) if it is
+       fitted, but not the velocity dispersion, which is fixed in the final fit.
+       CHI2_CONT and CHI2_LINE are based on different pixels, so they should not be
+       compared with one another.
+
+       These columns replace the reduced chi-squared columns in catalogs
+       generated with ``FastSpecFit`` versions earlier than ``4.0.0``, which can be
+       computed using:
+
+       * RCHI2 = CHI2 / NDATA_LINE
+       * RCHI2_LINE = CHI2_LINE / (NDATA_LINE - NFREE_LINE)
+       * RCHI2_CONT = CHI2_CONT / (NDATA_CONT - NFREE_CONT)
+       * RCHI2_PHOT = CHI2_PHOT / (NDATA_PHOT - NFREE_CONT)
+
+       If there are not more data points than free parameters, RCHI2_CONT and
+       RCHI2_PHOT are instead divided by the number of data points.

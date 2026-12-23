@@ -23,19 +23,33 @@ The recommended way to open a ``FastSpecFit`` output file is
    from fastspecfit.io import read_fastspecfit
 
    fastfile = '/path/to/fastspec-iron-main-dark.fits'
-   meta, specphot, fastfit, coadd_type, fastphot = read_fastspecfit(fastfile)
+   cat = read_fastspecfit(fastfile)
 
-The five return values are:
+The attributes of the returned object are:
 
-- ``meta`` — targeting metadata and photometry (the ``METADATA`` extension).
-- ``specphot`` — spectrophotometric measurements such as synthesized magnitudes
-  (the ``SPECPHOT`` extension).
-- ``fastfit`` — continuum and emission-line fitting results, or ``None`` in
-  ``fastphot`` mode (the ``FASTSPEC`` extension).
-- ``coadd_type`` — coadd type string from the file header (e.g., ``healpix``).
-- ``fastphot`` — ``True`` if the file was produced in photometry-only mode.
+- ``cat.meta`` — targeting metadata and photometry (the ``METADATA`` extension).
+- ``cat.specphot`` — stellar continuum and spectrophotometric measurements such
+  as stellar masses and absolute magnitudes (the ``SPECPHOT`` extension).
+- ``cat.fastfit`` — emission-line fitting results, or ``None`` in ``fastphot``
+  mode (the ``FASTSPEC`` extension).
+- ``cat.coadd_type`` — coadd type string from the file header (e.g., ``healpix``).
+- ``cat.mode`` — fitting mode; e.g., ``cat.mode.name`` is ``fastspec``.
+- ``cat.models`` — model spectra (the ``MODELS`` extension), or ``None`` if they
+  were not requested.
 
-The two tables are row-matched.
+The tables are row-matched.
+
+.. note::
+
+   Before version 4.0.0, ``read_fastspecfit`` returned a tuple. To update
+   existing code, replace::
+
+      meta, specphot, fastfit, coadd_type, fastphot = read_fastspecfit(fastfile)
+
+   with::
+
+      cat = read_fastspecfit(fastfile)
+      meta, specphot, fastfit = cat.meta, cat.specphot, cat.fastfit
 
 .. note::
 
@@ -44,8 +58,7 @@ The two tables are row-matched.
    Model spectra are available in the per-healpix output files produced during
    a production run. To load them::
 
-      meta, specphot, fastfit, coadd_type, fastphot, models = \
-          read_fastspecfit(fastfile, read_models=True)
+      models = read_fastspecfit(fastfile, read_models=True).models
 
    The ``models`` array has shape ``(N, 3, Nwave)``, where the three components
    are the stellar continuum, the smooth continuum correction, and the
@@ -59,8 +72,7 @@ The two tables are row-matched.
 Accessing Key Quantities
 ------------------------
 
-Both ``fastfit`` and ``meta`` are standard :class:`astropy.table.Table` objects
-that support column access, boolean masking, and cross-matching. A few
+The tables are standard :class:`astropy.table.Table` objects that support column access, boolean masking, and cross-matching. A few
 commonly used quantities:
 
 .. code-block:: python
@@ -68,15 +80,15 @@ commonly used quantities:
    import numpy as np
    from fastspecfit.io import read_fastspecfit
 
-   meta, specphot, fastfit, coadd_type, fastphot = read_fastspecfit(fastfile)
+   cat = read_fastspecfit(fastfile)
 
    # Redshifts and stellar masses
-   redshift = fastfit['Z']
-   logmstar  = fastfit['LOGMSTAR']
+   redshift = cat.meta['Z']
+   logmstar = cat.specphot['LOGMSTAR']
 
    # H-alpha flux and signal-to-noise
-   halpha_flux = fastfit['HALPHA_FLUX']
-   halpha_snr  = halpha_flux * np.sqrt(fastfit['HALPHA_FLUX_IVAR'])
+   halpha_flux = cat.fastfit['HALPHA_FLUX']
+   halpha_snr  = halpha_flux * np.sqrt(cat.fastfit['HALPHA_FLUX_IVAR'])
 
    # Select star-forming galaxies with significant H-alpha detections
    sf = (halpha_snr > 3) & (logmstar > 9)
