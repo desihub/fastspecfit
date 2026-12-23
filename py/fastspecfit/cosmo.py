@@ -338,31 +338,12 @@ class FlatLambdaCDM(object):
 # name of the default cosmology (TabulatedDESI) in the output header
 DEFAULT_COSMOLOGY = 'DESI'
 
+# default matter density parameter of the flatLCDM model
+DEFAULT_OMEGA_M = 0.3
+
 # names of alternate (non-default) cosmology models selectable from the
 # command line; extend alongside build_cosmology() when adding a new model
 COSMOLOGY_MODELS = ('flatLCDM',)
-
-
-def cosmology_from_header(header):
-    """Build the cosmology which was used to generate a catalog.
-
-    Parameters
-    ----------
-    header : dict-like
-        Primary header of the catalog. Catalogs generated before version 4.0.0
-        do not have a ``COSMO`` keyword and are assumed to use the default.
-
-    Returns
-    -------
-    Cosmology instance.
-
-    """
-    from types import SimpleNamespace
-
-    name = header['COSMO'].strip() if 'COSMO' in header else DEFAULT_COSMOLOGY
-    if name == DEFAULT_COSMOLOGY:
-        return TabulatedDESI()
-    return build_cosmology(name, SimpleNamespace(omega_m=header.get('OMEGAM')))
 
 
 def build_cosmology(name, args):

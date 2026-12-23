@@ -10,8 +10,10 @@ An option which is defined here is automatically forwarded by
 
 """
 import argparse
+import os
+import re
 
-from fastspecfit.cosmo import COSMOLOGY_MODELS
+from fastspecfit.cosmo import COSMOLOGY_MODELS, DEFAULT_COSMOLOGY, DEFAULT_OMEGA_M
 from fastspecfit.logger import log
 from fastspecfit.templates import Templates, VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.util import NMONTE_DEFAULT, SMOOTH_KNOT_SPACING
@@ -34,11 +36,102 @@ def add_model_options(parser):
     group.add_argument('--constraintsfile', type=str, default=None, help='Emission-line kinematic constraint YAML file.')
     group.add_argument('--cosmology', type=str, default=None, choices=COSMOLOGY_MODELS,
                        help='Use an alternate cosmology model instead of the tabulated DESI fiducial cosmology.')
-    group.add_argument('--omega-m', type=float, default=0.3,
+    group.add_argument('--omega-m', type=float, default=DEFAULT_OMEGA_M,
                        help='Matter density parameter; only used with --cosmology flatLCDM (h is fixed at 1).')
     group.add_argument('--mapdir', type=str, default=None, help='Optional directory name for the dust maps.')
     group.add_argument('--fphotodir', type=str, default=None, help='Top-level location of the source photometry.')
     group.add_argument('--fphotofile', type=str, default=None, help='Photometric information file.')
+
+
+def infer_model_options(args, header):
+    """Set the options which define the model from the header of a catalog.
+
+    Options which are not ``None`` take precedence over the header, and the
+    default is used if the header does not have the information. The locations
+    of the dust maps and photometry (``mapdir`` and ``fphotodir``) are not
+    inferred because they depend on the machine.
+
+    Parameters
+    ----------
+    args : :class:`argparse.Namespace`
+        Options defined by :func:`add_model_options`, updated in place.
+    header : :class:`fitsio.FITSHDR`
+        Primary header of the catalog.
+
+    """
+    from desiutil.depend import getdep, hasdep
+
+    def dep(key):
+        return getdep(header, key) if hasdep(header, key) else None
+
+    if args.templates is None:
+        args.templates = _infer_templates(dep('FTEMPLATES_FILE'), args.templateversion, args.imf)
+
+    # use the current version of these files for older catalogs, since the
+    # names of their emission lines are updated on read
+    for key, depname in (('emlinesfile', 'EMLINES_FILE'), ('constraintsfile', 'CONSTRAINTS_FILE'),
+                         ('fphotofile', 'FPHOTO_FILE')):
+        if getattr(args, key) is None:
+            setattr(args, key, _infer_datafile(dep(depname), use_installed='FITMODE' not in header))
+
+    if args.cosmology is None and 'COSMO' in header:
+        cosmology = header['COSMO'].strip()
+        if cosmology != DEFAULT_COSMOLOGY:
+            args.cosmology = cosmology
+            if args.omega_m is None:
+                args.omega_m = header['OMEGAM']
+    if args.omega_m is None:
+        args.omega_m = DEFAULT_OMEGA_M
+
+
+def _infer_templates(filename, version=None, imf=None):
+    """Full path to the templates listed in the header, optionally with a
+    different version or IMF."""
+    # e.g., ftemplates-chabrier-2.2.0.fits
+    match = re.fullmatch(r'(.+?)-(.+)-([^-]+)\.fits', filename or '')
+    if match is None:
+        if filename is not None:
+            _raise(f'Unable to locate the templates {filename}; use --templates.', FileNotFoundError)
+        log.warning('The catalog does not list its templates; using the default ones.')
+        match = re.fullmatch(r'(.+?)-(.+)-([^-]+)\.fits',
+                             f'ftemplates-{Templates.DEFAULT_IMF}-{Templates.DEFAULT_TEMPLATEVERSION}.fits')
+    prefix, header_imf, header_version = match.groups()
+    imf, version = imf or header_imf, version or header_version
+    filename = f'{prefix}-{imf}-{version}.fits'
+
+    templates = os.path.join(os.path.expandvars(os.environ.get('FTEMPLATES_DIR', '')), version, filename)
+    if 'FTEMPLATES_DIR' not in os.environ or not os.path.isfile(templates):
+        _raise(f'Templates {filename} not found in $FTEMPLATES_DIR/{version}; use --templates.', FileNotFoundError)
+    return templates
+
+
+def _infer_datafile(filename, use_installed=False):
+    """Find a parameter file from its full path in the header.
+
+    A file which is part of fastspecfit is read from this installation if the
+    original one no longer exists or if ``use_installed`` is ``True``.
+
+    """
+    from importlib import resources
+
+    if filename is None:
+        return None
+
+    exists = os.path.isfile(filename)
+    if use_installed or not exists:
+        dirname, basename = os.path.split(filename)
+        installed = resources.files('fastspecfit').joinpath('data', basename)
+        if dirname.endswith(os.path.join('fastspecfit', 'data')) and installed.is_file():
+            return str(installed)
+    if not exists:
+        _raise(f'File {filename}, which was used to generate this catalog, not found; '
+               'use --emlinesfile, --constraintsfile, or --fphotofile.', FileNotFoundError)
+    return filename
+
+
+def _raise(errmsg, exception):
+    log.critical(errmsg)
+    raise exception(errmsg)
 
 
 def add_fitting_options(parser):

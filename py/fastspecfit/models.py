@@ -186,51 +186,23 @@ def _read_models(cat, row):
 
 def _load_tools(header, templates=None, fit_lines=True):
     """Load everything needed to build the models from the catalog header."""
-    from desiutil.depend import getdep, hasdep
+    from types import SimpleNamespace
+    from fastspecfit.options import infer_model_options
 
-    def dep(key):
-        return getdep(header, key) if hasdep(header, key) else None
+    args = SimpleNamespace(templates=templates, templateversion=None, imf=None, emlinesfile=None,
+                           constraintsfile=None, fphotofile='', cosmology=None, omega_m=None)
+    if not fit_lines:
+        args.emlinesfile, args.constraintsfile = '', '' # not needed
+    infer_model_options(args, header)
 
-    if templates is None:
-        templates = dep('FTEMPLATES_FILE')
-        if templates is None:
-            _raise('The catalog does not list its templates; pass the full path.')
-        if 'FTEMPLATES_DIR' not in os.environ:
-            _raise(f'Set $FTEMPLATES_DIR or pass the full path to {templates}.')
-        # the version is last, e.g., 2.2.0/ftemplates-chabrier-2.2.0.fits
-        version = templates.removesuffix('.fits').split('-')[-1]
-        templates = os.path.join(os.environ['FTEMPLATES_DIR'], version, templates)
-
-    cosmo = tuple((key, header[key]) for key in ('COSMO', 'OMEGAM') if key in header)
-    emlines, constraints = None, None
-    if fit_lines:
-        emlines, constraints = [_find_datafile(dep(key)) for key in ('EMLINES_FILE', 'CONSTRAINTS_FILE')]
-    return _cached_tools(templates, emlines, constraints, cosmo, fit_lines)
-
-
-def _find_datafile(filename):
-    """Find a line list or constraints file from its full path in the header.
-
-    Files which are part of fastspecfit are read from this installation if the
-    original one no longer exists.
-
-    """
-    from importlib import resources
-
-    if filename is None or os.path.isfile(filename):
-        return filename
-
-    dirname, basename = os.path.split(filename)
-    bundled = resources.files('fastspecfit').joinpath('data', basename)
-    if dirname.endswith(os.path.join('fastspecfit', 'data')) and bundled.is_file():
-        return str(bundled)
-
-    _raise(f'File {filename}, which was used to generate this catalog, not found.', FileNotFoundError)
+    return _cached_tools(args.templates, args.emlinesfile, args.constraintsfile,
+                         args.cosmology, args.omega_m, fit_lines)
 
 
 @lru_cache(maxsize=2)
-def _cached_tools(template_file, emlines_file, constraints_file, cosmo, fit_lines):
-    from fastspecfit.cosmo import cosmology_from_header
+def _cached_tools(template_file, emlines_file, constraints_file, cosmology, omega_m, fit_lines):
+    from types import SimpleNamespace
+    from fastspecfit.cosmo import TabulatedDESI, build_cosmology
     from fastspecfit.emlines import EmlineConstraints, EMFitTools
     from fastspecfit.igm import Inoue14
     from fastspecfit.linetable import LineTable
@@ -244,7 +216,7 @@ def _cached_tools(template_file, emlines_file, constraints_file, cosmo, fit_line
     return {
         'templates': Templates(template_file=template_file),
         'emfit': emfit,
-        'cosmology': cosmology_from_header(dict(cosmo)),
+        'cosmology': build_cosmology(cosmology, SimpleNamespace(omega_m=omega_m)) or TabulatedDESI(),
         'igm': Inoue14(),
     }
 
