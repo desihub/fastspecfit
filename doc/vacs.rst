@@ -49,7 +49,9 @@ documented `here`_.
    best-fitting model spectra in addition to the fitting results (see the
    :ref:`fastspec data model<fastspec datamodel>`). The ``fastphot`` healpix
    catalogs are not gzipped because they do not include a ``MODELS`` extension
-   (see the :ref:`fastphot data model<fastphot datamodel>`).
+   (see the :ref:`fastphot data model<fastphot datamodel>`). Starting with
+   version 4.0.0, the ``MODELS`` extension is optional; see
+   :ref:`Model Spectra<model spectra>`.
 
 .. _`merged catalogs`:
 

@@ -49,21 +49,26 @@ Required Header Keywords
 
     .. rst-class:: keywords
 
-    ======== ================ ==== ==============================================================================
-    KEY      Example Value    Type Comment
-    ======== ================ ==== ==============================================================================
-    SPECPROD iron             str  Spectroscopic production name
-    COADDTYP healpix          str  Type of spectral coadd (healpix,cumulative,pernight,perexp)
-    FITMODE  fastphot         str  Fitting mode (fastspec|fastphot|stackfit); not present before version 4.0.0.
-    INPUTZ   F                bool Input redshifts provided.
-    INPUTS   F                bool Input seeds provided.
-    CONSAGE  F                bool Stellar population synthesis ages constrained by redshift.
-    USEQNET  T                bool QuasarNet redshifts used where applicable.
-    NMONTE   50               int  Number of Monte Carlo realizations.
-    SEED     1                int  Random seed used for Monte Carlo realizations.
-    CHECKSUM UKXHaIWHUIWHaIWH str  HDU checksum updated 2022-08-02T00:24:13
-    DATASUM  0                str  data unit checksum updated 2022-08-02T00:24:13
-    ======== ================ ==== ==============================================================================
+    ======== ================ ===== ==============================================================================
+    KEY      Example Value    Type  Comment
+    ======== ================ ===== ==============================================================================
+    SPECPROD iron             str   Spectroscopic production name
+    COADDTYP healpix          str   Type of spectral coadd (healpix,cumulative,pernight,perexp)
+    FITMODE  fastphot         str   Fitting mode (fastspec|fastphot|stackfit); not present before version 4.0.0.
+    INPUTZ   F                bool  Input redshifts provided.
+    INPUTS   F                bool  Input seeds provided.
+    CONSAGE  F                bool  Stellar population synthesis ages constrained by redshift.
+    USEQNET  T                bool  QuasarNet redshifts used where applicable.
+    NMONTE   50               int   Number of Monte Carlo realizations.
+    SEED     1                int   Random seed used for Monte Carlo realizations.
+    VDISPNOM 150.0            float Nominal velocity dispersion (km/s).
+    VDISPBND 50.0,500.0       str   Velocity dispersion bounds (km/s).
+    TAUVBND  0.0,2.0          str   Bounds on the *V*-band optical depth.
+    COSMO    DESI             str   Cosmology (DESI|flatLCDM); not present before version 4.0.0.
+    OMEGAM   0.3              float Matter density parameter; only present if COSMO is not DESI.
+    CHECKSUM UKXHaIWHUIWHaIWH str   HDU checksum updated 2022-08-02T00:24:13
+    DATASUM  0                str   data unit checksum updated 2022-08-02T00:24:13
+    ======== ================ ===== ==============================================================================
 
 Empty HDU.
 

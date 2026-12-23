@@ -32,7 +32,7 @@ HDU00_ PRIMARY      IMAGE    Keywords only.
 HDU01_ METADATA     BINTABLE Table with sample metadata.
 HDU02_ SPECPHOT     BINTABLE Table with spectrophotometric quantities.
 HDU03_ FASTSPEC     BINTABLE Table with spectral fitting results.
-HDU04_ MODELS       IMAGE    Model continuum, smooth continuum, and emission-line spectra.
+HDU04_ MODELS       IMAGE    Model continuum, smooth continuum, and emission-line spectra (optional).
 ====== ============ ======== ======================
 
 FITS Header Units
@@ -63,7 +63,13 @@ Required Header Keywords
     USEQNET  T                bool  QuasarNet redshifts used where applicable.
     NMONTE   50               int   Number of Monte Carlo realizations.
     SEED     1                int   Random seed used for Monte Carlo realizations.
+    VDISPNOM 150.0            float Nominal velocity dispersion (km/s).
+    VDISPBND 50.0,500.0       str   Velocity dispersion bounds (km/s).
+    TAUVBND  0.0,2.0          str   Bounds on the *V*-band optical depth.
+    COSMO    DESI             str   Cosmology (DESI|flatLCDM); not present before version 4.0.0.
+    OMEGAM   0.3              float Matter density parameter; only present if COSMO is not DESI.
     NOSCORR  F                bool  No smooth continuum correction derived.
+    SMKNOTS  800.0            float Approximate knot spacing of the smooth continuum (Angstrom).
     NOPHOTO  F                bool  No fitting to photometry carried out.
     BRDLFIT  T                bool  Broad Balmer emission-line modeling attempted.
     UFLOOR   0.01             float Spectroscopic fractional uncertainty floor.
@@ -403,6 +409,12 @@ Name                        Type         Units                         Descripti
                 SMOOTHRMS_B      float32                       percent Root-mean-square of the smooth continuum relative to the median stellar continuum model in the *b* camera.
                 SMOOTHRMS_R      float32                       percent Like SMOOTHRMS_B but in the *r* camera.
                 SMOOTHRMS_Z      float32                       percent Like SMOOTHRMS_B but in the *z* camera.
+        SMOOTHKNOTS_B [10]_      float32                      Angstrom Observed-frame wavelengths of the knots of the smooth-continuum spline in the *b* camera, padded with zeros.
+        SMOOTHKNOTS_R [10]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *r* camera.
+        SMOOTHKNOTS_Z [10]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *z* camera.
+        SMOOTHCOEFF_B [10]_      float32  1e-17 erg / (Angstrom cm2 s) Coefficients of the smooth-continuum spline in the *b* camera, padded with zeros.
+        SMOOTHCOEFF_R [10]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *r* camera.
+        SMOOTHCOEFF_Z [10]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *z* camera.
                    APERCORR      float32                               Median aperture correction factor.
                  APERCORR_G      float32                               Aperture correction factor measured in the *g*-band.
                  APERCORR_R      float32                               Like APERCORR_G but measured in the *r*-band.
@@ -461,6 +473,12 @@ HDU04
 EXTNAME = MODELS
 
 Best-fitting model spectra (corrected for Galactic extinction).
+
+.. note::
+
+   Starting with version 4.0.0, this extension is only written if
+   ``--write-models`` is used. See :ref:`Model Spectra<model spectra>` for how to
+   build the models from the other extensions.
 
 Required Header Keywords
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -576,3 +594,8 @@ Data: FITS image [int32, 7781x3,338]
 
        If there are not more data points than free parameters, RCHI2_CONT and
        RCHI2_PHOT are instead divided by the number of data points.
+
+.. [10] The number of knots per camera depends on ``SMKNOTS``, so catalogs with
+        different knot spacings cannot be merged. There are two more coefficients
+        than knots, and both are zero if the camera has no smooth continuum. See
+        :func:`fastspecfit.continuum.eval_smooth_continuum`.

@@ -73,7 +73,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 2. **`fastspec_one()`** in `fastspecfit.py` — processes a single object:
    - Calls `continuum_specfit()` to fit the stellar continuum and photometry
    - Calls `emline_specfit()` to fit emission lines on the residual spectrum
-3. **Output**: Multi-extension FITS with `METADATA`, `SPECPHOT`, `FASTSPEC`, and `MODELS` HDUs
+3. **Output**: Multi-extension FITS with `METADATA`, `SPECPHOT`, `FASTSPEC`, and (with `--write-models`) `MODELS` HDUs
 
 ### Single-Copy Global State (`singlecopy.py`)
 
@@ -93,11 +93,12 @@ This pattern avoids re-reading large files in multiprocessing workers.
 |---|---|
 | `fastspecfit.py` | CLI parsing, top-level `fastspec`/`fastphot` drivers, per-object dispatch |
 | `modes.py` | `FitMode` registry of the fitting modes (`fastspec`, `fastphot`, `stackfit`): driver, output HDU and file prefix, and continuum components (which define the `SPECPHOT` columns) |
-| `options.py` | Command-line options shared by all the drivers and `mpi-fastspecfit`, which forwards them automatically; add new fitting options here |
+| `options.py` | Command-line options shared by all the drivers and `mpi-fastspecfit`, which forwards them automatically; add new fitting options here. `infer_model_options` gets the model options from a catalog header for `fastqa` and `build_models` |
 | `continuum.py` | `ContinuumTools` class — stellar SED fitting against SPS templates with dust attenuation and velocity dispersion |
 | `vdisp.py` | `VdispSolver` class — variable-projection solver for the stellar velocity dispersion and tau(V), shared by all Monte Carlo realizations of a spectrum |
 | `emlines.py` | `EMFitTools` class — emission-line fitting orchestration |
 | `emline_fit/` | Numba-accelerated emission-line model (Gaussian point evaluation at pixel centers), Jacobian, sparse representation, parameter mapping, variable-projection solver (`solver.py`), and public interface (`interface.py`, `utils.py`) |
+| `models.py` | `build_models` — rebuilds the best-fit model spectra from a catalog; new continuum components are registered in `CONTINUUM_MODELS` |
 | `io.py` | `DESISpectra` class for reading DESI spectra; output FITS writing |
 | `photometry.py` | `Photometry` class — filter curves (via speclite), photometric bands, dust reddening |
 | `templates.py` | `Templates` class — reads SPS template FITS files, convolves them to a given velocity dispersion |
@@ -136,6 +137,6 @@ Numba `@jit` decorators are used heavily in `emline_fit/`, `continuum.py`, `vdis
 - `METADATA` — targeting metadata, redshifts, photometry from input catalogs
 - `SPECPHOT` — stellar continuum and photometric measurements (e.g., stellar mass, velocity dispersion, synthesized photometry)
 - `FASTSPEC` — emission-line and other spectroscopic measurements
-- `MODELS` — best-fit model spectra arrays
+- `MODELS` — best-fit model spectra arrays; only written with `--write-models` (use `models.build_models` instead)
 
 `fastphot` output lacks `FASTSPEC` and `MODELS` (photometry-only mode).

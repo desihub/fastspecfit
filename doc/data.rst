@@ -34,8 +34,8 @@ The attributes of the returned object are:
   mode (the ``FASTSPEC`` extension).
 - ``cat.coadd_type`` — coadd type string from the file header (e.g., ``healpix``).
 - ``cat.mode`` — fitting mode; e.g., ``cat.mode.name`` is ``fastspec``.
-- ``cat.models`` — model spectra (the ``MODELS`` extension), or ``None`` if they
-  were not requested.
+- ``cat.models`` — model spectra (the optional ``MODELS`` extension), or ``None``
+  if they were not requested; see :ref:`below<model spectra>`.
 
 The tables are row-matched.
 
@@ -51,23 +51,64 @@ The tables are row-matched.
       cat = read_fastspecfit(fastfile)
       meta, specphot, fastfit = cat.meta, cat.specphot, cat.fastfit
 
+.. _`model spectra`:
+
+Model Spectra
+-------------
+
+Use :func:`fastspecfit.models.build_models` to build the best-fitting model
+spectra of an object from any catalog, including the merged ones. It requires
+the stellar templates (see :ref:`install`)::
+
+   from fastspecfit.io import read_fastspecfit
+   from fastspecfit.models import build_models
+
+   cat = read_fastspecfit(fastfile)
+   models = build_models(cat, row=0)
+
+The attributes of the returned object are:
+
+- ``models.wave`` — observed-frame wavelengths in Angstroms.
+- ``models.continuum`` — stellar continuum.
+- ``models.smooth`` — smooth continuum correction.
+- ``models.lines`` — emission lines.
+- ``models.total`` — sum of the three.
+
+The spectra are corrected for Galactic extinction and scaled to the DESI
+spectrum, in units of :math:`10^{-17}~{\rm erg}~{\rm s}^{-1}~{\rm cm}^{-2}~\AA^{-1}`.
+By default they are *not* convolved with the DESI resolution, and can be evaluated
+at any wavelength; the smooth continuum is only defined within the DESI spectrum::
+
+   import numpy as np
+   models = build_models(cat, wave=np.arange(3000., 20000., 1.))
+
+To compare the models with the data, provide the DESI spectra, whose resolution
+matrix is then applied to the models::
+
+   from desispec.io import read_spectra
+   models = build_models(cat, coadd=read_spectra(coaddfile))
+
+The smooth continuum of an individual camera can also be evaluated without the
+templates::
+
+   from fastspecfit.continuum import eval_smooth_continuum
+   smooth = eval_smooth_continuum(wave, cat.fastfit['SMOOTHKNOTS_B'][0],
+                                  cat.fastfit['SMOOTHCOEFF_B'][0])
+
 .. note::
 
-   The merged ``FastSpecFit`` catalogs distributed as part of the DESI VACs do
-   not include the ``MODELS`` extension in order to keep file sizes manageable.
-   Model spectra are available in the per-healpix output files produced during
-   a production run. To load them::
+   Catalogs generated before version 4.0.0 (e.g., Iron and Loa) do not have
+   everything needed to build the models. Instead, the models are in the
+   ``MODELS`` extension of the per-healpix files (but not the merged
+   catalogs), and ``build_models`` returns them if the catalog is read using::
 
-      models = read_fastspecfit(fastfile, read_models=True).models
+      cat = read_fastspecfit(fastfile, read_models=True)
 
-   The ``models`` array has shape ``(N, 3, Nwave)``, where the three components
-   are the stellar continuum, the smooth continuum correction, and the
-   emission-line model. The corresponding wavelength array is encoded in the
-   ``MODELS`` extension header::
-
-      import numpy as np, fitsio
-      models, hdr = fitsio.read(fastfile, 'MODELS', header=True)
-      modelwave = hdr['CRVAL1'] + np.arange(hdr['NAXIS1']) * hdr['CDELT1']
+   Starting with version 4.0.0, the ``MODELS`` extension is only written if
+   ``fastspec`` is called with ``--write-models``. The ``cat.models`` array has
+   shape ``(N, 3, Nwave)``, where the three components are the stellar
+   continuum, the smooth continuum correction, and the emission lines, and the
+   wavelengths are in ``cat.models_wave``.
 
 Accessing Key Quantities
 ------------------------

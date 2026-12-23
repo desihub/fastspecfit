@@ -525,6 +525,16 @@ Because the knots are fixed by the wavelength grid and the mask, the
 flexibility of the smooth continuum is set by the knot spacing alone and
 does not depend on the signal-to-noise ratio of the spectrum.
 
+The $n$ knots $t_j$ and $n+2$ coefficients $c_i$ of each camera are stored in
+the output catalog, so the smooth continuum can always be reconstructed as
+\begin{equation}
+  S(\lambda) = \sum_{i=1}^{n+2} c_i\, B_{i,3}(\lambda),
+\end{equation}
+where $B_{i,3}$ are the cubic B-spline basis functions from the standard Cox--de
+Boor recursion, with the first and last knot repeated four times.  The
+coefficients are divided by the median aperture correction, and therefore have
+the flux scale of the observed spectrum.
+
 The resulting smooth continuum is added to the SED model before emission-line
 fitting, so that the line fitter operates on residuals with the smooth
 baseline already removed.
