@@ -19,6 +19,9 @@ API
 .. automodule:: fastspecfit.fastspecfit
    :members:
 
+.. automodule:: fastspecfit.hdf5
+   :members:
+
 .. automodule:: fastspecfit.igm
    :members:
 

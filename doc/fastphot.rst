@@ -22,6 +22,13 @@ Fastphot Data Model
    to the documentation build that matches the ``FastSpecFit`` version used to
    produce it, in its "Data Content & Access" table.
 
+.. note::
+
+   This page describes the per-healpix FITS files. The merged catalogs have the
+   same columns but are in HDF5 format; see :ref:`Merged HDF5 Catalogs<reading
+   merged catalogs>`. The measurements are rounded as described in
+   :ref:`Precision of the Measurements<output precision>`.
+
 Contents
 ========
 

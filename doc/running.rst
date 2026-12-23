@@ -726,10 +726,45 @@ Slurm Batch Jobs
 Merging Output Catalogs
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-.. note::
+After fitting, use ``--merge`` to combine the output files into merged catalogs,
+which are written to ``OUTDIR_DATA/SPECPROD/catalogs`` unless ``--mergedir`` is
+specified. The merge does not use MPI; instead, use ``--mp`` to set the number of
+processes which read the files::
 
-   Documentation on merging per-healpix output files into a single catalog
-   will be added here.
+  mpi-fastspecfit --specprod iron --outdir-data . --merge --nompi --mp 32
+
+This writes the ``sv``, ``special``, ``main-bright``, ``main-dark``, and
+``main-backup`` catalogs in HDF5 format (see :ref:`Merged HDF5
+Catalogs<reading merged catalogs>`). Existing catalogs are skipped unless
+``--overwrite`` is used. To merge only some of them, use ``--survey`` and
+``--program``::
+
+  mpi-fastspecfit --specprod iron --outdir-data . --merge --nompi --mp 32 \
+    --survey main --program dark
+
+The ``sv`` catalog is only written if all its surveys (``cmx``, ``sv1``, ``sv2``,
+and ``sv3``) and all the programs are requested, and ``special`` if all the
+programs are requested; otherwise, there is one catalog for each survey and
+program, e.g., ``sv3-dark``.
+
+Other options:
+
+* ``--mode fastphot`` merges the ``fastphot`` files.
+* ``--samplefile`` merges the files of a sample, and ``--merge-suffix`` sets the
+  name of the catalog.
+* ``--merge-format fits`` writes one FITS catalog for each survey and program.
+  This requires enough memory for the whole catalog, so ``main-bright`` and
+  ``main-dark`` are divided by healpixel using ``--merge-nside`` (1 by default, or
+  0 to not divide them).
+
+All the files in a catalog must have been fit using the same
+``--smooth-knot-spacing``, because it determines the number of values in the
+``SMOOTHKNOTS_{B,R,Z}`` and ``SMOOTHCOEFF_{B,R,Z}`` columns.
+
+To check the catalogs and per-healpix files, and to print a summary, use::
+
+  validate-fast-vac --vacdir ./iron
+  vac-statistics --specprod iron --vacdir ./iron
 
 .. _`Redrock`: https://github.com/desihub/redrock
 .. _`tutorial-fastspecfit.ipynb`: https://github.com/desihub/fastspecfit/blob/main/doc/nb/tutorial-fastspecfit.ipynb
