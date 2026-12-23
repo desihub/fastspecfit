@@ -134,6 +134,9 @@ def build_models(cat, row=0, wave=None, coadd=None, templates=None):
     if len(mode.components) == 0 or missing:
         _raise(f'Building the models of the {mode.name} mode is not supported.')
 
+    if mode.fit_spectra and (cat.fastfit is None or 'APERCORR' not in cat.fastfit.colnames):
+        _raise(f'All the columns of the {mode.hdu} table are needed to build the models.')
+
     tools = _load_tools(cat.header, templates, fit_lines=cat.fastfit is not None)
 
     specphot = cat.specphot[row]

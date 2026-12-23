@@ -12,12 +12,13 @@ from dataclasses import dataclass
 import fitsio
 from astropy.table import Table
 
+from fastspecfit.hdf5 import ID_COLUMNS, CatalogWriter, is_hdf5, read_catalog, read_header
 from fastspecfit.logger import log
 from fastspecfit.modes import FitMode, get_mode
 from fastspecfit.singlecopy import sc_data
 from fastspecfit.photometry import Photometry, release_to_photsys, desitarget_resolve_dec, releasedict
 from fastspecfit.cosmo import DEFAULT_COSMOLOGY
-from fastspecfit.util import SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, _uid
+from fastspecfit.util import SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, round_mantissa, _uid
 from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
 
 
@@ -72,6 +73,14 @@ LINE_COLUMN_SUFFIXES = ('_MODELAMP', '_AMP', '_AMP_IVAR', '_FLUX', '_FLUX_IVAR',
 # independently of FASTSPEC/METADATA row order
 MORELINES_IDCOLS = ('TARGETID', 'STACKID', 'SURVEY', 'PROGRAM', 'TILEID',
                     'NIGHT', 'FIBER', 'EXPID')
+
+# Number of mantissa bits kept in the output measurements, since random
+# low-order bits do not compress. The largest rounding errors are 0.006%, 0.2%,
+# ~0.0001 mag or dex, and 3e-8 (relative), respectively. See get_output_dtype.
+NBITS_DEFAULT = 13 # most measurements
+NBITS_IVAR = 8     # inverse variances
+NBITS_LOG = 16     # magnitudes and logarithmic quantities
+NBITS_CHI2 = 24    # chi2, which must be precise enough for differences
 
 # Older catalogs mislabeled the H8 (3890 A) Balmer line as H6. On read, the
 # legacy column-name prefix (which also covers H6_BROAD_) is silently mapped
@@ -1564,8 +1573,8 @@ class FastSpecFitCatalog:
         :func:`fastspecfit.models.build_models`.
     models_wave : :class:`numpy.ndarray` or None
         Observed-frame wavelengths of ``models`` in Angstroms.
-    header : :class:`fitsio.FITSHDR`
-        Primary header.
+    header : :class:`fitsio.FITSHDR` or dict
+        Primary header, or the equivalent keywords of an HDF5 catalog.
 
     """
     meta: Table | None = None
@@ -1575,7 +1584,7 @@ class FastSpecFitCatalog:
     mode: FitMode | None = None
     models: np.ndarray | None = None
     models_wave: np.ndarray | None = None
-    header: fitsio.FITSHDR | None = None
+    header: fitsio.FITSHDR | dict | None = None
 
 
 def read_fastspec_table(F, rows=None, columns=None):
@@ -1639,13 +1648,44 @@ def read_fastspec_table(F, rows=None, columns=None):
     return fastfit
 
 
+def read_units(fastfitfile):
+    """Read the units of the columns of a FITS catalog.
+
+    Parameters
+    ----------
+    fastfitfile : str
+        Full path to the fastspecfit output FITS file.
+
+    Returns
+    -------
+    dict
+        Units of the columns in all the binary tables, using the current
+        column names (see ``LEGACY_LINE_PREFIXES``).
+
+    """
+    units = {}
+    with fitsio.FITS(fastfitfile) as F:
+        for hdu in F:
+            if hdu.get_exttype() != 'BINARY_TBL':
+                continue
+            hdr = hdu.read_header()
+            for ii, col in enumerate(hdu.get_colnames(), start=1):
+                if f'TUNIT{ii}' in hdr:
+                    for old, new in LEGACY_LINE_PREFIXES.items():
+                        if col.startswith(old):
+                            col = new + col[len(old):]
+                    units[col] = hdr[f'TUNIT{ii}'].strip()
+    return units
+
+
 def read_fitmode(fastfitfile):
     """Determine which fitting mode was used to generate a catalog.
 
     Parameters
     ----------
     fastfitfile : str or :class:`fitsio.FITS`
-        Full path to the fastspecfit output FITS file, or the open file.
+        Full path to the fastspecfit output FITS or HDF5 file, or the open
+        FITS file.
 
     Returns
     -------
@@ -1654,6 +1694,9 @@ def read_fitmode(fastfitfile):
         ``FITMODE`` keyword, so the mode is inferred from the contents.
 
     """
+    if is_hdf5(fastfitfile):
+        return get_mode(read_header(fastfitfile)['FITMODE'])
+
     F = fastfitfile if isinstance(fastfitfile, fitsio.FITS) else fitsio.FITS(fastfitfile)
     hdr = F[0].read_header()
     if 'FITMODE' in hdr:
@@ -1664,24 +1707,35 @@ def read_fitmode(fastfitfile):
 
 
 def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_columns=None,
-                     fastspec_columns=None, read_models=False):
-    """Read fastspecfit fitting results from a FITS file.
+                     fastspec_columns=None, read_models=False, survey=None, program=None):
+    """Read fastspecfit fitting results from a FITS or HDF5 file.
+
+    Merged HDF5 catalogs have companion files with the emission-line and other
+    spectroscopic measurements (see :mod:`fastspecfit.hdf5`), which are only
+    read if they are needed. These catalogs can be very large, so specify the
+    columns.
 
     Parameters
     ----------
     fastfitfile : str
-        Full path to the fastspecfit output FITS file.
+        Full path to the fastspecfit output file; for a merged HDF5 catalog,
+        the main file, e.g., ``fastspec-loa-main-dark.h5``.
     rows : array-like or None, optional
-        Row indices to read. If ``None``, read all rows.
+        Row indices to read. If ``None``, read all rows. Cannot be used with
+        ``survey`` or ``program``.
     metadata_columns : list of str or None, optional
         Column names to read from the METADATA extension. If ``None``, read all.
     specphot_columns : list of str or None, optional
         Column names to read from the SPECPHOT extension. If ``None``, read all.
     fastspec_columns : list of str or None, optional
-        Column names to read from the FASTSPEC extension. If ``None``, read all.
+        Column names to read from the FASTSPEC extension. If ``None``, read all;
+        if empty, do not read the extension.
     read_models : bool, optional
         If ``True``, also read the MODELS extension, which is only available
         if the fitting used ``--write-models``. Defaults to ``False``.
+    survey, program : str or list of str or None, optional
+        Only read the objects in these surveys (e.g., ``'sv3'``) and programs
+        (e.g., ``'dark'``). If ``None``, read all of them.
 
     Returns
     -------
@@ -1694,32 +1748,54 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
         log.warning(f'File {fastfitfile} not found.')
         return FastSpecFitCatalog()
 
-    F = fitsio.FITS(fastfitfile)
-    mode = read_fitmode(F)
-    meta = Table(F['METADATA'].read(rows=rows, columns=metadata_columns))
-    specphot = Table(F['SPECPHOT'].read(rows=rows, columns=specphot_columns))
+    if rows is not None and (survey is not None or program is not None):
+        errmsg = 'Specify either rows or survey and program.'
+        log.critical(errmsg)
+        raise ValueError(errmsg)
 
-    fastfit, models, models_wave = None, None, None
-    if mode.hdu is not None and mode.hdu in F: # can be in a separate file; see mpi._domerge
-        fastfit = read_fastspec_table(F, rows=rows, columns=fastspec_columns)
+    models, models_wave = None, None
+    if is_hdf5(fastfitfile):
+        meta, specphot, fastfit, mode, hdr = read_catalog(
+            fastfitfile, rows=rows, survey=survey, program=program, metadata_columns=metadata_columns,
+            specphot_columns=specphot_columns, fastspec_columns=fastspec_columns)
         if read_models:
-            if 'MODELS' in F:
-                models = F['MODELS'].read()
-                if rows is not None:
-                    models = models[rows, :, :]
-                modelhdr = F['MODELS'].read_header()
-                models_wave = modelhdr['CRVAL1'] + modelhdr['CDELT1'] * np.arange(models.shape[2])
-            else:
-                log.warning(f'No MODELS extension in {fastfitfile}; see fastspecfit.models.build_models.')
+            log.warning('HDF5 catalogs do not have the models; see fastspecfit.models.build_models.')
+    else:
+        F = fitsio.FITS(fastfitfile)
+        hdr = F[0].read_header()
+        mode = read_fitmode(F)
+
+        if survey is not None or program is not None:
+            ids = F['METADATA'].read(columns=['SURVEY', 'PROGRAM'])
+            keep = np.ones(len(ids), bool)
+            for col, values in (('SURVEY', survey), ('PROGRAM', program)):
+                if values is not None:
+                    keep &= np.isin(ids[col], np.atleast_1d(values))
+            rows = np.flatnonzero(keep)
+
+        meta = Table(F['METADATA'].read(rows=rows, columns=metadata_columns))
+        specphot = Table(F['SPECPHOT'].read(rows=rows, columns=specphot_columns))
+
+        fastfit = None
+        if mode.hdu is not None and mode.hdu in F:
+            if fastspec_columns is None or len(fastspec_columns) > 0:
+                fastfit = read_fastspec_table(F, rows=rows, columns=fastspec_columns)
+            if read_models:
+                if 'MODELS' in F:
+                    models = F['MODELS'].read()
+                    if rows is not None:
+                        models = models[rows, :, :]
+                    modelhdr = F['MODELS'].read_header()
+                    models_wave = modelhdr['CRVAL1'] + modelhdr['CDELT1'] * np.arange(models.shape[2])
+                else:
+                    log.warning(f'No MODELS extension in {fastfitfile}; see fastspecfit.models.build_models.')
 
     log.info(f'Read {len(specphot):,d} object(s) from {fastfitfile}')
 
     # Add specprod to the metadata table so that we can stack across
     # productions (e.g., Fuji+Guadalupe).
-    hdr = F[0].read_header()
-
     if 'SPECPROD' in hdr:
-        meta['SPECPROD'] = hdr['SPECPROD']
+        meta['SPECPROD'] = np.full(len(meta), hdr['SPECPROD']) # works if there are no rows
 
     if 'COADDTYP' in hdr:
         coadd_type = hdr['COADDTYP']
@@ -1731,41 +1807,28 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
                               models_wave=models_wave, header=hdr)
 
 
-def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
-                      specprod=None, coadd_type=None, fphotofile=None,
-                      template_file=None, emlinesfile=None, constraintsfile=None,
-                      mode='fastspec',
-                      inputz=False, inputseeds=None, nmonte=50, vdisp_nominal=VDISP_NOMINAL,
-                      vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS, seed=1,
-                      uncertainty_floor=0.01,
-                      minsnr_balmer_broad=2.5, nside=None, no_smooth_continuum=False,
-                      smooth_knot_spacing=SMOOTH_KNOT_SPACING,
-                      ignore_photometry=False, broadlinefit=True, use_quasarnet=True,
-                      constrain_age=False, cosmology=None, omega_m=None,
-                      split_hdu=False, verbose=True):
-    """Write fastspecfit results to a multi-extension FITS file."""
-    import gzip, shutil
-    from astropy.io import fits
+def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphotofile=None,
+                         template_file=None, emlinesfile=None, constraintsfile=None,
+                         inputz=False, inputseeds=None, nmonte=50, vdisp_nominal=VDISP_NOMINAL,
+                         vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS, seed=1,
+                         uncertainty_floor=0.01, minsnr_balmer_broad=2.5, nside=None,
+                         no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+                         ignore_photometry=False, broadlinefit=True, use_quasarnet=True,
+                         constrain_age=False, cosmology=None, omega_m=None):
+    """Create the primary header, which has the fitting options and the code
+    versions.
+
+    Returns
+    -------
+    :class:`astropy.io.fits.Header`
+
+    """
     from desispec.io.util import fitsheader
     from desiutil.depend import add_dependencies, possible_dependencies, setdep
 
     mode = get_mode(mode)
 
-    t0 = time.time()
-    outdir = os.path.dirname(os.path.abspath(os.path.expanduser(os.path.expandvars(outfile))))
-    if not os.path.isdir(outdir):
-        os.makedirs(outdir, exist_ok=True)
-
-    if outfile.endswith('.gz'):
-        tmpfile = outfile[:-3]+'.tmp'
-    else:
-        tmpfile = outfile+'.tmp'
-
-    # fastfit is an empty list when running fastphot mode
-    if fastfit is not None and len(fastfit) == 0:
-        fastfit = None
-
-    # Remember to also update mpi._domerge!
+    # Remember to also update mpi._read_header_options!
     primhdr = []
     if specprod:
         primhdr.append(('EXTNAME', 'PRIMARY'))
@@ -1809,6 +1872,69 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
         setdep(primhdr, 'EMLINES_FILE', str(emlinesfile))
     if constraintsfile:
         setdep(primhdr, 'CONSTRAINTS_FILE', str(constraintsfile))
+
+    return primhdr
+
+
+def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
+                      emlinesfile=None, mode='fastspec', nside=None, **kwargs):
+    """Write fastspecfit results to a multi-extension FITS file or, if the
+    name of the output file ends in ``.h5``, a set of HDF5 files.
+
+    Parameters
+    ----------
+    meta, specphot : :class:`astropy.table.Table`
+        Metadata and spectrophotometric tables.
+    fastfit : :class:`astropy.table.Table` or None
+        Results which are specific to the fitting mode.
+    modelspectra : :class:`astropy.table.Table` or None, optional
+        Model spectra; not written to HDF5 files.
+    outfile : :class:`str`
+        Name of the output file; for HDF5, see :mod:`fastspecfit.hdf5`.
+    emlinesfile : :class:`str` or None, optional
+        Emission-line file.
+    mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Defaults to ``'fastspec'``.
+    nside : :class:`int` or None, optional
+        If set, write one FITS file for each healpixel of this size.
+    **kwargs
+        Additional arguments of :func:`create_output_header`.
+
+    """
+    import gzip, shutil
+    from astropy.io import fits
+
+    mode = get_mode(mode)
+
+    t0 = time.time()
+    outdir = os.path.dirname(os.path.abspath(os.path.expanduser(os.path.expandvars(outfile))))
+    if not os.path.isdir(outdir):
+        os.makedirs(outdir, exist_ok=True)
+
+    # fastfit is an empty list when running fastphot mode
+    if fastfit is not None and len(fastfit) == 0:
+        fastfit = None
+
+    primhdr = create_output_header(mode=mode, emlinesfile=emlinesfile, nside=nside, **kwargs)
+
+    if is_hdf5(outfile):
+        if nside:
+            errmsg = 'HDF5 catalogs cannot be divided by healpixel.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+        if modelspectra is not None:
+            log.warning('Not writing the models, which are not supported in HDF5 files.')
+        log.info(f'Writing {len(meta):,d} object(s) to {outfile}')
+        with CatalogWriter(outfile, primhdr, mode=mode) as writer:
+            writer.append(meta, specphot, fastfit)
+        log.info(fsftime('write_fastspecfit', time.time()-t0,
+                         context=f'file={os.path.basename(outfile)}'))
+        return
+
+    if outfile.endswith('.gz'):
+        tmpfile = outfile[:-3]+'.tmp'
+    else:
+        tmpfile = outfile+'.tmp'
 
     meta.meta['EXTNAME'] = 'METADATA'
     specphot.meta['EXTNAME'] = 'SPECPHOT'
@@ -1888,7 +2014,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
 
 
     # For large merged catalogs (e.g., main/dark), split the data into
-    # nside healpixels or the HDUs into individual files.
+    # nside healpixels.
     if nside:
         assert(modelspectra is None) # not supported atm
         from fastspecfit.util import radec2pix
@@ -1912,29 +2038,6 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
             else:
                 outfile_pixel = outfile.replace('.fits', f'-nside{nside}-hp{upixel:02}.fits')
             write(hdus, tmpfile, outfile_pixel)
-
-    elif split_hdu:
-        hdu_list = [hdu_meta, hdu_specphot]
-        suffix_list = ['metadata', 'specphot']
-        if fastfit is not None:
-            hdu_list.append(hdu_fastfit)
-            suffix_list.append('fastspec')
-        if morelines is not None:
-            hdu_list.append(hdu_morelines)
-            suffix_list.append('morelines')
-        if modelspectra is not None:
-            hdu_list.append(hdu_data)
-            suffix_list.append('models')
-
-        for hdu, suffix in zip(hdu_list, suffix_list):
-            if outfile.endswith('.gz'):
-                outfile_split = outfile.replace('.fits.gz', f'-{suffix}.fits.gz')
-            else:
-                outfile_split = outfile.replace('.fits', f'-{suffix}.fits')
-            hdus = fits.HDUList()
-            hdus.append(hdu_primary)
-            hdus.append(hdu)
-            write(hdus, tmpfile, outfile_split)
 
     else:
         hdus = fits.HDUList()
@@ -2187,6 +2290,10 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
         tuples.
     out_units : dict
         Mapping from column name to astropy unit.
+    out_nbits : dict
+        Mapping from column name to the number of mantissa bits to keep (see
+        :func:`fastspecfit.util.round_mantissa`), for the columns which are
+        rounded.
 
     """
     import astropy.units as u
@@ -2195,8 +2302,12 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
 
     out_dtype = []
     out_units = {}
+    out_nbits = {}
 
-    def add_field(name, dtype, shape=None, unit=None):
+    def add_field(name, dtype, shape=None, unit=None, nbits=NBITS_DEFAULT):
+        # Use nbits=None for the exact values. By default, floating-point
+        # columns are rounded, and inverse variances never need more than
+        # NBITS_IVAR.
         if shape is not None:
             t = (name, dtype, shape) # subarray
         else:
@@ -2206,22 +2317,25 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
         if unit is not None:
             out_units[name] = unit
 
+        if nbits is not None and np.dtype(dtype).kind == 'f':
+            out_nbits[name] = NBITS_IVAR if 'IVAR' in name.split('_') else nbits
+
     if specphot:
         #add_field('Z', dtype='f8') # redshift
         add_field('SEED', dtype=np.int64)
         if 'stellar' in mode.components:
-            add_field('COEFF', shape=(ncoeff,), dtype='f4')
+            add_field('COEFF', shape=(ncoeff,), dtype='f4', nbits=None)
 
         # chi2, number of data points, and number of free parameters of each fit
         # (for comparing models); CHI2 has the same data points as CHI2_LINE
         if mode.fit_spectra:
-            add_field('CHI2', dtype='f8')
-            add_field('CHI2_LINE', dtype='f8')
+            add_field('CHI2', dtype='f8', nbits=NBITS_CHI2)
+            add_field('CHI2_LINE', dtype='f8', nbits=NBITS_CHI2)
             add_field('NDATA_LINE', dtype=np.int32)
             add_field('NFREE_LINE', dtype=np.int32)
-            add_field('CHI2_CONT', dtype='f8')
+            add_field('CHI2_CONT', dtype='f8', nbits=NBITS_CHI2)
             add_field('NDATA_CONT', dtype=np.int32)
-        add_field('CHI2_PHOT', dtype='f8')
+        add_field('CHI2_PHOT', dtype='f8', nbits=NBITS_CHI2)
         add_field('NDATA_PHOT', dtype=np.int32)
         add_field('NFREE_CONT', dtype=np.int32) # also for CHI2_PHOT
 
@@ -2236,7 +2350,7 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             add_field('AGE_IVAR', dtype='f4', unit=1/u.Gyr**2)
             add_field('ZZSUN', dtype='f4')
             add_field('ZZSUN_IVAR', dtype='f4')
-            add_field('LOGMSTAR', dtype='f4', unit=u.solMass)
+            add_field('LOGMSTAR', dtype='f4', nbits=NBITS_LOG, unit=u.solMass)
             add_field('LOGMSTAR_IVAR', dtype='f4', unit=1/u.solMass**2)
             add_field('SFR', dtype='f4', unit=u.solMass/u.year)
             add_field('SFR_IVAR', dtype='f4', unit=u.year**2/u.solMass**2)
@@ -2264,20 +2378,20 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
         for band, shift in zip(phot.absmag_bands, phot.band_shift):
             band = band.upper()
             shift = int(10*shift)
-            add_field(f'ABSMAG{shift:02d}_{band}', dtype='f4', unit=u.mag) # absolute magnitudes
+            add_field(f'ABSMAG{shift:02d}_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag) # absolute magnitudes
             add_field(f'ABSMAG{shift:02d}_IVAR_{band}', dtype='f4', unit=1/u.mag**2)
-            add_field(f'ABSMAG{shift:02d}_SYNTH_{band}', dtype='f4', unit=u.mag) # absolute magnitudes
+            add_field(f'ABSMAG{shift:02d}_SYNTH_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag) # absolute magnitudes
             add_field(f'ABSMAG{shift:02d}_SYNTH_IVAR_{band}', dtype='f4', unit=1/u.mag**2)
         for band, shift in zip(phot.absmag_bands, phot.band_shift):
             band = band.upper()
             shift = int(10*shift)
-            add_field(f'KCORR{shift:02d}_{band}', dtype='f4', unit=u.mag)
+            add_field(f'KCORR{shift:02d}_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag)
 
         for wave in ['1500', '2800']:
-            add_field(f'LOGLNU_{wave}',  dtype='f4', unit=10**(-28)*u.erg/u.second/u.Hz)
+            add_field(f'LOGLNU_{wave}',  dtype='f4', nbits=NBITS_LOG, unit=10**(-28)*u.erg/u.second/u.Hz)
             add_field(f'LOGLNU_{wave}_IVAR',  dtype='f4', unit=10**(-28)*u.erg/u.second/u.Hz)
         for wave in ['1450', '1700', '3000', '5100']:
-            add_field(f'LOGL_{wave}', dtype='f4', unit=10**(10)*u.solLum)
+            add_field(f'LOGL_{wave}', dtype='f4', nbits=NBITS_LOG, unit=10**(10)*u.solLum)
             add_field(f'LOGL_{wave}_IVAR', dtype='f4', unit=10**(10)*u.solLum)
         for line in ['FLYA_1215', 'FOII_3727', 'FHBETA', 'FOIII_5007', 'FHALPHA']:
             add_field(f'{line}_CONT', dtype='f4', unit=10**(-17)*u.erg/(u.second*u.cm**2*u.Angstrom))
@@ -2299,9 +2413,9 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             # knots and coefficients of the smooth-continuum spline, padded
             # with zeros; see continuum.eval_smooth_continuum
             for cam, nknot in zip(cameras, nsmoothknots, strict=True):
-                add_field(f'SMOOTHKNOTS_{cam.upper()}', shape=(nknot,), dtype='f4', unit=u.Angstrom)
+                add_field(f'SMOOTHKNOTS_{cam.upper()}', shape=(nknot,), dtype='f4', unit=u.Angstrom, nbits=None)
                 add_field(f'SMOOTHCOEFF_{cam.upper()}', shape=(nknot + 2,), dtype='f4',
-                          unit=10**(-17)*u.erg/(u.second*u.cm**2*u.Angstrom))
+                          unit=10**(-17)*u.erg/(u.second*u.cm**2*u.Angstrom), nbits=None)
 
             # aperture corrections
             add_field('APERCORR', dtype='f4') # median aperture correction
@@ -2377,7 +2491,7 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
                     add_field(f'{line}_MOMENT{n}', dtype='f4', unit=u.Angstrom**n)
                     add_field(f'{line}_MOMENT{n}_IVAR', dtype='f4', unit=1/(u.Angstrom**n)**2)
 
-    return np.dtype(out_dtype, align=True), out_units
+    return np.dtype(out_dtype, align=True), out_units, out_nbits
 
 
 def create_output_meta(input_meta, phot, mode='fastspec'):
@@ -2490,7 +2604,7 @@ def create_output_meta(input_meta, phot, mode='fastspec'):
     return meta
 
 
-def create_output_table(records, meta, units, mode='fastspec'):
+def create_output_table(records, meta, units, nbits, mode='fastspec'):
     """Generate the output FASTSPEC/FASTPHOT or SPECPHOT table.
 
     Parameters
@@ -2501,6 +2615,9 @@ def create_output_table(records, meta, units, mode='fastspec'):
         Output metadata table from :func:`create_output_meta`.
     units : dict
         Mapping from column name to astropy unit.
+    nbits : dict
+        Mapping from column name to the number of mantissa bits to keep; see
+        :func:`get_output_dtype`.
     mode : str or :class:`~fastspecfit.modes.FitMode`, optional
         Fitting mode. Defaults to ``'fastspec'``.
 
@@ -2521,8 +2638,7 @@ def create_output_table(records, meta, units, mode='fastspec'):
     if mode.stacked:
         initcols = ('STACKID', 'SURVEY', 'PROGRAM')
     else:
-        initcols = ('TARGETID', 'SURVEY', 'PROGRAM', 'UNIQPIX', 'HEALPIX',
-                    'TILEID', 'NIGHT', 'FIBER', 'EXPID')
+        initcols = [col for col in ID_COLUMNS if col != 'STACKID']
     initcols = [col for col in initcols if col in metacols]
 
     cdata = [meta[col] for col in initcols]
@@ -2530,8 +2646,11 @@ def create_output_table(records, meta, units, mode='fastspec'):
     output_table = Table()
     output_table.add_columns(cdata)
 
-    # Now add the measurements. Columns and their dtypes are inferred from the
-    # array's dtype.
-    output_table = hstack((output_table, Table(np.array(records), units=units)))
+    # Now add the measurements, rounded to their output precision. Columns and
+    # their dtypes are inferred from the array's dtype.
+    records = np.array(records)
+    for col, nbit in nbits.items():
+        records[col] = round_mantissa(records[col], nbit)
+    output_table = hstack((output_table, Table(records, units=units)))
 
     return output_table

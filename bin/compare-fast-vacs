@@ -3,7 +3,8 @@
 
 Supports both the current data model (SPECPHOT + FASTSPEC HDUs, v3+) and the
 older single-FASTSPEC-HDU layout (v2.5.x).  HDU structure is auto-detected, so
-old and new catalogs can be compared freely.
+old and new catalogs can be compared freely.  Merged HDF5 catalogs are also
+supported (specify the main file, without -lines or -extra).
 
 Example
 -------
@@ -23,6 +24,9 @@ import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 
+from fastspecfit.hdf5 import is_hdf5, list_columns
+from fastspecfit.io import read_fastspecfit
+
 matplotlib.use('Agg')
 
 INCH = 3.0   # inches per panel
@@ -38,6 +42,40 @@ LINES = [
     'SII_6716',
 ]
 
+# (column, dolog, ivar_col)
+STELLAR = [
+    ('LOGMSTAR',     False, 'LOGMSTAR_IVAR'),
+    ('SFR',          True,  'SFR_IVAR'),
+    ('VDISP',        False, 'VDISP_IVAR'),
+    ('TAUV',         False, 'TAUV_IVAR'),
+    ('AGE',          True,  'AGE_IVAR'),
+    ('DN4000',       False, 'DN4000_IVAR'),
+    ('DN4000_OBS',   False, 'DN4000_IVAR'),
+    ('DN4000_MODEL', False, 'DN4000_MODEL_IVAR'),
+    ('APERCORR',     False, None),
+]
+
+DOUBLETS = [
+    'MGII_DOUBLET_RATIO',
+    'OII_DOUBLET_RATIO',
+    'OIII_DOUBLET_RATIO',
+    'SII_DOUBLET_RATIO',
+    'NII_DOUBLET_RATIO',
+    'OIIRED_DOUBLET_RATIO',
+]
+
+# (suffix, dolog, ivar_suffix_or_None)
+LINE_QUANTITIES = [
+    ('FLUX',    True,  'FLUX_IVAR'),
+    ('AMP',     True,  'AMP_IVAR'),
+    ('BOXFLUX', True,  'BOXFLUX_IVAR'),
+    ('SIGMA',   False, 'SIGMA_IVAR'),
+    ('VSHIFT',  False, 'VSHIFT_IVAR'),
+    ('CONT',    True,  'CONT_IVAR'),
+    ('EW',      True,  'EW_IVAR'),
+    ('CHI2',    True,  None),
+]
+
 # ---------------------------------------------------------------------------
 # I/O
 # ---------------------------------------------------------------------------
@@ -45,6 +83,27 @@ LINES = [
 def _hdu_names(filepath):
     with fitsio.FITS(filepath) as fits:
         return {hdu.get_extname().upper() for hdu in fits}
+
+
+def read_hdf5_catalog(filepath):
+    """Like :func:`read_catalog`, but only read the columns which are plotted,
+    since these catalogs can be very large."""
+    wanted = {'TARGETID', 'SURVEY', 'PROGRAM'}
+    for col, _, ivar in STELLAR:
+        wanted |= {col, ivar}
+    for col in DOUBLETS:
+        wanted |= {col, f'{col}_IVAR'}
+    for line in LINES:
+        for suffix, _, ivar in LINE_QUANTITIES:
+            wanted |= {f'{line}_{suffix}', f'{line}_{ivar}'}
+
+    columns = list_columns(filepath)
+    if 'FASTSPEC' not in columns:
+        raise ValueError(f'No FASTSPEC table found in {filepath} or its companion files')
+    specphot = wanted & columns['SPECPHOT']
+    cat = read_fastspecfit(filepath, metadata_columns=['TARGETID'], specphot_columns=specphot,
+                           fastspec_columns=(wanted & columns['FASTSPEC']) - specphot)
+    return {col: table[col].data for table in (cat.fastfit, cat.specphot) for col in table.colnames}
 
 
 def read_catalog(filepath):
@@ -55,6 +114,9 @@ def read_catalog(filepath):
     same-named FASTSPEC columns only for non-identifier fields.
 
     """
+    if is_hdf5(filepath):
+        return read_hdf5_catalog(filepath)
+
     hdus = _hdu_names(filepath)
     data = {}
 
@@ -85,15 +147,41 @@ def read_catalog(filepath):
 # Matching
 # ---------------------------------------------------------------------------
 
+def _survey_program_rows(cat):
+    """Return the rows of each (survey, program)."""
+    surveys, isurvey = np.unique(cat['SURVEY'], return_inverse=True)
+    programs, iprogram = np.unique(cat['PROGRAM'], return_inverse=True)
+    rows = {}
+    for ii, survey in enumerate(_decode(surveys)):
+        for jj, program in enumerate(_decode(programs)):
+            these = np.flatnonzero((isurvey == ii) & (iprogram == jj))
+            if len(these) > 0:
+                rows[survey, program] = these
+    return rows
+
+
 def match_catalogs(cat1, cat2, nmax=None, seed=1):
-    """Match two catalogs on TARGETID.
+    """Match two catalogs on SURVEY, PROGRAM, and TARGETID, since a target can
+    be in more than one survey or program, or just on TARGETID if either
+    catalog does not have the others.
 
     Returns index arrays (idx1, idx2) into cat1 and cat2, with an optional
     random subsample of size nmax applied after matching.
 
     """
-    _, idx1, idx2 = np.intersect1d(
-        cat1['TARGETID'], cat2['TARGETID'], return_indices=True)
+    if all(col in cat for cat in (cat1, cat2) for col in ('SURVEY', 'PROGRAM')):
+        rows1, rows2 = _survey_program_rows(cat1), _survey_program_rows(cat2)
+        pairs = [(rows1[key], rows2[key]) for key in rows1 if key in rows2]
+    else:
+        pairs = [(np.arange(len(cat1['TARGETID'])), np.arange(len(cat2['TARGETID'])))]
+
+    idx1, idx2 = [np.arange(0)], [np.arange(0)]
+    for these1, these2 in pairs:
+        _, match1, match2 = np.intersect1d(
+            cat1['TARGETID'][these1], cat2['TARGETID'][these2], return_indices=True)
+        idx1.append(these1[match1])
+        idx2.append(these2[match2])
+    idx1, idx2 = np.concatenate(idx1), np.concatenate(idx2)
 
     if nmax is not None and len(idx1) > nmax:
         rng = np.random.default_rng(seed)
@@ -229,26 +317,13 @@ def cover_page(pdf, filepath1, filepath2, label1, label2, cat1, cat2, n_matched)
 def stellar_page(pdf, cat1, cat2, idx1, idx2, label1, label2):
     """Compare stellar population / SPECPHOT parameters."""
 
-    # (column, dolog, ivar_col) -- AV is the old-model name for TAUV
-    params = [
-        ('LOGMSTAR',     False, 'LOGMSTAR_IVAR'),
-        ('SFR',          True,  'SFR_IVAR'),
-        ('VDISP',        False, 'VDISP_IVAR'),
-        ('TAUV',         False, 'TAUV_IVAR'),
-        ('AGE',          True,  'AGE_IVAR'),
-        ('DN4000',       False, 'DN4000_IVAR'),
-        ('DN4000_OBS',   False, 'DN4000_IVAR'),
-        ('DN4000_MODEL', False, 'DN4000_MODEL_IVAR'),
-        ('APERCORR',     False, None),
-    ]
-
     # Fall back to AV for old catalogs that predate TAUV
     params = [
         ('AV' if col == 'TAUV' and 'TAUV' not in cat1 and 'AV' in cat1
          else col,
          dolog,
          None if col == 'TAUV' and 'TAUV' not in cat1 else ivar)
-        for col, dolog, ivar in params
+        for col, dolog, ivar in STELLAR
     ]
 
     ncols, nrows = 3, 3
@@ -272,21 +347,12 @@ def stellar_page(pdf, cat1, cat2, idx1, idx2, label1, label2):
 
 def doublets_page(pdf, cat1, cat2, idx1, idx2, label1, label2):
     """Compare doublet line ratios."""
-    doublets = [
-        'MGII_DOUBLET_RATIO',
-        'OII_DOUBLET_RATIO',
-        'OIII_DOUBLET_RATIO',
-        'SII_DOUBLET_RATIO',
-        'NII_DOUBLET_RATIO',
-        'OIIRED_DOUBLET_RATIO',
-    ]
-
     ncols, nrows = 3, 2
     fig, axes = plt.subplots(nrows, ncols,
                              figsize=(INCH * ncols, INCH * nrows))
     fig.suptitle('Doublet line ratios', fontsize=10)
 
-    for ax, col in zip(axes.flat, doublets):
+    for ax, col in zip(axes.flat, DOUBLETS):
         x, y, lims = _prep(cat1, cat2, idx1, idx2, col,
                            dolog=False, ivar_col=col + '_IVAR')
         if x is None:
@@ -321,24 +387,12 @@ def line_page(pdf, cat1, cat2, idx1, idx2, label1, label2, line):
 
     idx1s, idx2s = idx1[snr_mask], idx2[snr_mask]
 
-    # (suffix, dolog, ivar_suffix_or_None)
-    quantities = [
-        ('FLUX',    True,  'FLUX_IVAR'),
-        ('AMP',     True,  'AMP_IVAR'),
-        ('BOXFLUX', True,  'BOXFLUX_IVAR'),
-        ('SIGMA',   False, 'SIGMA_IVAR'),
-        ('VSHIFT',  False, 'VSHIFT_IVAR'),
-        ('CONT',    True,  'CONT_IVAR'),
-        ('EW',      True,  'EW_IVAR'),
-        ('CHI2',    True,  None),
-    ]
-
     ncols, nrows = 4, 2
     fig, axes = plt.subplots(nrows, ncols,
                              figsize=(INCH * ncols, INCH * nrows))
     fig.suptitle(f'{line}   (N with S/N > {SNR_MIN}: {n_snr:,d})', fontsize=10)
 
-    for ax, (suf, dolog, ivar_suf) in zip(axes.flat, quantities):
+    for ax, (suf, dolog, ivar_suf) in zip(axes.flat, LINE_QUANTITIES):
         col  = f'{line}_{suf}'
         ivar = f'{line}_{ivar_suf}' if ivar_suf else None
         x, y, lims = _prep(cat1, cat2, idx1s, idx2s, col,
@@ -349,7 +403,7 @@ def line_page(pdf, cat1, cat2, idx1, idx2, label1, label2, line):
             _hexbin_panel(ax, x, y, lims,
                           f'{suf} [{label2}]', f'{suf} [{label1}]', dolog)
 
-    for ax in axes.flat[len(quantities):]:
+    for ax in axes.flat[len(LINE_QUANTITIES):]:
         ax.axis('off')
 
     fig.tight_layout()
@@ -367,9 +421,9 @@ def main():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument('newcat',
-                        help='New / release-candidate catalog FITS file')
+                        help='New / release-candidate catalog (FITS or HDF5)')
     parser.add_argument('refcat',
-                        help='Reference / existing VAC FITS file')
+                        help='Reference / existing VAC (FITS or HDF5)')
     parser.add_argument('--outfile', default='compare-fast-vacs.pdf',
                         help='Output PDF path')
     parser.add_argument('--label1', default=None,
@@ -384,7 +438,7 @@ def main():
 
     def stem(path):
         base = os.path.basename(path)
-        for ext in ('.fits.gz', '.fits.fz', '.fits'):
+        for ext in ('.fits.gz', '.fits.fz', '.fits', '.h5'):
             if base.endswith(ext):
                 return base[:-len(ext)]
         return os.path.splitext(base)[0]
@@ -397,7 +451,7 @@ def main():
     print(f'Reading {args.refcat}')
     cat2 = read_catalog(args.refcat)
 
-    print('Matching on TARGETID ...')
+    print('Matching the catalogs ...')
     idx1, idx2 = match_catalogs(cat1, cat2, nmax=args.nmax, seed=args.seed)
     print(f'  N = {len(idx1):,d} matched objects')
 

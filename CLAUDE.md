@@ -61,7 +61,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 - `profile-fastspec` (bin script) — profiling tool for fastspec performance
 - `build-mini-specprod` (bin script) — subset Redrock/coadd/afterburner/Tractor files for a sample of TARGETIDs into a mini `$DESI_ROOT`-like tree, for testing off-NERSC
 - `vac-statistics` (bin script) — print summary statistics for a FastSpecFit VAC
-- `validate-fast-vac` (bin script) — run fitsverify/NaN checks across a VAC directory, or write per-directory SHA-256 checksums
+- `validate-fast-vac` (bin script) — run fitsverify, HDF5 checksum, and NaN checks across a VAC directory, or write per-directory SHA-256 checksums
 - `build-templates` (bin script) — build the SPS template files; requires `python-fsps`
 - `get-cutouts` (bin script) — MPI wrapper to generate image cutouts ahead of a VAC release
 
@@ -92,13 +92,14 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | Module | Role |
 |---|---|
 | `fastspecfit.py` | CLI parsing, top-level `fastspec`/`fastphot` drivers, per-object dispatch |
-| `modes.py` | `FitMode` registry of the fitting modes (`fastspec`, `fastphot`, `stackfit`): driver, output HDU and file prefix, and continuum components (which define the `SPECPHOT` columns) |
+| `modes.py` | `FitMode` registry of the fitting modes (`fastspec`, `fastphot`, `stackfit`): driver, output HDU and file prefix, the companion file of each column in merged catalogs, and continuum components (which define the `SPECPHOT` columns) |
 | `options.py` | Command-line options shared by all the drivers and `mpi-fastspecfit`, which forwards them automatically; add new fitting options here. `infer_model_options` gets the model options from a catalog header for `fastqa` and `build_models` |
 | `continuum.py` | `ContinuumTools` class — stellar SED fitting against SPS templates with dust attenuation and velocity dispersion |
 | `vdisp.py` | `VdispSolver` class — variable-projection solver for the stellar velocity dispersion and tau(V), shared by all Monte Carlo realizations of a spectrum |
 | `emlines.py` | `EMFitTools` class — emission-line fitting orchestration |
 | `emline_fit/` | Numba-accelerated emission-line model (Gaussian point evaluation at pixel centers), Jacobian, sparse representation, parameter mapping, variable-projection solver (`solver.py`), and public interface (`interface.py`, `utils.py`) |
 | `models.py` | `build_models` — rebuilds the best-fit model spectra from a catalog; new continuum components are registered in `CONTINUUM_MODELS` |
+| `hdf5.py` | Merged catalogs in HDF5 format: `CatalogWriter` (streaming), `read_catalog`, and `check_file`; use `io.read_fastspecfit` to read them |
 | `io.py` | `DESISpectra` class for reading DESI spectra; output FITS writing |
 | `photometry.py` | `Photometry` class — filter curves (via speclite), photometric bands, dust reddening |
 | `templates.py` | `Templates` class — reads SPS template FITS files, convolves them to a given velocity dispersion |
@@ -140,3 +141,7 @@ Numba `@jit` decorators are used heavily in `emline_fit/`, `continuum.py`, `vdis
 - `MODELS` — best-fit model spectra arrays; only written with `--write-models` (use `models.build_models` instead)
 
 `fastphot` output lacks `FASTSPEC` and `MODELS` (photometry-only mode).
+
+`get_output_dtype` in `io.py` sets the type, units, and precision of every output column. Floating-point columns are rounded by default (`NBITS_DEFAULT`), so use `nbits=None` for anything which must be exact, e.g., model coefficients.
+
+Merged catalogs (`mpi-fastspecfit --merge`) are row-matched HDF5 files: the main file (`METADATA` and `SPECPHOT`), and `-lines` and `-extra` companions with the `FASTSPEC` columns. `--merge-format fits` writes FITS files instead.

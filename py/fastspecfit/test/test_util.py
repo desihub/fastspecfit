@@ -216,3 +216,45 @@ def test_reduced_chi2():
 
     nofit = Table({'CHI2_PHOT': [0.], 'NDATA_PHOT': [0], 'NFREE_CONT': [0]})[0]
     assert reduced_chi2(nofit, 'PHOT') == 0.
+
+
+@pytest.mark.parametrize('dtype', ['f4', 'f8', '>f4'])
+@pytest.mark.parametrize('nbits', [8, 13, 16])
+def test_round_mantissa(dtype, nbits):
+    """The error is bounded, the low bits are zero, and rounding is stable."""
+    from fastspecfit.util import round_mantissa
+
+    rng = np.random.default_rng(1)
+    values = (rng.normal(size=1000) * 10.**rng.uniform(-20., 20., 1000)).astype(dtype)
+    original = values.copy()
+    rounded = round_mantissa(values, nbits)
+
+    assert np.array_equal(values, original) # not modified
+    assert rounded.dtype == values.dtype
+    assert np.any(rounded != values)
+    assert np.all(np.abs(rounded - values) <= 2.**-(nbits+1) * np.abs(values))
+    assert np.array_equal(round_mantissa(rounded, nbits), rounded)
+    # an exact multiple of the last bit which is kept
+    mantissa = np.frexp(rounded.astype('f8'))[0] * 2.**(nbits+1)
+    assert np.array_equal(mantissa, np.rint(mantissa))
+
+
+def test_round_mantissa_special():
+    """Special values, other types, and enough bits are not changed."""
+    from fastspecfit.util import round_mantissa
+
+    big = np.finfo('f4').max
+    values = np.array([0., -0., 1., -2., np.inf, -np.inf, np.nan, big, -big], dtype='f4')
+    rounded = round_mantissa(values, 13)
+    assert np.array_equal(rounded, values, equal_nan=True)
+    assert np.array_equal(np.signbit(rounded), np.signbit(values))
+
+    # a NaN with every bit set must not wrap around
+    nan = np.array([0xffffffff], dtype='u4').view('f4')
+    assert np.isnan(round_mantissa(nan, 13))
+
+    values = np.array([np.pi, np.e], dtype='f4')
+    assert np.array_equal(round_mantissa(values, None), values)
+    assert np.array_equal(round_mantissa(values, 23), values)
+    assert np.array_equal(round_mantissa(np.array([2**30 + 1]), 8), [2**30 + 1])
+    assert round_mantissa(values.reshape(2, 1), 8).shape == (2, 1)

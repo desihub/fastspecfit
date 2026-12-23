@@ -49,7 +49,8 @@ def test_reproduce_models(output, request, coadd, templates):
     assert np.any(smooth != 0.) and np.any(lines != 0.)
     assert np.allclose(result.continuum[good], stellar[good], atol=1e-4)
     assert np.allclose(result.smooth[good], smooth[good], atol=1e-5)
-    assert np.allclose(result.lines[good], lines[good], atol=1e-4)
+    # the line parameters are rounded in the catalog; see io.get_output_dtype
+    assert np.allclose(result.lines[good], lines[good], atol=1e-4*np.max(lines))
 
 
 def test_reproduce_stack_models(filenames, templates, tmp_path):

@@ -255,13 +255,16 @@ def main():
                                 'concurrency, not compute parallelism, and is independent of --mp.')
 
     merge_group = parser.add_argument_group('Merging')
-    merge_group.add_argument('--merge', action='store_true', help='Merge all individual catalogs (for a given survey and program) into one large file.')
+    merge_group.add_argument('--merge', action='store_true', help='Merge all the individual catalogs of each survey and program.')
     merge_group.add_argument('--mergedir', type=str, help='Output directory for merged catalogs.')
-    merge_group.add_argument('--merge-suffix', type=str, help='Filename suffix for merged catalogs.')
-    merge_group.add_argument('--mergeall', action='store_true', help='Merge all the individual merged catalogs into a single merged catalog.')
-    merge_group.add_argument('--mergeall-main', action='store_true', help='Merge all the main catalogs.')
-    merge_group.add_argument('--mergeall-sv', action='store_true', help='Merge all the SV catalogs.')
-    merge_group.add_argument('--mergeall-special', action='store_true', help='Merge all the special catalogs.')
+    merge_group.add_argument('--merge-suffix', type=str, help='Filename suffix of the merged catalog (only used with --samplefile).')
+
+    merge_group.add_argument('--merge-format', type=str, default='hdf5', choices=['hdf5', 'fits'],
+                             help='Format of the merged catalogs. In HDF5, the SV and special surveys are each merged into '
+                                  'one catalog, if all their programs are requested.')
+    merge_group.add_argument('--merge-nside', type=int, default=1,
+                             help='Only used with --merge-format fits: divide the largest catalogs using healpixels with '
+                                  'this nside, or 0 to not divide them.')
 
     exec_group = parser.add_argument_group('Execution control')
     exec_group.add_argument('--verbose', action='store_true', help='More verbose output.')
@@ -365,55 +368,16 @@ def main():
         if args.healpix is not None:
             args.healpix = args.healpix.split(',')
 
-    if args.mergeall_main or args.mergeall_sv or args.mergeall_special:
-        args.mergeall = True
-
-    if args.merge or args.mergeall:
+    if args.merge:
         from fastspecfit.mpi import merge_fastspecfit
 
-        # convenience code to make the super-merge catalogs, e.g., fastspec-iron-{main,special,sv}.fits
-        fastprefix = get_mode(args.mode).prefix
-
-        if args.mergeall_main or args.mergeall_sv or args.mergeall_special:
-            from glob import glob
-            if args.mergedir is None:
-                mergedir = os.path.join(outdir_data, args.specprod, 'catalogs')
-            else:
-                mergedir = args.mergedir
-
-            if args.mergeall_main:
-                args.merge_suffix = f'{args.specprod}-main'
-                fastfiles_to_merge = sorted(glob(os.path.join(mergedir, f'{fastprefix}-{args.specprod}-main-*.fits')))
-            elif args.mergeall_special:
-                args.merge_suffix = f'{args.specprod}-special'
-                fastfiles_to_merge = sorted(glob(os.path.join(mergedir, f'{fastprefix}-{args.specprod}-special-*.fits')))
-            elif args.mergeall_sv:
-                args.merge_suffix = f'{args.specprod}-sv'
-                fastfiles_to_merge = sorted(list(set(glob(os.path.join(mergedir, f'{fastprefix}-{args.specprod}-*.fits'))) -
-                                                 set(glob(os.path.join(mergedir, f'{fastprefix}-{args.specprod}-main.fits'))) -
-                                                 set(glob(os.path.join(mergedir, f'{fastprefix}-{args.specprod}-special.fits'))) -
-                                                 set(glob(os.path.join(mergedir, f'{fastprefix}-{args.specprod}-special-*.fits'))) -
-                                                 set(glob(os.path.join(mergedir, f'{fastprefix}-{args.specprod}-main-*.fits'))) -
-                                                 set(glob(os.path.join(mergedir, f'{fastprefix}-{args.specprod}-sv.fits')))))
-            else:
-                fastfiles_to_merge = None
-        else:
-            fastfiles_to_merge = None
-
-        if args.samplefile is not None:
-            merge_fastspecfit(specprod=args.specprod, specprod_dir=specprod_dir, coadd_type=args.coadd_type,
-                              sample=sample, merge_suffix=args.merge_suffix,
-                              outdir_data=outdir_data, fastfiles_to_merge=fastfiles_to_merge,
-                              outsuffix=args.merge_suffix, mergedir=args.mergedir, overwrite=args.overwrite,
-                              mode=args.mode, supermerge=args.mergeall, mp=args.mp)
-        else:
-            merge_fastspecfit(specprod=args.specprod, specprod_dir=specprod_dir, coadd_type=args.coadd_type,
-                              survey=args.survey, program=args.program, healpix=args.healpix,
-                              tile=args.tile, night=args.night, outdir_data=outdir_data,
-                              fastfiles_to_merge=fastfiles_to_merge, outsuffix=args.merge_suffix,
-                              mergedir=args.mergedir, overwrite=args.overwrite,
-                              mode=args.mode, supermerge=args.mergeall, mp=args.mp,
-                              nside_main=1)
+        merge_fastspecfit(specprod=args.specprod, specprod_dir=specprod_dir, coadd_type=args.coadd_type,
+                          survey=args.survey, program=args.program, healpix=args.healpix,
+                          tile=args.tile, night=args.night, sample=sample,
+                          merge_suffix=args.merge_suffix, outdir_data=outdir_data,
+                          mergedir=args.mergedir, overwrite=args.overwrite,
+                          mode=args.mode, mp=args.mp, merge_format=args.merge_format,
+                          nside=args.merge_nside, nthreads=args.plan_threads)
         return
 
 

@@ -60,10 +60,25 @@ Merged Catalogs
 
 Most users will be interested in the merged ``FastSpecFit`` catalogs, which
 combine all the individual `healpix` catalogs for a given ``SURVEY`` and
-``PROGRAM`` into a single file. Relative to the top-level data release directory
-``VACDIR``, the merged catalog filenames have the following syntax::
+``PROGRAM``. Relative to the top-level data release directory ``VACDIR``, the
+merged catalog filenames have the following syntax, where ``SPECPROD`` is the
+name of the spectroscopic production (e.g., ``loa``)::
 
-  $VACDIR/catalogs/{fastspec,fastphot}-SURVEY-PROGRAM.fits
+  $VACDIR/catalogs/{fastspec,fastphot}-SPECPROD-SURVEY-PROGRAM.fits
+
+.. note::
+
+   Starting with version 4.0.0 of ``FastSpecFit``, the merged catalogs are
+   instead in HDF5 format, and there are just five of them::
+
+     $VACDIR/catalogs/{fastspec,fastphot}-SPECPROD-{sv,special,main-bright,main-dark,main-backup}.h5
+
+   The ``sv`` catalog has all the ``cmx``, ``sv1``, ``sv2``, and ``sv3`` targets,
+   and ``sv`` and ``special`` include all the programs. The ``fastspec`` catalogs
+   also have companion files with the emission-line (``-lines.h5``) and other
+   spectroscopic (``-extra.h5``) measurements. See :ref:`Merged HDF5
+   Catalogs<reading merged catalogs>` for how to read them. The following notes
+   only apply to the FITS catalogs.
 
 .. note::
 
@@ -80,7 +95,7 @@ combine all the individual `healpix` catalogs for a given ``SURVEY`` and
    healpixel to keep individual file sizes manageable. In that case the
    filenames follow the pattern::
 
-     {fastspec,fastphot}-SURVEY-PROGRAM-nside1-hpNN.fits
+     {fastspec,fastphot}-SPECPROD-SURVEY-PROGRAM-nside1-hpNN.fits
 
    where ``NN`` runs from ``00`` to ``11``, corresponding to the 12 nside=1
    healpixels covering the full sky. Individual VAC pages document which

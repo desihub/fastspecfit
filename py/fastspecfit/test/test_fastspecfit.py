@@ -142,7 +142,7 @@ def test_fastspec_fixedtauv(fastspec_fixedtauv_output):
     the bounds are recorded in the primary header."""
     import fitsio
     data = fitsio.read(fastspec_fixedtauv_output, ext='SPECPHOT')
-    assert np.allclose(data['TAUV'], 0.3)
+    assert np.allclose(data['TAUV'], 0.3, rtol=1e-4) # rounded in the catalog
     assert np.all(data['TAUV_IVAR'] == 0.)
     assert np.all(data['LOGMSTAR'] > 0.)
     hdr = fitsio.read_header(fastspec_fixedtauv_output)
@@ -442,3 +442,25 @@ def test_read_fastspecfit(fastspec_output, fastphot_output):
         meta, specphot, fastfit, coadd_type, fastphot = cat
 
     assert read_fastspecfit('missing.fits').specphot is None
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_output_precision(fastspec_output):
+    """The measurements are rounded and the coefficients are not."""
+    from fastspecfit.io import (NBITS_CHI2, NBITS_DEFAULT, NBITS_IVAR, NBITS_LOG,
+                                read_fastspecfit)
+    from fastspecfit.util import round_mantissa
+
+    cat = read_fastspecfit(fastspec_output)
+    for table in (cat.specphot, cat.fastfit):
+        for name in table.colnames:
+            if 'IVAR' in name.split('_'):
+                assert np.array_equal(round_mantissa(table[name], NBITS_IVAR), table[name]), name
+
+    for name, nbits in (('VDISP', NBITS_DEFAULT), ('LOGMSTAR', NBITS_LOG), ('CHI2', NBITS_CHI2)):
+        assert np.array_equal(round_mantissa(cat.specphot[name], nbits), cat.specphot[name]), name
+    for name in ('OIII_5007_FLUX', 'HALPHA_AMP'):
+        assert np.array_equal(round_mantissa(cat.fastfit[name], NBITS_DEFAULT), cat.fastfit[name]), name
+
+    coeff = np.asarray(cat.specphot['COEFF'])
+    assert not np.array_equal(round_mantissa(coeff, NBITS_LOG), coeff)

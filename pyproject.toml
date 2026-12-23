@@ -28,6 +28,7 @@ dependencies = [
     "seaborn",
     "matplotlib",
     "fitsio",
+    "h5py",
     "speclite",
     "desiutil",
     "desitarget",

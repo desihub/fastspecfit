@@ -8,6 +8,13 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.0.0 (unreleased)
 ------------------
 
+* Write the merged catalogs in HDF5 format [`PR #328`_]:
+
+  * Five catalogs (``sv``, ``special``, and ``main-{bright,dark,backup}``), each
+    divided into row-matched files; ``read_fastspecfit`` reads both formats.
+  * Round the measurements to a precision set in the data model.
+  * Remove the ``--mergeall`` options; use ``--merge-format fits`` for FITS files.
+
 * Store the smooth continuum and make the ``MODELS`` extension optional
   [`PR #325`_]:
 
@@ -52,6 +59,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #322`: https://github.com/desihub/fastspecfit/pull/322
 .. _`PR #323`: https://github.com/desihub/fastspecfit/pull/323
 .. _`PR #325`: https://github.com/desihub/fastspecfit/pull/325
+.. _`PR #328`: https://github.com/desihub/fastspecfit/pull/328
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)

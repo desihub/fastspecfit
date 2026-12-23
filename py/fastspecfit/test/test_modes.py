@@ -92,3 +92,20 @@ def test_component_columns():
     missing = set(stars) - set(nostars)
     assert {'COEFF', 'VDISP', 'TAUV', 'LOGMSTAR', 'DN4000'} <= missing
     assert not any(col.startswith(('CHI2', 'NDATA', 'NFREE', 'ABSMAG', 'LOGL_')) for col in missing)
+
+
+def test_companions():
+    """The file of each FASTSPEC column depends on the type of measurement."""
+    from fastspecfit.modes import get_mode
+
+    assert get_mode('fastphot').companions == ()
+    mode = get_mode('fastspec')
+    assert mode.companions == ('lines', 'extra')
+    for line in ('OIII_5007', 'HALPHA_BROAD'):
+        for name in ('AMP', 'FLUX', 'EW', 'SIGMA', 'VSHIFT'):
+            assert mode.get_companion(f'{line}_{name}') == 'lines'
+            assert mode.get_companion(f'{line}_{name}_IVAR') == 'lines'
+        for name in ('BOXFLUX', 'BOXFLUX_IVAR', 'CONT', 'CHI2', 'NPIX'):
+            assert mode.get_companion(f'{line}_{name}') == 'extra'
+    for name in ('APERCORR', 'SMOOTHKNOTS_B', 'OII_DOUBLET_RATIO'):
+        assert mode.get_companion(name) == 'extra'
