@@ -35,7 +35,8 @@ Modeling the Stellar Continuum
 K-Corrections and Rest-Frame Photometry
 ---------------------------------------
 
-* K-corrections.
+* K-corrections; the observed-frame bandpass used to derive each one is in the
+  ``KCORR*_OBSBAND_*`` columns.
 * Default cosmology.
   
 If the inverse variance on a given absolutely magnitude is zero it means that

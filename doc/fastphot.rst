@@ -152,7 +152,7 @@ Name                   Type        Units      Description
              TSNR2_QSO float32                Like TSNR2_BGS but for QSO targets.
              TSNR2_LYA float32                Like TSNR2_BGS but for LYA targets.
                PHOTSYS  bytes1                Photometric system (*N* or *S*).
-                 LS_ID   int64                Unique Legacy Surveys identification number.
+                 LS_ID   int64                Unique Legacy Surveys identification number. For DR11, this is LS_ID_DR11, which is encoded differently than in earlier releases.
            FIBERFLUX_G float32           nmgy Fiber *g*-band flux corrected for Galactic extinction.
            FIBERFLUX_R float32           nmgy Like FIBERFLUX_G but for the *r*-band.
            FIBERFLUX_Z float32           nmgy Like FIBERFLUX_G but for the *z*-band.
@@ -249,18 +249,6 @@ Name                          Type         Units                         Descrip
       FLUX_SYNTH_PHOTMODEL_W2      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W2*-band.
       FLUX_SYNTH_PHOTMODEL_W3      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W3*-band.
       FLUX_SYNTH_PHOTMODEL_W4      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W4*-band.
-        ABSMAG10_DECAM_G [4]_      float32                           mag Absolute magnitude in DECam *g*-band band-shifted to z=1.0 assuming h=1.0.
-        ABSMAG10_IVAR_DECAM_G      float32                      1 / mag2 Inverse variance corresponding to ABSMAG10_DECAM_G.
-       ABSMAG10_SYNTH_DECAM_G      float32                           mag Synthesized absolute magnitude in DECam *g*-band band-shifted to z=1.0 assuming h=1.0.
-  ABSMAG10_SYNTH_IVAR_DECAM_G      float32                      1 / mag2 Inverse variance corresponding to ABSMAG10_SYNTH_DECAM_G.
-        ABSMAG10_DECAM_R [4]_      float32                           mag Like ABSMAG10_DECAM_G but for DECam *r*-band.
-        ABSMAG10_IVAR_DECAM_R      float32                      1 / mag2 Like ABSMAG10_IVAR_DECAM_G but for DECam *r*-band.
-       ABSMAG10_SYNTH_DECAM_R      float32                           mag Like ABSMAG10_SYNTH_DECAM_G but for DECam *r*-band.
-  ABSMAG10_SYNTH_IVAR_DECAM_R      float32                      1 / mag2 Like ABSMAG10_SYNTH_IVAR_DECAM_G but for DECam *r*-band.
-        ABSMAG10_DECAM_Z [4]_      float32                           mag Like ABSMAG10_DECAM_G but for DECam *z*-band.
-        ABSMAG10_IVAR_DECAM_Z      float32                      1 / mag2 Like ABSMAG10_IVAR_DECAM_G but for DECam *z*-band.
-       ABSMAG10_SYNTH_DECAM_Z      float32                           mag Like ABSMAG10_SYNTH_DECAM_G but for DECam *z*-band.
-  ABSMAG10_SYNTH_IVAR_DECAM_Z      float32                      1 / mag2 Like ABSMAG10_SYNTH_IVAR_DECAM_G but for DECam *z*-band.
               ABSMAG00_U [4]_      float32                           mag Absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 assuming h=1.0.
               ABSMAG00_IVAR_U      float32                      1 / mag2 Inverse variance corresponding to ABSMAG00_U.
              ABSMAG00_SYNTH_U      float32                           mag Synthesized absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 assuming h=1.0.
@@ -301,9 +289,6 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
              ABSMAG01_IVAR_W1      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_W1.
             ABSMAG01_SYNTH_W1      float32                           mag Synthesized absolute magnitude in WISE *W1*-band band-shifted to z=0.1 assuming h=1.0.
        ABSMAG01_SYNTH_IVAR_W1      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_SYNTH_W1.
-              KCORR10_DECAM_G      float32                           mag K-correction used to derive ABSMAG10_DECAM_G band-shifted to z=1.0.
-              KCORR10_DECAM_R      float32                           mag Like KCORR10_DECAM_G but for DECam *r*-band.
-              KCORR10_DECAM_Z      float32                           mag Like KCORR10_DECAM_G but for DECam *z*-band.
                     KCORR00_U      float32                           mag K-correction used to derive ABSMAG00_U band-shifted to z=0.0.
                     KCORR00_B      float32                           mag Like KCORR00_U but for Johnson/Cousins *B*-band.
                     KCORR00_V      float32                           mag Like KCORR00_U but for Johnson/Cousins *V*-band.
@@ -314,6 +299,16 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
                KCORR01_SDSS_I      float32                           mag Like KCORR01_SDSS_U but for SDSS *i*-band.
                KCORR01_SDSS_Z      float32                           mag Like KCORR01_SDSS_U but for SDSS *z*-band.
                    KCORR01_W1      float32                           mag K-correction used to derive ABSMAG01_W1 band-shifted to z=0.1.
+       KCORR00_OBSBAND_U [4]_      int16                                 Index of the observed-frame bandpass used to derive ABSMAG00_U.
+            KCORR00_OBSBAND_B      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG00_B.
+            KCORR00_OBSBAND_V      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG00_V.
+    KCORR00_OBSBAND_TWOMASS_J      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG00_TWOMASS_J.
+       KCORR01_OBSBAND_SDSS_U      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_U.
+       KCORR01_OBSBAND_SDSS_G      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_G.
+       KCORR01_OBSBAND_SDSS_R      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_R.
+       KCORR01_OBSBAND_SDSS_I      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_I.
+       KCORR01_OBSBAND_SDSS_Z      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_Z.
+           KCORR01_OBSBAND_W1      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_W1.
                   LOGLNU_1500      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 1500 A in the rest-frame.
              LOGLNU_1500_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance in LOGLNU_1500.
                   LOGLNU_2800      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 2800 A in the rest-frame.
@@ -351,6 +346,19 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
        is available, then the absolute magnitude is synthesized from the
        best-fitting model and the corresponding inverse variance is set to zero.
 
+       ``KCORR*_OBSBAND_*`` records which bandpass was used, as an index into the
+       ``bands`` in the photometric parameter file (``FPHOTO_FILE`` in the
+       header), which are in the same order as the ``FLUX_SYNTH_PHOTMODEL_*``
+       columns: for DR9 photometry, 0-6 are *g*, *r*, *z*, *W1*, *W2*, *W3*, and
+       *W4*; for DR10 and DR11, 0-7 are *g*, *r*, *i*, *z*, *W1*, *W2*, *W3*, and
+       *W4*. It is -1 if the absolute magnitude was synthesized or if there is no
+       fit. The K-correction can change abruptly where the bandpass changes with
+       redshift (e.g., from *r* to *z* at z~0.4 for KCORR01_SDSS_R) because it
+       includes the observed color of the galaxy. If the nearest bandpasses have
+       low signal-to-noise ratios, a much more distant one can be used (e.g., *W3*
+       or *z* for ABSMAG01_W1), in which case the result depends strongly on the
+       model.
+
 .. [5] Column only present in Commissioning and Survey Validation spectroscopic observations.
 
 .. [6] Monte Carlo uncertainties are based on half of the central 68% range
@@ -362,6 +370,23 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
        are propagated from the measurement uncertainties. In catalogs generated
        with ``FastSpecFit`` versions earlier than ``4.0.0``, all the Monte Carlo
        uncertainties are based on the standard deviation.
+
+       An inverse variance of zero means that the quantity was not measured (or, for
+       ``ABSMAG*_IVAR_*``, that it was synthesized), or that its uncertainty could
+       not be determined, e.g., because the parameter was fixed or without Monte
+       Carlo realizations. When a fitted parameter is at a bound in every
+       realization, the scatter is not a useful uncertainty, so we adopt the
+       following minimum uncertainties (``fastspecfit.modes.MIN_SIGMA``); larger
+       values are not changed:
+
+       * TAUV: 0.01
+       * AGE: 0.01 Gyr (the youngest template spans 0-30 Myr)
+       * SFR: :math:`10^{-12}` / yr times the stellar mass
+       * DN4000_MODEL: 0.001
+
+       In earlier versions, these uncertainties can be arbitrarily small, and TAUV
+       is zero in some catalogs if its inverse variance is zero (see the known issues
+       of each VAC).
 
 .. [7] The statistics are zero if there is no fit. NFREE_CONT includes every
        template, even those with a coefficient of zero, and tau(V) if it is

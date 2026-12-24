@@ -134,6 +134,7 @@ Columns                                         Mantissa bits Largest rounding e
 =============================================== ============= =======================
 Absolute magnitudes, K-corrections, and         16            0.0008%, or about 0.0001
 logarithmic quantities (e.g., ``LOGMSTAR``)                   mag or dex
+First line moments (``LINENAME_MOMENT1``)       20            0.004 Angstroms
 Chi-squared                                     24            :math:`3\times10^{-8}` (relative)
 Inverse variances                               8             0.2%
 All other measurements (e.g., emission lines)   13            0.006%
