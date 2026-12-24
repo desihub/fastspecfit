@@ -76,10 +76,12 @@ MORELINES_IDCOLS = ('TARGETID', 'STACKID', 'SURVEY', 'PROGRAM', 'TILEID',
 
 # Number of mantissa bits kept in the output measurements, since random
 # low-order bits do not compress. The largest rounding errors are 0.006%, 0.2%,
-# ~0.0001 mag or dex, and 3e-8 (relative), respectively. See get_output_dtype.
+# ~0.0001 mag or dex, 0.004 Angstroms, and 3e-8 (relative), respectively. See
+# get_output_dtype.
 NBITS_DEFAULT = 13 # most measurements
 NBITS_IVAR = 8     # inverse variances
 NBITS_LOG = 16     # magnitudes and logarithmic quantities
+NBITS_WAVE = 20    # observed-frame wavelengths
 NBITS_CHI2 = 24    # chi2, which must be precise enough for differences
 
 # Older catalogs mislabeled the H8 (3890 A) Balmer line as H6. On read, the
@@ -2488,7 +2490,9 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
 
             for line in ['CIV_1549', 'MGII_2800', 'HBETA', 'OIII_5007']:
                 for n in range(1, 4):
-                    add_field(f'{line}_MOMENT{n}', dtype='f4', unit=u.Angstrom**n)
+                    # the first moment is a wavelength
+                    add_field(f'{line}_MOMENT{n}', dtype='f4', unit=u.Angstrom**n,
+                              nbits=NBITS_WAVE if n == 1 else NBITS_DEFAULT)
                     add_field(f'{line}_MOMENT{n}_IVAR', dtype='f4', unit=1/(u.Angstrom**n)**2)
 
     return np.dtype(out_dtype, align=True), out_units, out_nbits

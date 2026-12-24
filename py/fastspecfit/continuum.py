@@ -9,6 +9,7 @@ import numpy as np
 from numba import jit
 
 from fastspecfit.logger import log
+from fastspecfit.modes import MIN_SIGMA
 from fastspecfit.photometry import Photometry
 from fastspecfit.templates import VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.util import (
@@ -1534,9 +1535,12 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
 
             # Use the variance (not percentiles) for tauv because many
             # realizations can be near, but not exactly at, the lower bound. A
-            # fixed tauv has no variance (but nanvar can be non-zero from roundoff).
-            tauv_ivar = 0. if CTools.fixed_tauv else var2ivar(np.nanvar(tauv_monte))
-            dn4000_model_ivar = monte_ivar(dn4000_model_monte)
+            # fixed tauv is not measured, so it has no uncertainty.
+            min_sigma = MIN_SIGMA['stellar']
+            tauv_ivar = 0. if CTools.fixed_tauv else monte_ivar(
+                tauv_monte, min_sigma=min_sigma['TAUV'], use_std=True)
+            dn4000_model_ivar = monte_ivar(
+                dn4000_model_monte, min_sigma=min_sigma['DN4000_MODEL'])
 
             msg = []
             for label, units, val, val_ivar in zip(
@@ -2044,8 +2048,11 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         continuummodel_monte = np.vstack(desimodel_nolines_monte)
 
         # use the variance for tauv; see continuum_fastphot
-        tauv_ivar = 0. if CTools.fixed_tauv else var2ivar(np.nanvar(tauv_monte))
-        dn4000_model_ivar = monte_ivar(dn4000_model_monte)
+        min_sigma = MIN_SIGMA['stellar']
+        tauv_ivar = 0. if CTools.fixed_tauv else monte_ivar(
+            tauv_monte, min_sigma=min_sigma['TAUV'], use_std=True)
+        dn4000_model_ivar = monte_ivar(
+            dn4000_model_monte, min_sigma=min_sigma['DN4000_MODEL'])
     else:
         coeff_monte = None
         tauv_monte = None
@@ -2261,11 +2268,11 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             specphot[col] = val
     vdisp_intrinsic = np.sqrt(vdisp**2 + templates.SIGMA_C3K**2)
     specphot['VDISP'] = vdisp_intrinsic
-    if 0. < dn4000_model_ivar < F32MAX:
-        specphot['DN4000_MODEL'] = dn4000_model
+    # Always write the best-fitting value; an inverse variance of zero means that
+    # it was not measured.
+    specphot['DN4000_MODEL'] = dn4000_model
+    if dn4000_model != 0. and dn4000_model_ivar < F32MAX:
         specphot['DN4000_MODEL_IVAR'] = dn4000_model_ivar
-    elif coeff_monte is None:
-        specphot['DN4000_MODEL'] = dn4000_model
 
     if not fastphot:
         # add the initial line-masking parameters to the output table
@@ -2377,11 +2384,9 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             return age, zzsun, logmstar, sfr
 
         age, zzsun, logmstar, sfr = _get_sps_properties(coeff)
-        if 0. < tauv_ivar < F32MAX:
-            specphot['TAUV'] = tauv
+        specphot['TAUV'] = tauv
+        if tauv_ivar < F32MAX:
             specphot['TAUV_IVAR'] = tauv_ivar
-        elif coeff_monte is None or CTools.fixed_tauv:
-            specphot['TAUV'] = tauv
         specphot['AGE'] = age
         specphot['ZZSUN'] = zzsun
         specphot['LOGMSTAR'] = logmstar
@@ -2391,15 +2396,17 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             res = [_get_sps_properties(c) for c in coeff_monte]
             age_monte, zzsun_monte, logmstar_monte, sfr_monte = tuple(zip(*res))
 
-            for val_monte, col in zip([age_monte, zzsun_monte, logmstar_monte, sfr_monte],
-                                      ['AGE_IVAR', 'ZZSUN_IVAR', 'LOGMSTAR_IVAR', 'SFR_IVAR']):
+            min_sigma = MIN_SIGMA['stellar']
+            for col, val_monte, min_sigma1 in (
+                    ('AGE', age_monte, min_sigma['AGE']),
+                    ('ZZSUN', zzsun_monte, 0.),
+                    ('LOGMSTAR', logmstar_monte, 0.),
+                    ('SFR', sfr_monte, min_sigma['SFR'] * 10.**logmstar)):
                 # Like tauv, the age and SFR can pile up near a lower limit.
-                if col in ('AGE_IVAR', 'SFR_IVAR'):
-                    val_ivar = var2ivar(np.nanvar(val_monte))
-                else:
-                    val_ivar = monte_ivar(val_monte)
+                val_ivar = monte_ivar(val_monte, min_sigma=min_sigma1,
+                                      use_std=col in ('AGE', 'SFR'))
                 if val_ivar < F32MAX:
-                    specphot[col] = val_ivar
+                    specphot[f'{col}_IVAR'] = val_ivar
 
             # optional debugging plot
             if debug_plots:

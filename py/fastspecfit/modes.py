@@ -16,6 +16,27 @@ from importlib import import_module
 # HALPHA_FLUX_IVAR (but not HALPHA_BOXFLUX or HALPHA_MODELAMP).
 LINE_COLUMNS = re.compile(r'_(AMP|FLUX|EW|SIGMA|VSHIFT)(_IVAR)?$')
 
+# Smallest credible (one-sigma) uncertainties of the parameters of each
+# continuum component, which are shared by all the modes which fit it. The Monte
+# Carlo scatter can be arbitrarily small if a parameter is at a bound (or if only
+# one template is used) in every realization, but an inverse variance of zero
+# means that the parameter was not measured. Larger uncertainties do not change.
+# Add an entry for each new component, in the units of the output columns.
+MIN_SIGMA = {
+    'stellar': {
+        # only ~1-5% of objects with tau(V) between its bounds are below this
+        'TAUV': 0.01,
+        # [Gyr]; the youngest template is a 30-Myr bin, and the standard
+        # deviation of a uniform distribution is the width divided by sqrt(12)
+        'AGE': 0.01,
+        # [1/yr]; multiplied by the stellar mass (i.e., a floor on the specific
+        # SFR), so that it also applies to objects with no star formation
+        'SFR': 1e-12,
+        # only ~1-5% of objects are below this
+        'DN4000_MODEL': 0.001,
+    },
+}
+
 
 @dataclass(frozen=True)
 class FitMode:
@@ -40,6 +61,7 @@ class FitMode:
         columns to the ``SPECPHOT`` HDU (see
         :func:`fastspecfit.io.get_output_dtype`) and needs a function to rebuild
         it from those columns (see :data:`fastspecfit.models.CONTINUUM_MODELS`).
+        Its smallest credible uncertainties go in :data:`MIN_SIGMA`.
     fit_spectra : :class:`bool`
         ``True`` if the mode fits spectra, not just broadband photometry.
     stacked : :class:`bool`
