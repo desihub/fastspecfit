@@ -274,6 +274,13 @@ v2.0 (latest release)
     an average weighted by the stellar mass formed in each template, which lies
     between the mass- and light-weighted ages, in this and previous versions of
     this VAC (fixed in ``3.7.1``; see `issue/#284`_ and `PR/#309`_).
+  * **Bug**: ``TAUV`` is zero, not the best-fitting value, for the ~4-7% of
+    objects with ``TAUV_IVAR=0`` even though the continuum was fitted (i.e.,
+    ``COEFF`` is not all zeros). In our tests, most of these objects do have
+    ``TAUV`` close to zero, but for about 10% of them in the dark program (and
+    1% in the bright program) it is at the upper limit of the fit, ``TAUV=2``.
+    The other measurements are based on the correct value. This only applies to
+    this version of this VAC (fixed in ``4.0.0``; see `issue/#327`_).
   * **Bug**: ``DN4000_IVAR`` is far too large for about half the objects at
     0.92<z<0.96, where the Dn(4000) blue band falls in the camera overlap, and
     ``DN4000_OBS`` is unreliable there; at other redshifts, the uncertainties
@@ -362,6 +369,7 @@ v1.0
 .. _`issue/#300`: https://github.com/desihub/fastspecfit/issues/300
 .. _`issue/#301`: https://github.com/desihub/fastspecfit/issues/301
 .. _`issue/#303`: https://github.com/desihub/fastspecfit/issues/303
+.. _`issue/#327`: https://github.com/desihub/fastspecfit/issues/327
 .. _`PR/#213`: https://github.com/desihub/fastspecfit/pull/213
 .. _`PR/#227`: https://github.com/desihub/fastspecfit/pull/227
 .. _`PR/#228`: https://github.com/desihub/fastspecfit/pull/228
