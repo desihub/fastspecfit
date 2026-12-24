@@ -2608,6 +2608,54 @@ def create_output_meta(input_meta, phot, mode='fastspec'):
     return meta
 
 
+def _check_measurements(records, uniqueids, maxlog=10):
+    """Replace invalid measurements with zeros and log a warning.
+
+    Non-finite values and their inverse variances, and inverse variances which
+    are non-finite or negative, are set to zero (i.e., not measured). This is
+    independent of the type of measurement, so it applies to every column of
+    every fitting mode; see also :data:`fastspecfit.modes.MIN_SIGMA`.
+
+    Parameters
+    ----------
+    records : :class:`numpy.ndarray`
+        Structured array of measurements, which is modified in place.
+    uniqueids : array-like
+        Identifier of each row for the log messages.
+    maxlog : :class:`int`, optional
+        Maximum number of identifiers to log for each column. Default is 10.
+
+    """
+    uniqueids = np.asarray(uniqueids)
+    names = records.dtype.names
+
+    # e.g., ABSMAG01_SDSS_R --> ABSMAG01_IVAR_SDSS_R
+    ivarcols = {'_'.join(part for part in name.split('_') if part != 'IVAR'): name
+                for name in names if 'IVAR' in name.split('_')}
+
+    for name in names:
+        values = records[name] # view
+        if values.dtype.kind != 'f':
+            continue
+
+        bad = ~np.isfinite(values)
+        if name in ivarcols.values():
+            bad |= values < 0.
+        if not np.any(bad):
+            continue
+
+        values[bad] = 0.
+        rows = np.any(bad.reshape(len(records), -1), axis=1) # subarray columns
+        if name in ivarcols:
+            records[ivarcols[name]][rows] = 0.
+
+        badids = uniqueids[rows]
+        strids = ', '.join(badids[:maxlog].astype(str))
+        if len(badids) > maxlog:
+            strids += ', ...'
+        log.warning(f'Setting invalid {name} to zero for {len(badids):,d} object(s) [{strids}].')
+
+
 def create_output_table(records, meta, units, nbits, mode='fastspec'):
     """Generate the output FASTSPEC/FASTPHOT or SPECPHOT table.
 
@@ -2629,7 +2677,7 @@ def create_output_table(records, meta, units, nbits, mode='fastspec'):
     -------
     output_table : :class:`astropy.table.Table`
         Table with identification columns from ``meta`` prepended to the
-        fitted-quantity columns.
+        fitted-quantity columns. Invalid measurements (e.g., NaN) are zero.
 
     """
     from astropy.table import hstack
@@ -2655,6 +2703,7 @@ def create_output_table(records, meta, units, nbits, mode='fastspec'):
     records = np.array(records)
     for col, nbit in nbits.items():
         records[col] = round_mantissa(records[col], nbit)
+    _check_measurements(records, meta['STACKID' if mode.stacked else 'TARGETID'])
     output_table = hstack((output_table, Table(records, units=units)))
 
     return output_table
