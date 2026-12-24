@@ -209,6 +209,36 @@ def fastphot_notauv_output(filenames, templates, outdir):
 
 
 @pytest.fixture(scope='session')
+def fastphot_maxtauv_output(filenames, templates, outdir):
+    """fastphot with an upper bound on tau(V) which is well below the
+    best-fitting value, so that every realization is at the bound."""
+    from fastspecfit.fastspecfit import fastphot, parse
+    outfile = os.path.join(outdir, 'fastphot-maxtauv.fits')
+    cmd = (f'fastphot {filenames["redrockfile"]} -o {outfile} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--redux_dir {filenames["redux_dir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates} '
+           f'--tauv-bounds 0 0.02 --nmonte 10')
+    fastphot(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
+def fastphot_dr11_output(filenames, templates, outdir):
+    """fastphot with DR11 photometry (in the north, so no i-band)."""
+    from importlib import resources
+    from fastspecfit.fastspecfit import fastphot, parse
+    fphotofile = resources.files('fastspecfit').joinpath('data/legacysurvey-dr11.yaml')
+    outfile = os.path.join(outdir, 'fastphot-dr11.fits')
+    cmd = (f'fastphot {filenames["redrockfile"]} -o {outfile} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"].joinpath("dr11")} '
+           f'--fphotofile {fphotofile} --redux_dir {filenames["redux_dir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates}')
+    fastphot(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
 def stackfit_output(filenames, templates):
     from fastspecfit.fastspecfit import stackfit, parse
     outfile = filenames['stackfit_outfile']

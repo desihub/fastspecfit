@@ -198,6 +198,40 @@ def test_monte_ivar():
     assert monte_ivar([np.nan, np.nan]) == 0.
 
 
+def test_monte_ivar_min_sigma():
+    """Small uncertainties, including zero, are replaced by the minimum."""
+    from fastspecfit.util import monte_ivar
+    values = np.random.default_rng(1).normal(scale=[1., 1e-3, 0.], size=(100, 3))
+    for use_std in (False, True):
+        ivar = monte_ivar(values, min_sigma=0.01, use_std=use_std)
+        assert ivar[0] == monte_ivar(values[:, 0], use_std=use_std) # no change
+        assert np.allclose(ivar[1:], 1e4)
+
+    # no uncertainty without at least two realizations
+    for bad in ([], [1.], [1., np.nan], [np.nan, np.inf]):
+        assert monte_ivar(bad, min_sigma=0.01) == 0.
+
+
+def test_monte_ivar_std():
+    """The standard deviation includes the outliers."""
+    from fastspecfit.util import monte_ivar
+    values = np.random.default_rng(1).normal(size=1000)
+    values[:50] = 20.
+    assert np.isclose(monte_ivar(values, use_std=True), 1. / np.var(values))
+    assert monte_ivar(values) > 5. * monte_ivar(values, use_std=True)
+
+
+@pytest.mark.parametrize('use_std', [False, True])
+def test_monte_ivar_roundoff(use_std):
+    """Scatter from roundoff is not an uncertainty, but a small one is."""
+    from fastspecfit.util import monte_ivar
+    values = 0.015 * (1. + 2e-16 * np.arange(50))
+    assert np.ptp(values) > 0.
+    assert monte_ivar(values, use_std=use_std) == 0.
+    values = 0.015 * (1. + 1e-6 * np.arange(50))
+    assert monte_ivar(values, use_std=use_std) > 0.
+
+
 def test_reduced_chi2():
     from astropy.table import Table
     from fastspecfit.util import reduced_chi2

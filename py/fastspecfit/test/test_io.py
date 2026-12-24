@@ -8,6 +8,7 @@ Unit tests for pure, file-I/O-free functions in io.py:
 The heavy I/O methods (DESISpectra.read, write_fastspecfit, etc.) are
 covered by the integration tests in test_fastspecfit.py.
 """
+import os
 import numpy as np
 import pytest
 from astropy.table import Table
@@ -385,3 +386,90 @@ def test_fphotodir_extension(suffix, ext):
     Spec = DESISpectra(phot=None, cosmo=None, fphotodir=f'/path/to/catalog.fits{suffix}')
     assert Spec.fphotodir == '/path/to/catalog.fits'
     assert Spec.fphotoext == ext
+
+
+@pytest.mark.parametrize('from_env', [False, True])
+def test_gather_photometry_dr11(monkeypatch, from_env):
+    """The DR9 identifiers and PHOTSYS from targeting are not used for DR11."""
+    from importlib import resources
+    from fastspecfit.io import DESISpectra
+    from fastspecfit.photometry import Photometry
+    import fitsio
+
+    datadir = resources.files('fastspecfit').joinpath('test/data')
+    fphotodir = str(datadir.joinpath('dr11'))
+    tractor = fitsio.read(os.path.join(fphotodir, 'south', 'tractor', '036', 'tractor-0363m002.fits'))
+    nobj = len(tractor)
+
+    phot = Photometry(fphotofile=resources.files('fastspecfit').joinpath('data/legacysurvey-dr11.yaml'))
+    if from_env:
+        monkeypatch.setenv('FPHOTO_DIR', fphotodir)
+        Spec = DESISpectra(phot=phot, cosmo=None)
+    else:
+        Spec = DESISpectra(phot=phot, cosmo=None, fphotodir=fphotodir)
+
+    # the identifiers are those of a different source
+    Spec.meta = [Table({
+        'TARGETID': np.arange(nobj) + 1, 'TARGET_RA': tractor['ra'], 'TARGET_DEC': tractor['dec'],
+        'RELEASE': np.full(nobj, 9011, '>i2'), 'BRICKID': tractor['brickid'],
+        'BRICK_OBJID': np.roll(tractor['objid'], 1), 'PHOTSYS': ['N'] * nobj})]
+    meta, = Spec._gather_photometry()
+
+    assert np.array_equal(meta['LS_ID'], tractor['ls_id_dr11'])
+    assert np.all(meta['PHOTSYS'] == 'S')
+    for band in ('G', 'R', 'I', 'Z', 'W1'):
+        assert np.array_equal(meta[f'FLUX_{band}'], tractor[f'flux_{band.lower()}'])
+        assert np.all(meta[f'FLUX_IVAR_{band}'] > 0.)
+
+
+# ── _check_measurements ──────────────────────────────────────────────────────
+
+def test_check_measurements():
+    """Invalid values and inverse variances are set to zero, with a warning."""
+    from unittest import mock
+    from fastspecfit import io
+    from fastspecfit.io import create_output_table
+
+    names = ['AGE', 'AGE_IVAR', 'ABSMAG01_SDSS_R', 'ABSMAG01_IVAR_SDSS_R',
+             'ABSMAG01_SYNTH_SDSS_R', 'ABSMAG01_SYNTH_IVAR_SDSS_R', 'FLUX']
+    dtype = np.dtype([('SEED', 'i8'), ('COEFF', 'f4', (2, ))] + [(name, 'f4') for name in names])
+    records = np.ones(4, dtype=dtype)
+    records['FLUX'] = -5. # negative values are not necessarily invalid
+    good = records.copy()
+
+    records['AGE'][0] = np.nan
+    records['AGE_IVAR'][1] = -1.
+    records['ABSMAG01_SDSS_R'][2] = -np.inf
+    records['ABSMAG01_SYNTH_IVAR_SDSS_R'][0] = np.inf
+    records['COEFF'][1, 0] = np.nan
+
+    expected = good.copy()
+    expected['AGE'][0] = expected['AGE_IVAR'][:2] = 0.
+    expected['ABSMAG01_SDSS_R'][2] = expected['ABSMAG01_IVAR_SDSS_R'][2] = 0.
+    expected['ABSMAG01_SYNTH_IVAR_SDSS_R'][0] = 0.
+    expected['COEFF'][1, 0] = 0.
+
+    meta = Table({'TARGETID': [11, 12, 13, 14]})
+    messages = []
+    with mock.patch.object(io.log, 'warning', messages.append):
+        table = create_output_table(list(records), meta, {}, {})
+        assert len(messages) == 5
+        assert any('AGE_IVAR' in msg and '[12]' in msg for msg in messages)
+        for name in dtype.names:
+            assert np.array_equal(table[name], expected[name]), name
+
+        # nothing to do
+        messages.clear()
+        table = create_output_table(list(good), meta, {}, {})
+        assert len(messages) == 0
+        for name in dtype.names:
+            assert np.array_equal(table[name], good[name]), name
+
+
+def test_moment_precision():
+    """The first moments are wavelengths, so they need more precision."""
+    from fastspecfit.io import NBITS_WAVE
+    from fastspecfit.util import round_mantissa
+
+    wave = np.linspace(3600., 9800., 1000).astype('f4')
+    assert np.max(np.abs(round_mantissa(wave, NBITS_WAVE) - wave)) < 0.005

@@ -94,6 +94,23 @@ def test_component_columns():
     assert not any(col.startswith(('CHI2', 'NDATA', 'NFREE', 'ABSMAG', 'LOGL_')) for col in missing)
 
 
+def test_min_sigma():
+    """The minimum uncertainties are of parameters of known components."""
+    from types import SimpleNamespace
+    from fastspecfit.io import get_output_dtype
+    from fastspecfit.modes import FITMODES, MIN_SIGMA
+
+    phot = SimpleNamespace(bands=['r'], synth_bands=['r'], absmag_bands=['sdss_r'], band_shift=[0.1])
+    for component, min_sigma in MIN_SIGMA.items():
+        modes = [mode for mode in FITMODES.values() if component in mode.components]
+        assert modes, component
+        for mode in modes:
+            columns = get_output_dtype('loa', phot, None, 5, specphot=True, mode=mode)[0].names
+            for column, sigma in min_sigma.items():
+                assert sigma > 0.
+                assert {column, f'{column}_IVAR'} <= set(columns), column
+
+
 def test_companions():
     """The file of each FASTSPEC column depends on the type of measurement."""
     from fastspecfit.modes import get_mode
