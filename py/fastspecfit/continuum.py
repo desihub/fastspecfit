@@ -2296,6 +2296,10 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         else:
             specphot['VDISP_IVAR'] = 0.
 
+    # no observed bandpass (zero is a valid index), e.g., if there is no fit
+    for band, shift in zip(phot.absmag_bands, phot.band_shift):
+        specphot[f'KCORR{int(10*shift):02d}_OBSBAND_{band.upper()}'] = -1
+
     # Compute K-corrections, rest-frame quantities, and physical properties.
     if not np.all(coeff == 0.):
 
@@ -2304,7 +2308,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                 redshift, data['dmodulus'], CTools.ztemplatewave,
                 sedmodel)
 
-            kcorr, absmag, ivarabsmag, synth_bestmaggies = phot.kcorr_and_absmag(
+            kcorr, absmag, ivarabsmag, synth_bestmaggies, obsband = phot.kcorr_and_absmag(
                 data['photometry']['nanomaggies'].value,
                 data['photometry']['nanomaggies_ivar'].value,
                 redshift, data['dmodulus'], data['photsys'],
@@ -2316,15 +2320,16 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                 debug_plots=debug_plots)
 
             return (synth_absmag, synth_maggies_rest, kcorr, absmag,
-                    ivarabsmag, synth_bestmaggies, lums, cfluxes)
+                    ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes)
 
-        (synth_absmag, synth_maggies_rest, kcorr, absmag, ivarabsmag, synth_bestmaggies, lums, cfluxes) = \
+        (synth_absmag, synth_maggies_rest, kcorr, absmag, ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes) = \
             do_kcorr(sedmodel, sedmodel_nolines, debug_plots=debug_plots)
 
         for iband, (band, shift) in enumerate(zip(phot.absmag_bands, phot.band_shift)):
             band = band.upper()
             shift = int(10*shift)
             specphot[f'KCORR{shift:02d}_{band}'] = kcorr[iband] # * u.mag
+            specphot[f'KCORR{shift:02d}_OBSBAND_{band}'] = obsband[iband]
             specphot[f'ABSMAG{shift:02d}_{band}'] = absmag[iband] # * u.mag
             specphot[f'ABSMAG{shift:02d}_SYNTH_{band}'] = synth_absmag[iband] # * u.mag
             specphot[f'ABSMAG{shift:02d}_IVAR_{band}'] = ivarabsmag[iband] # / (u.mag**2)
@@ -2343,7 +2348,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         # Get the inverse variances via Monte Carlo.
         if sedmodel_monte is not None:
             res = [do_kcorr(sm, snm, False) for sm, snm in zip(sedmodel_monte, sedmodel_nolines_monte)]
-            (synth_absmag_monte, _, _, _, _, _, lums_monte, cfluxes_monte) = tuple(zip(*res))
+            (synth_absmag_monte, _, _, _, _, _, _, lums_monte, cfluxes_monte) = tuple(zip(*res))
 
             for band, shift, ivar in zip(phot.absmag_bands, phot.band_shift, monte_ivar(synth_absmag_monte)):
                 if 0. < ivar < F32MAX:

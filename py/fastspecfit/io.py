@@ -2388,6 +2388,10 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             band = band.upper()
             shift = int(10*shift)
             add_field(f'KCORR{shift:02d}_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag)
+        # index into phot.bands of the bandpass from which each absolute
+        # magnitude was derived, or -1 if it was synthesized from the model
+        for band, shift in zip(phot.absmag_bands, phot.band_shift):
+            add_field(f'KCORR{int(10*shift):02d}_OBSBAND_{band.upper()}', dtype=np.int16)
 
         for wave in ['1500', '2800']:
             add_field(f'LOGLNU_{wave}',  dtype='f4', nbits=NBITS_LOG, unit=10**(-28)*u.erg/u.second/u.Hz)

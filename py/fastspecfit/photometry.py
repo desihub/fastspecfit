@@ -281,6 +281,9 @@ class Photometry(object):
             from synthesized photometry.
         synth_maggies_obs : :class:`numpy.ndarray`
             Synthesized observed-frame photometry in maggies.
+        obsband : :class:`numpy.ndarray`
+            Index (into ``filters_obs``) of the observed-frame bandpass used to
+            derive each value of ``absmag``, or -1 if it was synthesized.
 
         Notes
         -----
@@ -288,8 +291,9 @@ class Photometry(object):
         effective wavelength most closely matches the desired band-shifted
         absolute-magnitude band (and which meets the ``snrmin`` threshold),
         minimizing the K-correction. When no qualifying bandpass is available,
-        ``ivarabsmag`` is set to zero and ``absmag`` falls back to
-        ``synth_absmag``.
+        ``ivarabsmag`` is set to zero, ``absmag`` falls back to
+        ``synth_absmag``, ``obsband`` is -1, and ``kcorr`` is relative to the
+        bandpass which is nearest in wavelength.
 
         """
         if filters_obs is None:
@@ -306,7 +310,8 @@ class Photometry(object):
             absmag = np.zeros(nabs, dtype='f8')
             ivarabsmag = np.zeros(nabs, dtype='f8')
             synth_maggies_obs = np.zeros(len(nanomaggies))
-            return kcorr, absmag, ivarabsmag, synth_maggies_obs
+            obsband = np.full(nabs, -1, dtype=np.int16)
+            return kcorr, absmag, ivarabsmag, synth_maggies_obs, obsband
 
         maggies = nanomaggies * 1e-9
         ivarmaggies = (ivar_nanomaggies / 1e-9**2) * bands_to_fit
@@ -342,7 +347,9 @@ class Photometry(object):
             absmag[I] = -2.5 * np.log10(maggies[oband[I]]) - dmod - kcorr[I]
             ivarabsmag[I] = maggies[oband[I]]**2 * ivarmaggies[oband[I]] * C
 
-        return kcorr, absmag, ivarabsmag, synth_maggies_obs
+        obsband = np.where(I, oband, -1).astype(np.int16)
+
+        return kcorr, absmag, ivarabsmag, synth_maggies_obs, obsband
 
 
     @staticmethod

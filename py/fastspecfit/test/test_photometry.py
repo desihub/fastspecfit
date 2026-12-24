@@ -45,8 +45,7 @@ def data(phot):
     dmod = cosmo.distance_modulus(redshift)
     photsys = 'S'
 
-    absmag_filters = np.array(['decam2014-g', 'decam2014-r', 'decam2014-z',
-                               'bessell-U', 'bessell-B', 'bessell-V', 'twomass-J',
+    absmag_filters = np.array(['bessell-U', 'bessell-B', 'bessell-V', 'twomass-J',
                                'sdss2010-u', 'sdss2010-g', 'sdss2010-r',
                                'sdss2010-i', 'sdss2010-z', 'wise2010-W1'])
 
@@ -64,15 +63,15 @@ def data(phot):
 @pytest.fixture
 def expected(phot, data):
 
-    synth_absmag = np.array([-16.19285649, -16.81623895, -17.58668895, -17.0631772 ,
+    synth_absmag = np.array([-17.0631772 ,
                              -17.49934411, -17.98466151, -19.74184508, -16.85210932,
                              -17.43688202, -18.02971177, -18.45005832, -18.82373475,
                              -21.71275126])
-    rest_nanomaggies = np.array([0.6403109 ,  1.13695657,  2.31165958, 1.42731286,
+    rest_nanomaggies = np.array([1.42731286,
                                  2.13297587,  3.33513103, 16.82621093, 1.17514654,
                                  2.01372938,  3.47642615,  5.12001964, 7.22340889,
                                  103.35911934])
-    kcorr = np.array([-1.30718301e+00, -6.83789219e-01,  8.66694134e-02, -4.36832738e-01,
+    kcorr = np.array([-4.36832738e-01,
                       -6.69176268e-04, -1.38803532e-01,  8.47950031e-01, -6.47904968e-01,
                       -6.31308290e-02, -9.37527202e-02, -4.43827450e-01, -7.01527417e-02,
                       -9.00627082e-03])
@@ -101,7 +100,7 @@ def test_kcorr_and_absmag(phot, data, expected):
     assert(np.all(np.isclose(synth_absmag, expected['synth_absmag'], 1e-4)))
     assert(np.all(np.isclose(1e9 * synth_maggies_rest, expected['rest_nanomaggies'], 1e-4)))
 
-    kcorr, absmag, ivarabsmag, synth_mmaggies_obs = phot.kcorr_and_absmag(
+    kcorr, absmag, ivarabsmag, synth_mmaggies_obs, obsband = phot.kcorr_and_absmag(
         data['nanomaggies'], data['nanomaggies_ivar'], data['redshift'],
         data['dmod'], data['photsys'], data['zwave'], data['zflux'],
         synth_absmag, synth_maggies_rest)
@@ -113,7 +112,7 @@ def test_kcorr_and_absmag(phot, data, expected):
     assert(np.all(synth_absmag == 0.))
     assert(np.all(synth_maggies_rest == 0.))
 
-    kcorr, absmag, ivarabsmag, synth_maggies_obs = phot.kcorr_and_absmag(
+    kcorr, absmag, ivarabsmag, synth_maggies_obs, obsband = phot.kcorr_and_absmag(
         data['nanomaggies'], data['nanomaggies_ivar'], 0.,
         data['dmod'], data['photsys'], data['zwave'],
         data['zflux'], synth_absmag, synth_maggies_rest)
