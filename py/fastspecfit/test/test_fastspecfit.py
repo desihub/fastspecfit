@@ -163,6 +163,70 @@ def test_fastphot_notauv(fastphot_notauv_output, fastphot_output):
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_fastphot_maxtauv(fastphot_maxtauv_output):
+    """The best-fitting value is written, with the minimum uncertainty, if
+    tau(V) is at its upper bound in every realization (see #327)."""
+    import fitsio
+    from fastspecfit.modes import MIN_SIGMA
+    data = fitsio.read(fastphot_maxtauv_output, ext='SPECPHOT')
+    assert np.allclose(data['TAUV'], 0.02, rtol=0.01) # the solver stops just short of it
+    assert np.allclose(data['TAUV_IVAR'], 1. / MIN_SIGMA['stellar']['TAUV']**2, rtol=0.01)
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_min_sigma(fastphot_output, fastspec_output, stackfit_output):
+    """All the fitted parameters are measured and have credible uncertainties."""
+    import fitsio
+    from fastspecfit.modes import MIN_SIGMA
+    for outfile in (fastphot_output, fastspec_output, stackfit_output):
+        data = fitsio.read(outfile, ext='SPECPHOT')
+        for col, min_sigma in MIN_SIGMA['stellar'].items():
+            if col == 'SFR':
+                min_sigma = min_sigma * 10.**data['LOGMSTAR']
+            ivar = data[f'{col}_IVAR']
+            assert np.all(ivar > 0.), col
+            assert np.all(ivar <= 1.01 / min_sigma**2), col # rounded in the catalog
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_obsband(fastphot_output, fastspec_output, stackfit_output):
+    """The absolute magnitudes can be reproduced from the observed bands."""
+    import fitsio
+    from fastspecfit.photometry import Photometry
+    phot = Photometry()
+    for outfile in (fastphot_output, fastspec_output):
+        meta, data = [fitsio.read(outfile, ext=ext) for ext in ('METADATA', 'SPECPHOT')]
+        for band, shift in zip(phot.absmag_bands, phot.band_shift):
+            band, shift = band.upper(), f'{int(10*shift):02d}'
+            obsband = phot.bands[data[f'KCORR{shift}_OBSBAND_{band}'][0]].upper()
+            offset = -2.5 * np.log10(meta[f'FLUX_{obsband}'] / data[f'FLUX_SYNTH_PHOTMODEL_{obsband}'])
+            assert np.allclose(data[f'ABSMAG{shift}_{band}'], data[f'ABSMAG{shift}_SYNTH_{band}'] + offset,
+                               rtol=0., atol=2e-3), band
+
+    # no photometry
+    data = fitsio.read(stackfit_output, ext='SPECPHOT')
+    cols = [col for col in data.dtype.names if '_OBSBAND_' in col]
+    assert len(cols) == 5
+    assert all(np.all(data[col] == -1) for col in cols)
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_fastphot_dr11(fastphot_dr11_output, fastphot_output):
+    """DR11 photometry of a galaxy in the north, which has no i-band."""
+    import fitsio
+    meta, data = [fitsio.read(fastphot_dr11_output, ext=ext) for ext in ('METADATA', 'SPECPHOT')]
+    dr9 = fitsio.read(fastphot_output, ext='SPECPHOT')
+    assert meta['PHOTSYS'][0] == 'N'
+    assert meta['LS_ID'][0] >> 42 == 11011
+    assert meta['FLUX_I'][0] == meta['FLUX_IVAR_I'][0] == 0.
+    assert data['FLUX_SYNTH_PHOTMODEL_I'][0] > 0.
+    assert data['NDATA_PHOT'][0] == np.sum([meta[f'FLUX_IVAR_{band}'][0] > 0. for band in
+                                            ('G', 'R', 'Z', 'W1', 'W2', 'W3', 'W4')])
+    assert not any(data[col][0] == 2 for col in data.dtype.names if '_OBSBAND_' in col) # i-band
+    assert np.isclose(data['LOGMSTAR'][0], dr9['LOGMSTAR'][0], rtol=0., atol=0.3)
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_stackfit_notauv(stackfit_notauv_output):
     """With tau(V) fixed to zero the velocity dispersion is still fitted."""
     import fitsio

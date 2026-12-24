@@ -76,10 +76,12 @@ MORELINES_IDCOLS = ('TARGETID', 'STACKID', 'SURVEY', 'PROGRAM', 'TILEID',
 
 # Number of mantissa bits kept in the output measurements, since random
 # low-order bits do not compress. The largest rounding errors are 0.006%, 0.2%,
-# ~0.0001 mag or dex, and 3e-8 (relative), respectively. See get_output_dtype.
+# ~0.0001 mag or dex, 0.004 Angstroms, and 3e-8 (relative), respectively. See
+# get_output_dtype.
 NBITS_DEFAULT = 13 # most measurements
 NBITS_IVAR = 8     # inverse variances
 NBITS_LOG = 16     # magnitudes and logarithmic quantities
+NBITS_WAVE = 20    # observed-frame wavelengths
 NBITS_CHI2 = 24    # chi2, which must be precise enough for differences
 
 # Older catalogs mislabeled the H8 (3890 A) Balmer line as H6. On read, the
@@ -1439,17 +1441,20 @@ class DESISpectra(object):
         if hasattr(self.phot, 'legacysurveydr'):
             legacysurveydr = self.phot.legacysurveydr
 
-            # targeting and Tractor columns to read from disk but need
-            # to be careful about passing DR9 values of BRICKNAME and
-            # BRICK_OBJID to the DR10 LEGACY_SURVEY_DIR
-            if self.fphotodir_default:
-                tractor = gather_tractorphot(input_meta, columns=PHOTCOLS, legacysurveydir=self.fphotodir)
+            # targeting and Tractor columns to read from disk but need to be
+            # careful about passing the DR9 values of BRICKID and BRICK_OBJID
+            # (from targeting) to another data release, even via $FPHOTO_DIR
+            isdr9 = legacysurveydr.lower() == 'dr9'
+            if self.fphotodir_default and isdr9:
+                tractor = gather_tractorphot(input_meta, columns=PHOTCOLS, legacysurveydir=self.fphotodir,
+                                             datarelease=legacysurveydr)
             else:
                 _input_meta = input_meta.copy()
                 for col in ['RELEASE', 'BRICKID', 'BRICK_OBJID', 'PHOTSYS']:
                     if col in _input_meta.colnames:
                         _input_meta.remove_column(col)
-                tractor = gather_tractorphot(_input_meta, columns=PHOTCOLS, legacysurveydir=self.fphotodir)
+                tractor = gather_tractorphot(_input_meta, columns=PHOTCOLS, legacysurveydir=self.fphotodir,
+                                             datarelease=legacysurveydr)
 
             # Legacy Survey-specific stuff
             if legacysurveydr.lower() in ['dr9', 'dr10', 'dr11']:
@@ -1494,6 +1499,12 @@ class DESISpectra(object):
                     meta['RA'][I]  = meta['TARGET_RA'][I]
                     meta['DEC'][I] = meta['TARGET_DEC'][I]
                     assert(np.all((meta['RA'] != 0) * (meta['DEC'] != 0)))
+
+                    # PHOTSYS is from DR9 targeting, but in other data releases
+                    # the matched source can be in the other region
+                    if not isdr9:
+                        I = np.isin(meta['RELEASE'], list(releasedict))
+                        meta['PHOTSYS'][I] = [releasedict[release] for release in meta['RELEASE'][I]]
 
                     # try to repair PHOTSYS
                     # https://github.com/desihub/fastspecfit/issues/75
@@ -2386,6 +2397,10 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             band = band.upper()
             shift = int(10*shift)
             add_field(f'KCORR{shift:02d}_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag)
+        # index into phot.bands of the bandpass from which each absolute
+        # magnitude was derived, or -1 if it was synthesized from the model
+        for band, shift in zip(phot.absmag_bands, phot.band_shift):
+            add_field(f'KCORR{int(10*shift):02d}_OBSBAND_{band.upper()}', dtype=np.int16)
 
         for wave in ['1500', '2800']:
             add_field(f'LOGLNU_{wave}',  dtype='f4', nbits=NBITS_LOG, unit=10**(-28)*u.erg/u.second/u.Hz)
@@ -2488,7 +2503,9 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
 
             for line in ['CIV_1549', 'MGII_2800', 'HBETA', 'OIII_5007']:
                 for n in range(1, 4):
-                    add_field(f'{line}_MOMENT{n}', dtype='f4', unit=u.Angstrom**n)
+                    # the first moment is a wavelength
+                    add_field(f'{line}_MOMENT{n}', dtype='f4', unit=u.Angstrom**n,
+                              nbits=NBITS_WAVE if n == 1 else NBITS_DEFAULT)
                     add_field(f'{line}_MOMENT{n}_IVAR', dtype='f4', unit=1/(u.Angstrom**n)**2)
 
     return np.dtype(out_dtype, align=True), out_units, out_nbits
@@ -2604,6 +2621,54 @@ def create_output_meta(input_meta, phot, mode='fastspec'):
     return meta
 
 
+def _check_measurements(records, uniqueids, maxlog=10):
+    """Replace invalid measurements with zeros and log a warning.
+
+    Non-finite values and their inverse variances, and inverse variances which
+    are non-finite or negative, are set to zero (i.e., not measured). This is
+    independent of the type of measurement, so it applies to every column of
+    every fitting mode; see also :data:`fastspecfit.modes.MIN_SIGMA`.
+
+    Parameters
+    ----------
+    records : :class:`numpy.ndarray`
+        Structured array of measurements, which is modified in place.
+    uniqueids : array-like
+        Identifier of each row for the log messages.
+    maxlog : :class:`int`, optional
+        Maximum number of identifiers to log for each column. Default is 10.
+
+    """
+    uniqueids = np.asarray(uniqueids)
+    names = records.dtype.names
+
+    # e.g., ABSMAG01_SDSS_R --> ABSMAG01_IVAR_SDSS_R
+    ivarcols = {'_'.join(part for part in name.split('_') if part != 'IVAR'): name
+                for name in names if 'IVAR' in name.split('_')}
+
+    for name in names:
+        values = records[name] # view
+        if values.dtype.kind != 'f':
+            continue
+
+        bad = ~np.isfinite(values)
+        if name in ivarcols.values():
+            bad |= values < 0.
+        if not np.any(bad):
+            continue
+
+        values[bad] = 0.
+        rows = np.any(bad.reshape(len(records), -1), axis=1) # subarray columns
+        if name in ivarcols:
+            records[ivarcols[name]][rows] = 0.
+
+        badids = uniqueids[rows]
+        strids = ', '.join(badids[:maxlog].astype(str))
+        if len(badids) > maxlog:
+            strids += ', ...'
+        log.warning(f'Setting invalid {name} to zero for {len(badids):,d} object(s) [{strids}].')
+
+
 def create_output_table(records, meta, units, nbits, mode='fastspec'):
     """Generate the output FASTSPEC/FASTPHOT or SPECPHOT table.
 
@@ -2625,7 +2690,7 @@ def create_output_table(records, meta, units, nbits, mode='fastspec'):
     -------
     output_table : :class:`astropy.table.Table`
         Table with identification columns from ``meta`` prepended to the
-        fitted-quantity columns.
+        fitted-quantity columns. Invalid measurements (e.g., NaN) are zero.
 
     """
     from astropy.table import hstack
@@ -2651,6 +2716,7 @@ def create_output_table(records, meta, units, nbits, mode='fastspec'):
     records = np.array(records)
     for col, nbit in nbits.items():
         records[col] = round_mantissa(records[col], nbit)
+    _check_measurements(records, meta['STACKID' if mode.stacked else 'TARGETID'])
     output_table = hstack((output_table, Table(records, units=units)))
 
     return output_table

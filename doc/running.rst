@@ -240,8 +240,24 @@ Running fastspec with External Photometry
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 By default ``fastspec`` reads broadband photometry from the *Legacy Surveys*
-DR9 catalog. To use a custom photometric dataset instead, pass two additional
-arguments:
+DR9 catalogs. To use DR11 instead (or, similarly, DR10, which only covers the
+south), specify both the parameter file and the location of the catalogs::
+
+  fastspec redrock.fits -o fastspec.fits \
+    --fphotofile=/path/to/fastspecfit/data/legacysurvey-dr11.yaml \
+    --fphotodir=$DESI_ROOT/external/legacysurvey/dr11
+
+``$FPHOTO_DIR`` can be used instead of ``--fphotodir``. The parameter file is
+installed with the code; its location is given by::
+
+  python -c "from importlib.resources import files; print(files('fastspecfit') / 'data/legacysurvey-dr11.yaml')"
+
+The DR10 and DR11 sources are the nearest ones within 1 arcsecond of each target,
+because the identifiers from DESI targeting are for DR9. These releases include
+*i*-band photometry, but not in the north (``PHOTSYS=N``), where ``FLUX_I`` and
+``FLUX_IVAR_I`` are zero.
+
+To use a custom photometric dataset, pass the same two arguments:
 
 * ``--fphotodir`` — path to a FITS file containing the photometric catalog,
   with the FITS extension name (optionally) appended in square brackets

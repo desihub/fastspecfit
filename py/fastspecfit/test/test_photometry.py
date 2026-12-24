@@ -45,8 +45,7 @@ def data(phot):
     dmod = cosmo.distance_modulus(redshift)
     photsys = 'S'
 
-    absmag_filters = np.array(['decam2014-g', 'decam2014-r', 'decam2014-z',
-                               'bessell-U', 'bessell-B', 'bessell-V', 'twomass-J',
+    absmag_filters = np.array(['bessell-U', 'bessell-B', 'bessell-V', 'twomass-J',
                                'sdss2010-u', 'sdss2010-g', 'sdss2010-r',
                                'sdss2010-i', 'sdss2010-z', 'wise2010-W1'])
 
@@ -64,15 +63,15 @@ def data(phot):
 @pytest.fixture
 def expected(phot, data):
 
-    synth_absmag = np.array([-16.19285649, -16.81623895, -17.58668895, -17.0631772 ,
+    synth_absmag = np.array([-17.0631772 ,
                              -17.49934411, -17.98466151, -19.74184508, -16.85210932,
                              -17.43688202, -18.02971177, -18.45005832, -18.82373475,
                              -21.71275126])
-    rest_nanomaggies = np.array([0.6403109 ,  1.13695657,  2.31165958, 1.42731286,
+    rest_nanomaggies = np.array([1.42731286,
                                  2.13297587,  3.33513103, 16.82621093, 1.17514654,
                                  2.01372938,  3.47642615,  5.12001964, 7.22340889,
                                  103.35911934])
-    kcorr = np.array([-1.30718301e+00, -6.83789219e-01,  8.66694134e-02, -4.36832738e-01,
+    kcorr = np.array([-4.36832738e-01,
                       -6.69176268e-04, -1.38803532e-01,  8.47950031e-01, -6.47904968e-01,
                       -6.31308290e-02, -9.37527202e-02, -4.43827450e-01, -7.01527417e-02,
                       -9.00627082e-03])
@@ -101,11 +100,13 @@ def test_kcorr_and_absmag(phot, data, expected):
     assert(np.all(np.isclose(synth_absmag, expected['synth_absmag'], 1e-4)))
     assert(np.all(np.isclose(1e9 * synth_maggies_rest, expected['rest_nanomaggies'], 1e-4)))
 
-    kcorr, absmag, ivarabsmag, synth_mmaggies_obs = phot.kcorr_and_absmag(
+    kcorr, absmag, ivarabsmag, synth_mmaggies_obs, obsband = phot.kcorr_and_absmag(
         data['nanomaggies'], data['nanomaggies_ivar'], data['redshift'],
         data['dmod'], data['photsys'], data['zwave'], data['zflux'],
         synth_absmag, synth_maggies_rest)
     assert(np.all(np.isclose(kcorr, expected['kcorr'], 1e-4)))
+    # nearest to U, B, V, J, and ugriz and W1 at z=0.1
+    assert(np.all(phot.bands[obsband] == ['g', 'g', 'r', 'z', 'g', 'g', 'r', 'z', 'z', 'W1']))
 
     # test redshift=0.
     synth_absmag, synth_maggies_rest = phot.synth_absmag(
@@ -113,13 +114,14 @@ def test_kcorr_and_absmag(phot, data, expected):
     assert(np.all(synth_absmag == 0.))
     assert(np.all(synth_maggies_rest == 0.))
 
-    kcorr, absmag, ivarabsmag, synth_maggies_obs = phot.kcorr_and_absmag(
+    kcorr, absmag, ivarabsmag, synth_maggies_obs, obsband = phot.kcorr_and_absmag(
         data['nanomaggies'], data['nanomaggies_ivar'], 0.,
         data['dmod'], data['photsys'], data['zwave'],
         data['zflux'], synth_absmag, synth_maggies_rest)
     assert(np.all(kcorr == 0.))
     assert(np.all(absmag == 0.))
     assert(np.all(ivarabsmag == 0.))
+    assert(np.all(obsband == -1))
     assert(np.all(synth_maggies_obs == 0.))
 
 
@@ -219,6 +221,60 @@ def legacysurveydir(tmp_path):
     tractorfile = legacysurveydir / 'south' / 'tractor' / BRICK[:3] / f'tractor-{BRICK}.fits'
     _write_fake_tractor_brick(str(tractorfile), [OBJ_A, OBJ_B])
     return str(legacysurveydir)
+
+
+def test_obsband(phot, data):
+    """Bands which are masked or have low S/N are not used for K-corrections."""
+    synth = phot.synth_absmag(data['redshift'], data['dmod'], data['zwave'], data['zflux'])
+
+    def kcorr(ivar):
+        return phot.kcorr_and_absmag(
+            data['nanomaggies'], ivar, data['redshift'], data['dmod'],
+            data['photsys'], data['zwave'], data['zflux'], *synth)
+
+    rband = list(phot.absmag_bands).index('sdss_r')
+    ivar = data['nanomaggies_ivar'].copy()
+    ivar[phot.bands == 'r'] = 1. # S/N=1
+    _, absmag, ivarabsmag, _, obsband = kcorr(ivar)
+    assert phot.bands[obsband[rband]] in ('g', 'z')
+    assert ivarabsmag[rband] > 0.
+    assert np.all(obsband >= 0)
+
+    # synthesized
+    _, absmag, ivarabsmag, _, obsband = kcorr(np.zeros_like(ivar))
+    assert np.all(obsband == -1)
+    assert np.all(ivarabsmag == 0.)
+    assert np.array_equal(absmag, synth[0])
+
+
+@pytest.mark.parametrize('dr', ['dr9', 'dr10', 'dr11'])
+def test_legacysurvey_files(dr):
+    """The parameter files are self-consistent, with the same rest-frame bands."""
+    from importlib import resources
+    from fastspecfit.photometry import Photometry, tractorphot_datamodel
+
+    phot = Photometry(fphotofile=resources.files('fastspecfit').joinpath(f'data/legacysurvey-{dr}.yaml'))
+    assert phot.legacysurveydr == dr
+    assert ('i' in phot.bands) == (dr != 'dr9')
+    assert set(phot.filters) == ({'S'} if dr == 'dr10' else {'N', 'S'})
+
+    nband = len(phot.bands)
+    for col in (phot.bands_to_fit, phot.min_uncertainty, phot.fluxcols, phot.fluxivarcols):
+        assert len(col) == nband
+    for photsys in phot.filters:
+        assert len(phot.filters[photsys]) == nband
+        assert len(phot.synth_filters[photsys]) == len(phot.synth_bands)
+        assert len(phot.fiber_filters[photsys]) == len(phot.fiber_bands)
+        for band, filt in zip(phot.bands, phot.filters[photsys].names):
+            assert filt.endswith(f'-{band}')
+
+    default = Photometry()
+    assert np.array_equal(phot.absmag_bands, default.absmag_bands)
+    assert np.array_equal(phot.band_shift, default.band_shift)
+    assert np.all(phot.band_shift < 1.)
+
+    columns = set(tractorphot_datamodel(datarelease=dr).colnames)
+    assert set(phot.readcols) | set(phot.fluxcols) | set(phot.fluxivarcols) <= columns
 
 
 def test_gather_tractorphot_direct_match(legacysurveydir):
@@ -342,3 +398,97 @@ def test_gather_tractorphot_bad_photsys(legacysurveydir):
     with pytest.raises(ValueError):
         gather_tractorphot(cat, legacysurveydir=legacysurveydir)
 
+
+# Rows of the actual DR10 and DR11 catalogs; see build_test_tractor.py.
+DATADIR = os.path.join(os.path.dirname(__file__), 'data')
+TRACTOR = [('dr10', 'south', '0363m002'), ('dr11', 'south', '0363m002'),
+           ('dr11', 'north', '0363m002'), ('dr11', 'north', '1054p567')]
+
+
+def _read_tractor(dr, region, brick):
+    return fitsio.read(os.path.join(DATADIR, dr, region, 'tractor', brick[:3], f'tractor-{brick}.fits'),
+                       upper=True)
+
+
+@pytest.mark.parametrize('byid', [True, False])
+@pytest.mark.parametrize('dr, region, brick', TRACTOR)
+def test_gather_tractorphot_real(dr, region, brick, byid):
+    """Every column of the original catalogs, matching by identifier or position."""
+    from desitarget.targets import encode_targetid
+    from fastspecfit.photometry import gather_tractorphot
+
+    tractor = _read_tractor(dr, region, brick)[::-1] # different order
+    cat = Table({
+        'TARGETID': encode_targetid(objid=tractor['OBJID'], brickid=tractor['BRICKID'],
+                                    release=tractor['RELEASE']),
+        'TARGET_RA': tractor['RA'], 'TARGET_DEC': tractor['DEC']})
+    if byid:
+        # incorrect coordinates, to be sure that they are not used
+        cat['TARGET_RA'] += 1.
+        for col in ('BRICKNAME', 'BRICKID', 'RELEASE'):
+            cat[col] = tractor[col]
+        cat['BRICK_OBJID'] = tractor['OBJID']
+        cat['PHOTSYS'] = region[0].upper()
+
+    out = gather_tractorphot(cat, legacysurveydir=os.path.join(DATADIR, dr), restrict_region=region)
+
+    assert np.array_equal(out['TARGETID'], cat['TARGETID'])
+    for col in tractor.dtype.names:
+        assert np.array_equal(out[col], tractor[col]), col
+
+    # there is no i-band imaging in the north
+    missing = set(out.colnames) - set(tractor.dtype.names) - {'TARGETID', 'LS_ID'}
+    assert ('FLUX_I' in missing) == (region == 'north')
+    for col in missing:
+        assert col.endswith('_I')
+        assert np.all(out[col] == 0)
+
+    if dr == 'dr11':
+        assert np.array_equal(out['LS_ID'], tractor['LS_ID_DR11'])
+    else:
+        assert np.array_equal(out['LS_ID'] >> 40, tractor['RELEASE'])
+        assert np.array_equal(out['LS_ID'] & (2**16 - 1), tractor['OBJID'])
+
+
+def test_gather_tractorphot_region():
+    """Use the southern catalog at low declination if there are two."""
+    from fastspecfit.photometry import gather_tractorphot
+
+    south, north = [_read_tractor('dr11', region, '0363m002') for region in ('south', 'north')]
+    cat = Table({'TARGETID': np.arange(3), 'TARGET_RA': south['RA'], 'TARGET_DEC': south['DEC']})
+    legacysurveydir = os.path.join(DATADIR, 'dr11')
+    out = gather_tractorphot(cat.copy(), legacysurveydir=legacysurveydir)
+    assert np.array_equal(out['LS_ID'], south['LS_ID_DR11'])
+    out = gather_tractorphot(cat.copy(), legacysurveydir=legacysurveydir, restrict_region='north')
+    assert np.array_equal(out['LS_ID'], north['LS_ID_DR11'])
+
+
+def test_gather_tractorphot_missing_tractor_column(tmp_path):
+    """Only the i-band columns are optional."""
+    from fastspecfit.photometry import gather_tractorphot
+
+    tractor = Table(_read_tractor('dr11', 'south', '0363m002'))
+    cat = Table({'TARGETID': np.arange(3), 'TARGET_RA': tractor['RA'], 'TARGET_DEC': tractor['DEC']})
+    tractor.remove_column('FLUX_R')
+    tractorfile = tmp_path / 'dr11' / 'south' / 'tractor' / '036' / 'tractor-0363m002.fits'
+    tractorfile.parent.mkdir(parents=True)
+    fitsio.write(str(tractorfile), tractor.as_array())
+    with pytest.raises(ValueError, match='FLUX_R'):
+        gather_tractorphot(cat, legacysurveydir=str(tmp_path / 'dr11'))
+
+
+def test_gather_tractorphot_wrong_datarelease():
+    from fastspecfit.photometry import gather_tractorphot
+
+    cat = Table({'TARGETID': [1], 'TARGET_RA': [36.3], 'TARGET_DEC': [-0.25]})
+    with pytest.raises(ValueError, match='Expected DR11'):
+        gather_tractorphot(cat, legacysurveydir=os.path.join(DATADIR, 'dr10'), datarelease='dr11')
+
+
+@pytest.mark.parametrize('path, dr', [
+    ('/path/to/dr9', 'dr9'), ('/path/to/dr10/', 'dr10'), ('/path/to/dr11', 'dr11'),
+    ('/public/dr1/legacysurvey/dr9', 'dr9'), ('/dr9/copy/dr11', 'dr11'),
+    ('/public/dr1', None), ('/path/to/dr110', None), ('/path/to/data', None)])
+def test_infer_datarelease(path, dr):
+    from fastspecfit.photometry import _infer_datarelease
+    assert _infer_datarelease(path) == dr

@@ -600,6 +600,11 @@ def median(A):
     return np.median(A)
 
 
+def _is_constant(values, rtol=1e-10):
+    """``True`` if there are no values or if they only differ by roundoff."""
+    return len(values) == 0 or np.ptp(values) <= rtol * np.max(np.abs(values))
+
+
 def percentile_sigma(values):
     """Half of the central 68.27% range (one sigma for a Gaussian distribution).
 
@@ -619,7 +624,7 @@ def percentile_sigma(values):
     -------
     sigma : :class:`float` or :class:`numpy.ndarray`
         Scalar for one-dimensional input; otherwise, one value per column. Zero
-        if the values are all identical or if none are finite.
+        if the values are identical to within roundoff or if none are finite.
 
     """
     values = np.asarray(values, dtype=np.float64)
@@ -627,9 +632,7 @@ def percentile_sigma(values):
         return np.array([percentile_sigma(column) for column in values.T])
 
     values = values[np.isfinite(values)]
-    # test for identical values explicitly because their standard deviation can
-    # be non-zero from roundoff
-    if len(values) == 0 or np.ptp(values) == 0.:
+    if _is_constant(values):
         return 0.
 
     lo, hi = quantile(values, (0.158655, 0.841345))
@@ -638,13 +641,20 @@ def percentile_sigma(values):
     return 0.5 * (hi - lo)
 
 
-def monte_ivar(values):
+def monte_ivar(values, min_sigma=0., use_std=False):
     """Inverse variance of a set of Monte Carlo realizations.
 
     Parameters
     ----------
     values : array-like
         Realizations; see :func:`percentile_sigma`.
+    min_sigma : :class:`float`, optional
+        Smallest credible uncertainty (see :data:`fastspecfit.modes.MIN_SIGMA`),
+        which replaces smaller values, including zero, if there are at least two
+        finite realizations. Default is 0 (no minimum).
+    use_std : :class:`bool`, optional
+        Use the standard deviation instead of percentiles, for parameters which
+        can pile up near, but not exactly at, a bound. Default is ``False``.
 
     Returns
     -------
@@ -652,9 +662,17 @@ def monte_ivar(values):
         Inverse variance; 0 where the uncertainty is zero or undefined.
 
     """
-    sigma = percentile_sigma(values)
-    if np.ndim(sigma) > 0:
-        return np.array([var2ivar(sigma1, sigma=True) for sigma1 in sigma])
+    values = np.asarray(values, dtype=np.float64)
+    if values.ndim > 1:
+        return np.array([monte_ivar(column, min_sigma, use_std) for column in values.T])
+
+    values = values[np.isfinite(values)]
+    if use_std:
+        sigma = 0. if _is_constant(values) else np.std(values)
+    else:
+        sigma = percentile_sigma(values)
+    if len(values) > 1:
+        sigma = max(sigma, min_sigma)
     return var2ivar(sigma, sigma=True)
 
 

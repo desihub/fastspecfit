@@ -636,7 +636,11 @@ for use in equivalent-width computations during emission-line fitting.
 Observed-to-rest-frame K-corrections are computed by comparing synthesized
 photometry from the best-fit SED at the observer-frame and rest-frame filter
 effective wavelengths; absolute magnitudes follow from the distance modulus
-and K-correction.
+and K-correction. To minimize the K-correction, we use the observed bandpass
+with $\mathrm{S/N}>2$ which is nearest in wavelength to the rest-frame bandpass
+at the redshift of the galaxy, and record it in the catalog. The absolute
+magnitude is therefore the one synthesized from the best-fit SED plus the
+photometric residual (observed minus model) in that bandpass.
 
 \paragraph{Goodness of fit.}
 We report $\chi^2$ and the number of data points for the photometry alone

@@ -8,6 +8,15 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.0.0 (unreleased)
 ------------------
 
+* Support Legacy Surveys DR11 photometry, and clean up the uncertainties and
+  absolute magnitudes [`PR #331`_]:
+
+  * Set minimum uncertainties for ``TAUV``, ``AGE``, ``SFR``, and
+    ``DN4000_MODEL``, and always write their best-fitting values.
+  * Remove the z=1.0 DECam absolute magnitudes.
+  * New ``KCORR*_OBSBAND_*`` columns with the observed bandpass used to derive
+    each absolute magnitude.
+
 * Write the merged catalogs in HDF5 format [`PR #328`_]:
 
   * Five catalogs (``sv``, ``special``, and ``main-{bright,dark,backup}``), each
@@ -60,6 +69,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #323`: https://github.com/desihub/fastspecfit/pull/323
 .. _`PR #325`: https://github.com/desihub/fastspecfit/pull/325
 .. _`PR #328`: https://github.com/desihub/fastspecfit/pull/328
+.. _`PR #331`: https://github.com/desihub/fastspecfit/pull/331
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)
