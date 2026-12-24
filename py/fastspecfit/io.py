@@ -1441,17 +1441,20 @@ class DESISpectra(object):
         if hasattr(self.phot, 'legacysurveydr'):
             legacysurveydr = self.phot.legacysurveydr
 
-            # targeting and Tractor columns to read from disk but need
-            # to be careful about passing DR9 values of BRICKNAME and
-            # BRICK_OBJID to the DR10 LEGACY_SURVEY_DIR
-            if self.fphotodir_default:
-                tractor = gather_tractorphot(input_meta, columns=PHOTCOLS, legacysurveydir=self.fphotodir)
+            # targeting and Tractor columns to read from disk but need to be
+            # careful about passing the DR9 values of BRICKID and BRICK_OBJID
+            # (from targeting) to another data release, even via $FPHOTO_DIR
+            isdr9 = legacysurveydr.lower() == 'dr9'
+            if self.fphotodir_default and isdr9:
+                tractor = gather_tractorphot(input_meta, columns=PHOTCOLS, legacysurveydir=self.fphotodir,
+                                             datarelease=legacysurveydr)
             else:
                 _input_meta = input_meta.copy()
                 for col in ['RELEASE', 'BRICKID', 'BRICK_OBJID', 'PHOTSYS']:
                     if col in _input_meta.colnames:
                         _input_meta.remove_column(col)
-                tractor = gather_tractorphot(_input_meta, columns=PHOTCOLS, legacysurveydir=self.fphotodir)
+                tractor = gather_tractorphot(_input_meta, columns=PHOTCOLS, legacysurveydir=self.fphotodir,
+                                             datarelease=legacysurveydr)
 
             # Legacy Survey-specific stuff
             if legacysurveydr.lower() in ['dr9', 'dr10', 'dr11']:
@@ -1496,6 +1499,12 @@ class DESISpectra(object):
                     meta['RA'][I]  = meta['TARGET_RA'][I]
                     meta['DEC'][I] = meta['TARGET_DEC'][I]
                     assert(np.all((meta['RA'] != 0) * (meta['DEC'] != 0)))
+
+                    # PHOTSYS is from DR9 targeting, but in other data releases
+                    # the matched source can be in the other region
+                    if not isdr9:
+                        I = np.isin(meta['RELEASE'], list(releasedict))
+                        meta['PHOTSYS'][I] = [releasedict[release] for release in meta['RELEASE'][I]]
 
                     # try to repair PHOTSYS
                     # https://github.com/desihub/fastspecfit/issues/75

@@ -6,6 +6,7 @@ Tools for handling filters and photometry calculations.
 
 """
 import os
+import re
 import numpy as np
 import fitsio
 from astropy.table import Table
@@ -770,8 +771,8 @@ def tractorphot_datamodel(from_file=False, datarelease='dr9'):
         If ``True``, read the data model from an actual Tractor catalog on
         disk. Default is ``False``.
     datarelease : :class:`str`, optional
-        Legacy Surveys data release; ``'dr9'`` and ``'dr10'`` are supported.
-        Default is ``'dr9'``.
+        Legacy Surveys data release; ``'dr9'``, ``'dr10'``, and ``'dr11'`` are
+        supported. Default is ``'dr9'``.
 
     Returns
     -------
@@ -979,7 +980,7 @@ def tractorphot_datamodel(from_file=False, datarelease='dr9'):
                 ('LS_ID', (1,), '>i8'),
                 ('TARGETID', (1,), '>i8'),
                 ]
-        elif datarelease.lower() == 'dr10':
+        elif datarelease.lower() in ('dr10', 'dr11'):
             COLS = [
                 ('RELEASE', (1,), '>i2'),
                 ('BRICKID', (1,), '>i4'),
@@ -1193,15 +1194,52 @@ def tractorphot_datamodel(from_file=False, datarelease='dr9'):
                 ('TARGETID', (1,), '>i8'),
                 ]
         else:
-            errmsg = f'Unrecognized data release {datarelease}; only dr9 and dr10 currently supported.'
+            errmsg = f'Unrecognized data release {datarelease}; only dr9, dr10, and dr11 currently supported.'
             log.critical(errmsg)
             raise IOError(errmsg)
+
+        if datarelease.lower() == 'dr11':
+            # Like DR10 but with more epochs of WISE light curves, larger
+            # integers, and two new columns. (The northern catalogs do not have
+            # any of the i-band columns.)
+            newtype = {'MASKBITS': '>i4', 'GAIA_PHOT_G_N_OBS': '>i4',
+                       'GAIA_PHOT_BP_N_OBS': '>i4', 'GAIA_PHOT_RP_N_OBS': '>i4'}
+            COLS = [(name, (1, 25) if name.startswith('LC_') else shape, newtype.get(name, dtype))
+                    for name, shape, dtype in COLS]
+            names = [col[0] for col in COLS]
+            COLS.insert(names.index('MJD_MAX') + 1, ('NEAREST_NEIGHBOR', (1,), '>f4'))
+            COLS.insert(names.index('LS_ID') + 1, ('LS_ID_DR11', (1,), '>i8'))
 
         datamodel = Table()
         for col in COLS:
             datamodel[col[0]] = np.zeros(shape=col[1], dtype=col[2])
 
     return datamodel
+
+
+def _infer_datarelease(legacysurveydir):
+    """Supported data release in a path (e.g., ``'dr9'``), or ``None``."""
+    match = re.findall(r'(?<![a-zA-Z0-9])dr(?:9|10|11)(?![0-9])', legacysurveydir)
+    return match[-1] if match else None
+
+
+def _copy_tractor(out, rows, tractor, tractorfile):
+    """Copy Tractor sources into rows of the output table, by column name.
+
+    The *i*-band columns stay at zero (i.e., no data) if they are not in the
+    catalog, as in the north; any other missing column is an error.
+
+    """
+    missing = [col for col in out.colnames if col not in tractor.colnames]
+    unexpected = [col for col in missing if not col.endswith('_I')]
+    if unexpected:
+        errmsg = f"Missing column(s) {', '.join(unexpected)} in {tractorfile}."
+        log.critical(errmsg)
+        raise ValueError(errmsg)
+
+    for col in out.colnames:
+        if col not in missing:
+            out[col][rows] = tractor[col]
 
 
 def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racolumn, deccolumn,
@@ -1280,7 +1318,7 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         tractor_dr9['LS_ID'] = np.int64(0) # will be filled in at the end
         tractor_dr9['TARGETID'] = input_cat['TARGETID'][idr9]
 
-        out[idr9] = tractor_dr9
+        _copy_tractor(out, idr9, tractor_dr9, tractorfile)
         del tractor_dr9
 
     # use positional matching
@@ -1336,10 +1374,14 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
                     _tractor = Table(fitsio.read(tractorfile, rows=iprimary[indx_tractor], upper=True))
                     _tractor['LS_ID'] = np.int64(0) # will be filled in at the end
                     _tractor['TARGETID'] = targetid
-                    out[ipos[indx_cat]] = _tractor[0]
+                    _copy_tractor(out, ipos[[indx_cat]], _tractor, tractorfile)
 
-    # Add a unique DR9 identifier.
-    out['LS_ID'] = (out['RELEASE'].astype(np.int64) << 40) | (out['BRICKID'].astype(np.int64) << 16) | (out['OBJID'].astype(np.int64))
+    # Add a unique identifier. In DR11, use the official one, which has more bits
+    # for OBJID because some bricks have more than 2**16 sources.
+    if 'LS_ID_DR11' in out.colnames:
+        out['LS_ID'] = out['LS_ID_DR11']
+    else:
+        out['LS_ID'] = (out['RELEASE'].astype(np.int64) << 40) | (out['BRICKID'].astype(np.int64) << 16) | (out['OBJID'].astype(np.int64))
 
     assert(np.all(input_cat['TARGETID'] == out['TARGETID']))
 
@@ -1348,7 +1390,7 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
 
 def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
                        legacysurveydir=None, dr9dir=None, radius_match=1.0,
-                       restrict_region=None, columns=None):
+                       restrict_region=None, columns=None, datarelease=None):
     """Retrieve Tractor photometry for all objects in an input catalog.
 
     Matches using ``BRICKID``/``BRICK_OBJID`` when available; falls back to
@@ -1375,6 +1417,9 @@ def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
         both are checked by default.
     columns : array-like or None, optional
         If provided, return only this subset of columns.
+    datarelease : :class:`str` or None, optional
+        Legacy Surveys data release (e.g., ``'dr11'``). By default, infer it
+        from ``legacysurveydir``.
 
     Returns
     -------
@@ -1411,21 +1456,25 @@ def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
     if legacysurveydir is None:
         from desispec.io.meta import get_desi_root_readonly
         desi_root = get_desi_root_readonly()
-        legacysurveydir = os.path.join(desi_root, 'external', 'legacysurvey', 'dr9')
+        legacysurveydir = os.path.join(desi_root, 'external', 'legacysurvey', (datarelease or 'dr9').lower())
 
     if not any(os.path.isdir(os.path.join(legacysurveydir, region)) for region in ('north', 'south')):
         errmsg = (f'No north or south Tractor catalogs found in {legacysurveydir}; set the correct '
                   f'path via --fphotodir or the $FPHOTO_DIR environment variable.')
         raise FileNotFoundError(errmsg) # logged by the calling driver
 
-    if 'dr9' in legacysurveydir:
-        datarelease = 'dr9'
-    elif 'dr10' in legacysurveydir:
-        datarelease = 'dr10'
-    else:
-        errmsg = f'Unable to determine data release from {legacysurveydir}; falling back to DR9.'
-        log.warning(errmsg)
-        datarelease = 'dr9'
+    dir_datarelease = _infer_datarelease(legacysurveydir)
+    if datarelease is None:
+        datarelease = dir_datarelease
+        if datarelease is None:
+            log.warning(f'Unable to determine data release from {legacysurveydir}; falling back to DR9.')
+            datarelease = 'dr9'
+    elif dir_datarelease is not None and dir_datarelease != datarelease.lower():
+        errmsg = (f'Expected {datarelease.upper()} photometry but {legacysurveydir} is '
+                  f'{dir_datarelease.upper()}; use the correct combination of --fphotofile and '
+                  '--fphotodir (or $FPHOTO_DIR).')
+        log.critical(errmsg)
+        raise ValueError(errmsg)
 
     if restrict_region is not None:
         if restrict_region not in ['north', 'south']:
