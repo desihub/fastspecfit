@@ -448,13 +448,16 @@ kinematic group (Section~\ref{sec:kinematics}) by the optional \texttt{prior}
 key in the constraints file; by default, they are
 \begin{itemize}
   \item \textbf{narrow lines}: 100\,km\,s$^{-1}$ in both $\Delta v$ and $s$;
-  \item \textbf{broad Balmer, UV, and AGN lines}: 500\,km\,s$^{-1}$ in
-    $\Delta v$ and 1000\,km\,s$^{-1}$ in $s$.
+  \item \textbf{broad Balmer lines}: 500\,km\,s$^{-1}$ in
+    $\Delta v$ and 1000\,km\,s$^{-1}$ in $s$;
+  \item \textbf{broad UV lines}: 1000\,km\,s$^{-1}$ in both $\Delta v$ and $s$.
 \end{itemize}
 The priors are centered on the initial values of the parameters, which come
-from the line-masking step.  The exceptions are the parameters freed in the
-final pass, whose priors are centered on the best-fitting value of their
-kinematic group.  The Monte Carlo realizations use the same priors as the
+from the line-masking step, with two exceptions.  The prior on the widths of the
+broad UV lines is centered on 2000\,km\,s$^{-1}$, because their initial width
+is at least 3000\,km\,s$^{-1}$, which is larger than typical.  The priors on the
+parameters freed in the final pass are centered on the best-fitting value of
+their kinematic group.  The Monte Carlo realizations use the same priors as the
 adopted fit.  A well-detected line is hardly affected, but the velocity shifts
 and widths of undetected lines (and their uncertainties) mostly reflect the
 prior.  The reported $\chi^2$ values, and those used to choose between models,
@@ -519,16 +522,18 @@ groupings differ between the two models described below.  All constraints---kine
 groups, amplitude ratios, bounds, priors, and fitting strategy---are read at startup
 from the bundled configuration file \texttt{data/emline-constraints.yaml}.
 
-Eight UV and broad AGN lines carry independently free kinematics in both models:
-Ly$\alpha$, [N\,v]~$\lambda$1240, O\,\textsc{i}~$\lambda$1304,
-Si\,\textsc{iv}~$\lambda$1396, C\,\textsc{iv}~$\lambda$1549,
+Seven broad UV lines carry independently free kinematics in both models:
+Ly$\alpha$, N\,\textsc{v}~$\lambda$1240,
+Si\,\textsc{iv}$+$O\,\textsc{iv}]~$\lambda$1399, C\,\textsc{iv}~$\lambda$1549,
 He\,\textsc{ii}~$\lambda$1640, Al\,\textsc{iii}~$\lambda$1857, and
-He\,\textsc{ii}~$\lambda$4686.  Two additional global kinematic pairs are applied
-regardless of which profile is active: Si\,\textsc{iii}]~$\lambda$1892 is tied to
-C\,\textsc{iii}]~$\lambda$1908 (anchor), and Mg\,\textsc{ii}~$\lambda$2796 is tied to
-Mg\,\textsc{ii}~$\lambda$2803 (anchor, with the amplitude ratio a free doublet parameter;
-Section~\ref{ssec:amp_constraints}).  Both global pairs use the broad-line bounds
-($1 < s < 10{,}000$~km/s, $|\Delta v| < 2{,}500$~km/s).
+C\,\textsc{iii}]$+$Si\,\textsc{iii}]~$\lambda$1908.  Two of these are blends whose
+components cannot be separated reliably, so each is fitted as a single line.
+Mg\,\textsc{ii}~$\lambda$2796 is tied to Mg\,\textsc{ii}~$\lambda$2803 (anchor) in both
+models, with a fixed amplitude ratio (Section~\ref{ssec:amp_constraints}).  All these
+lines use the broad-line bounds ($1 < s < 10{,}000$~km/s,
+$|\Delta v| < 2{,}500$~km/s).  Finally, He\,\textsc{ii}~$\lambda$4686 is a narrow line
+($1 < s < 750$~km/s, $|\Delta v| < 500$~km/s) with its own kinematics, because its width
+can differ from that of the other narrow lines.
 
 \subsection{Narrow-only model (\texttt{linemodel\_nobroad})}
 \label{ssec:nobroad}
@@ -547,21 +552,21 @@ Group & Anchor & Member lines \\
 Forbidden & [O\,\textsc{iii}]~$\lambda$5007
   & [Ne\,v]~$\lambda\lambda$3346,3426;
     [O\,\textsc{ii}]~$\lambda\lambda$3726,3729;
-    [Ne\,\textsc{iii}]~$\lambda$3869;
+    [Ne\,\textsc{iii}]~$\lambda\lambda$3869,3968;
     [O\,\textsc{iii}]~$\lambda$4363;
     [O\,\textsc{iii}]~$\lambda\lambda$4959,5007;
     [N\,\textsc{ii}]~$\lambda$5755;
-    [O\,\textsc{i}]~$\lambda$6300;
+    [O\,\textsc{i}]~$\lambda\lambda$6300,6364;
     [S\,\textsc{iii}]~$\lambda$6312;
     [N\,\textsc{ii}]~$\lambda\lambda$6548,6584;
     [S\,\textsc{ii}]~$\lambda\lambda$6716,6731;
-    [Ar\,\textsc{iii}]~$\lambda$7135;
+    [Ar\,\textsc{iii}]~$\lambda\lambda$7135,7751;
     [O\,\textsc{ii}]~$\lambda\lambda$7320,7330;
     [S\,\textsc{iii}]~$\lambda\lambda$9069,9532 \\[4pt]
 Narrow Balmer + He\,\textsc{i} & H$\alpha$
   & H8~($\lambda$3890), H$\epsilon$, H$\delta$, H$\gamma$,
     H$\beta$,
-    He\,\textsc{i}~$\lambda$4471, He\,\textsc{i}~$\lambda$5876 \\
+    He\,\textsc{i}~$\lambda\lambda$4471,5876,6678,7065 \\
 \bottomrule
 \end{tabular}
 \caption{Kinematic groups in the narrow-only model.  All lines within a group share
@@ -615,10 +620,13 @@ Broad Balmer & H$\alpha_{\mathrm{broad}}$
 \label{ssec:amp_constraints}
 
 Several line pairs carry additional constraints on their relative amplitudes,
-independent of the kinematic model chosen.  Three doublet ratios are fixed to
-theoretical values; three others are fitted as free parameters within the bounds
-listed in Table~\ref{tab:amp_constraints}.  The Mg\,\textsc{ii} ratio is limited
-to its physical range, from 1 (optically thick) to 2 (optically thin).
+independent of the kinematic model chosen.  Eight doublet ratios are fixed, and the
+two which are sensitive to the electron density are fitted as free parameters within
+the bounds listed in Table~\ref{tab:amp_constraints}.  Most of the fixed ratios are set by
+atomic physics.  The Mg\,\textsc{ii} ratio depends on the optical depth, from 1
+(optically thick) to 2 (optically thin), but it is rarely constrained by the data
+because the broad lines are blended, so we adopt an intermediate flux ratio of 1.5.
+All the ratios are defined as the constrained line divided by the reference line.
 
 \begin{table}[h]
 \centering
@@ -630,16 +638,19 @@ Constrained line & Reference line & Amplitude factor & Type \\
 $[$N\,\textsc{ii}$]$~$\lambda$6548  & $[$N\,\textsc{ii}$]$~$\lambda$6584  & $1/3.0326$ & Fixed \\
 $[$O\,\textsc{iii}$]$~$\lambda$4959 & $[$O\,\textsc{iii}$]$~$\lambda$5007 & $1/2.9643$ & Fixed \\
 $[$O\,\textsc{ii}$]$~$\lambda$7330  & $[$O\,\textsc{ii}$]$~$\lambda$7320  & $1/1.225$  & Fixed \\
+$[$Ne\,\textsc{v}$]$~$\lambda$3346  & $[$Ne\,\textsc{v}$]$~$\lambda$3426  & $0.3789$ & Fixed \\
+$[$Ne\,\textsc{iii}$]$~$\lambda$3968 & $[$Ne\,\textsc{iii}$]$~$\lambda$3869 & $0.2955$ & Fixed \\
+$[$O\,\textsc{i}$]$~$\lambda$6364   & $[$O\,\textsc{i}$]$~$\lambda$6300   & $0.3158$ & Fixed \\
+$[$Ar\,\textsc{iii}$]$~$\lambda$7751 & $[$Ar\,\textsc{iii}$]$~$\lambda$7135 & $0.2182$ & Fixed \\
+Mg\,\textsc{ii}~$\lambda$2796        & Mg\,\textsc{ii}~$\lambda$2803       & $1.5039$ & Fixed \\
 $[$O\,\textsc{ii}$]$~$\lambda$3726  & $[$O\,\textsc{ii}$]$~$\lambda$3729  & $0 \leq r \leq 2$ & Doublet ratio \\
 $[$S\,\textsc{ii}$]$~$\lambda$6731  & $[$S\,\textsc{ii}$]$~$\lambda$6716  & $0 \leq r \leq 2$ & Doublet ratio \\
-Mg\,\textsc{ii}~$\lambda$2796        & Mg\,\textsc{ii}~$\lambda$2803       & $1 \leq r \leq 2$ & Doublet ratio \\
 \bottomrule
 \end{tabular}
-\caption{Amplitude constraints applied in both models.  Fixed ratios are derived
-  from atomic emissivities (see code comments in \texttt{emlines.py}); doublet
-  ratios are free parameters.  The [O\,\textsc{ii}] and [S\,\textsc{ii}] ratios are
-  sensitive to the electron density and the Mg\,\textsc{ii} ratio to the optical
-  depth.}
+\caption{Amplitude constraints applied in both models.  The factor is
+  the ratio of the amplitudes, which is the flux ratio multiplied by
+  $\lambda_{\mathrm{ref}}/\lambda_{\mathrm{line}}$.  Doublet ratios are free
+  parameters.}
 \label{tab:amp_constraints}
 \end{table}
 
@@ -657,11 +668,11 @@ two levels of granularity, both defined in \texttt{data/emline-constraints.yaml}
   parameter type ($\Delta v$ or $s$) is freed in the relaxed model for every member of
   that group which is detected with $S/N>5$ in the primary fit (based on the amplitude
   uncertainty at fixed kinematics); undetected lines would only fit the noise and dilute
-  the significance of any real improvement.  In addition, lines that belong to any
-  amplitude-constrained doublet pair (Section~\ref{ssec:amp_constraints}) are never freed kinematically,
-  because releasing them individually would allow transitions originating from the same
-  upper level to acquire different velocity shifts or line widths.  Groups with both
-  flags \texttt{false} are not relaxed.
+  the significance of any real improvement.  The two lines of a doublet
+  (Section~\ref{ssec:amp_constraints}), whether its ratio is fixed or free, arise from the
+  same gas, so they always have the same velocity shift and width.  A doublet is therefore
+  freed as a pair, if at least one of its lines is detected.  Groups with both flags
+  \texttt{false} are not relaxed.
 
 \item \textbf{Per profile}: the fields \texttt{enabled}, \texttt{warm\_start},
   \texttt{adopt\_if}, and \texttt{inherit\_in\_mc} control whether the pass runs,
@@ -671,14 +682,12 @@ two levels of granularity, both defined in \texttt{data/emline-constraints.yaml}
 In the default configuration, both kinematic groups of the \emph{narrow-only} profile
 have \texttt{free\_vshift: true} and \texttt{free\_sigma: false}: individual velocity
 shifts $\Delta v$ are freed so that each line can absorb small wavelength-calibration
-offsets, while line widths $s$ remain shared within the group.  Doublet-constrained
-lines---[O\,\textsc{ii}]~$\lambda\lambda$3726,3729;
-[S\,\textsc{ii}]~$\lambda\lambda$6716,6731;
-[N\,\textsc{ii}]~$\lambda\lambda$6548,6584;
-[O\,\textsc{iii}]~$\lambda\lambda$4959,5007;
-[O\,\textsc{ii}]~$\lambda\lambda$7320,7330;
-and Mg\,\textsc{ii}~$\lambda\lambda$2796,2803---retain their kinematic ties even when
-\texttt{free\_vshift} is \texttt{true}.  For the \emph{narrow+broad} profile, all three
+offsets, while line widths $s$ remain shared within the group.  For example, the
+[O\,\textsc{ii}]~$\lambda\lambda$3726,3729 doublet can shift with respect to
+[O\,\textsc{iii}]~$\lambda$5007, but its two lines cannot shift with respect to one another.
+The exceptions are [O\,\textsc{iii}]~$\lambda$4959, which always moves with the anchor of its
+group, and the Mg\,\textsc{ii} doublet and He\,\textsc{ii}~$\lambda$4686, which are in their
+own groups.  For the \emph{narrow+broad} profile, all three
 groups have both flags set to \texttt{false}; the pass is nominally enabled but produces
 no free parameters and is therefore a no-op in the current default configuration.
 

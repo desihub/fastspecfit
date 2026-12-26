@@ -93,15 +93,16 @@ class TestLoading:
         assert gfp['narrow_broad.broad_balmer']['free_sigma']  is False
 
         # global groups stay fully tied
-        assert gfp['global.ciii_aliii']['free_vshift'] is False
+        assert gfp['global.heii_4686']['free_vshift'] is False
         assert gfp['global.mgii_pair']['free_vshift']  is False
 
         # delta bounds: narrow groups use 100/100, broad groups use 500/1000
+        assert gfp['global.heii_4686']['delta_sigma_max'] == 100.0
         assert gfp['narrow_broad.narrow_all']['delta_vshift_max']  == 100.0
         assert gfp['narrow_broad.narrow_all']['delta_sigma_max']   == 100.0
         assert gfp['narrow_broad.broad_balmer']['delta_vshift_max'] == 500.0
         assert gfp['narrow_broad.broad_balmer']['delta_sigma_max']  == 1000.0
-        assert gfp['global.ciii_aliii']['delta_vshift_max'] == 500.0
+        assert gfp['global.mgii_pair']['delta_vshift_max'] == 500.0
         assert gfp['global.mgii_pair']['delta_sigma_max']   == 1000.0
 
     def test_locked_members(self, ec):
@@ -111,36 +112,43 @@ class TestLoading:
         for key, val in gfp.items():
             assert 'locked_members' in val, f"'{key}' missing locked_members"
 
-        # narrow_only.forbidden: every amplitude-constrained doublet line that
-        # belongs to the group (members + anchor) must be locked.
+        # narrow_only.forbidden: only the constrained line of each doublet is
+        # locked, since it moves with its reference line.
         forbidden_locked = gfp['narrow_only.forbidden']['locked_members']
         for line in (
-            'oii_3726',  'oii_3729',   # doublet_ratios
-            'sii_6716',  'sii_6731',   # doublet_ratios
-            'nii_6548',  'nii_6584',   # amplitude_constraints.fixed
-            'oiii_4959', 'oiii_5007',  # amplitude_constraints.fixed (anchor)
-            'oii_7320',  'oii_7330',   # amplitude_constraints.fixed
+            'oii_3726',                # doublet_ratios
+            'sii_6731',                # doublet_ratios
+            'nii_6548',                # amplitude_constraints.fixed
+            'oiii_4959',               # amplitude_constraints.fixed
+            'oii_7330',                # amplitude_constraints.fixed
+            'nev_3346',                # amplitude_constraints.fixed
+            'neiii_3968',              # amplitude_constraints.fixed
+            'oi_6364',                 # amplitude_constraints.fixed
+            'ariii_7751',              # amplitude_constraints.fixed
         ):
             assert line in forbidden_locked, \
                 f"Expected '{line}' in narrow_only.forbidden locked_members"
 
-        # Non-doublet members of the forbidden group must not be locked.
-        for line in ('neiii_3869', 'nev_3346', 'ariii_7135', 'oi_6300', 'siii_9069'):
+        # The other members of the forbidden group must not be locked.
+        for line in ('oii_3729', 'sii_6716', 'nev_3426', 'neiii_3869', 'oi_6300', 'nii_6584', 'oiii_4363', 'nii_5755', 'siii_6312', 'siii_9069'):
             assert line not in forbidden_locked, \
                 f"'{line}' should not be in narrow_only.forbidden locked_members"
 
         # narrow_balmer has no doublet members.
         assert gfp['narrow_only.narrow_balmer']['locked_members'] == set()
 
-        # global mgii_pair: both MgII doublet lines must be locked.
+        assert ec.paired_lines['nev_3426'] == ['nev_3346']
+        assert ec.paired_lines['oii_3729'] == ['oii_3726']
+
+        # global mgii_pair: the ratio is fixed, so only MgII 2796 is locked.
         mgii_locked = gfp['global.mgii_pair']['locked_members']
         assert 'mgii_2796' in mgii_locked
-        assert 'mgii_2803' in mgii_locked
+        assert 'mgii_2803' not in mgii_locked
 
-        # narrow_broad.oiii_doublet: the member and anchor are both doublet lines.
+        # narrow_broad.oiii_doublet: only the member is locked.
         oiii_locked = gfp['narrow_broad.oiii_doublet']['locked_members']
         assert 'oiii_4959' in oiii_locked
-        assert 'oiii_5007' in oiii_locked
+        assert 'oiii_5007' not in oiii_locked
 
 
 # ── Group 2: consistency check ────────────────────────────────────────────────
@@ -188,7 +196,7 @@ class TestConsistencyCheck:
         (lambda raw, group: group(raw, 'forbidden')['members'].remove('oi_6300'), 'missing lines'),
         (lambda raw, group: [raw['profiles'][p]['fixed_lines'].append('pa9') for p in raw['profiles']], 'not fit in any'),
         (lambda raw, group: raw['moments'][0]['lines'].append('pa9'), 'moment group'),
-        (lambda raw, group: raw['amplitude_constraints']['fixed'][0].update(ref='pa9'), 'amplitude constraint'),
+        (lambda raw, group: raw['amplitude_constraints']['fixed'][0].update(ref='pa9'), "amplitude constraint of 'nii_6548'"),
     ])
     def test_rules(self, ec, tmp_path, edit, match):
         """The rules listed at the top of the constraints file are enforced."""
@@ -201,6 +209,42 @@ class TestConsistencyCheck:
         bad.write_text(yaml.dump(raw))
         with pytest.raises(ValueError, match=match):
             EmlineConstraints(str(bad))
+
+    def test_broad_halpha_required(self, ec, tmp_path):
+        """A line list with broad lines must include broad H-alpha, but the
+        broad lines are optional."""
+        import yaml
+        from fastspecfit.emlines import EmlineConstraints
+        with open(ec.file) as fh:
+            raw = yaml.safe_load(fh)
+        custom = tmp_path / 'custom.yaml'
+
+        # another line becomes the anchor of the broad lines
+        raw['profiles']['narrow_only']['fixed_lines'].remove('halpha_broad')
+        group = self._group(raw, 'broad_balmer', 'narrow_broad')
+        assert group['anchor'] == 'halpha_broad'
+        group['members'].remove('hbeta_broad')
+        group['anchor'] = 'hbeta_broad'
+        raw['moments'] = []
+        custom.write_text(yaml.dump(raw))
+        with pytest.raises(ValueError, match=r"not fit: \['halpha_broad'\]"):
+            EmlineConstraints(str(custom))
+
+        raw['profiles']['narrow_only']['fixed_lines'] = []
+        raw['profiles']['narrow_broad']['kinematic_groups'].remove(group)
+        custom.write_text(yaml.dump(raw))
+        roles = EmlineConstraints(str(custom)).line_roles
+        assert 'halpha' in roles and 'broad_balmer' not in roles.values()
+
+    @pytest.mark.parametrize('constraints_file', [
+        'emline-constraints.yaml', 'emline-constraints-hii.yaml', 'emline-constraints-v3.yaml'])
+    def test_blends(self, constraints_file):
+        """A blend is never fit together with its individual lines."""
+        from importlib import resources
+        from fastspecfit.emlines import EmlineConstraints
+        lines = set(EmlineConstraints(str(resources.files('fastspecfit').joinpath(f'data/{constraints_file}'))).line_roles)
+        for blend, parts in {'siliv_oiv_1399': {'siliv_1396'}, 'ciii_siliii_1908': {'ciii_1908', 'siliii_1892'}}.items():
+            assert blend not in lines or not parts & lines
 
     def test_extra_yaml_line_raises(self, line_table, tmp_path):
         import yaml
@@ -262,10 +306,10 @@ def test_hii_lines(ec):
     table = hii.select_lines(master)
     assert len(table) > len(ec.line_roles)
     assert 'pa9' in table['name'] and 'civ_1549' not in table['name']
-    # every known line is used by at least one of the lists
-    assert set(master['name']) == set(ec.line_roles) | set(hii.line_roles)
-    # the role depends on the list
-    assert (ec.line_roles['heii_4686'], hii.line_roles['heii_4686']) == ('broad', 'narrow')
+    # every known line is used by at least one of the lists, except the
+    # individual lines of the blends and OI 1304
+    assert set(master['name']) - set(ec.line_roles) - set(hii.line_roles) == {
+        'siliv_1396', 'siliii_1892', 'ciii_1908', 'oi_1304'}
 
 
 # ── Group 3: line_bounds ──────────────────────────────────────────────────────
@@ -296,9 +340,11 @@ class TestLineBounds:
         assert vshift_max >= 2000.
 
     def test_global_micro_group_line(self, ec):
-        # siliii_1892 is a member of the global ciii_aliii kinematic pair.
-        sigma_min, sigma_max, vshift_max = ec.line_bounds('siliii_1892')
-        assert sigma_max > 0.
+        # mgii_2796 is a member of the global mgii_pair kinematic pair.
+        sigma_min, sigma_max, vshift_max = ec.line_bounds('mgii_2796')
+        assert sigma_max > 1000.
+        # heii_4686 is narrow, but in its own group.
+        assert ec.line_bounds('heii_4686') == ec.line_bounds('hbeta')
 
     def test_fixed_in_one_profile_gets_real_bounds(self, ec):
         """Regression: hgamma_broad is in narrow_only.fixed_lines but belongs to
@@ -336,7 +382,6 @@ class TestAmplitudeConstraints:
         names = {dr['param_name'] for dr in ec.doublet_ratios}
         assert 'oii_doublet_ratio'  in names
         assert 'sii_doublet_ratio'  in names
-        assert 'mgii_doublet_ratio' in names
 
     def test_doublet_ratio_bounds_are_floats(self, ec):
         for dr in ec.doublet_ratios:
@@ -357,8 +402,10 @@ class TestAmplitudeConstraints:
     def test_ratio_columns(self, ec, line_table):
         # Derived from the constraint file, in rest-wavelength order.
         assert ec.ratio_columns(line_table) == [
-            'MGII_DOUBLET_RATIO', 'OII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO',
-            'NII_DOUBLET_RATIO', 'SII_DOUBLET_RATIO', 'OIIRED_DOUBLET_RATIO']
+            'MGII_DOUBLET_RATIO', 'NEV_DOUBLET_RATIO', 'OII_DOUBLET_RATIO',
+            'NEIII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO', 'OI_DOUBLET_RATIO',
+            'NII_DOUBLET_RATIO', 'SII_DOUBLET_RATIO', 'OIIRED_DOUBLET_RATIO',
+            'ARIII_DOUBLET_RATIO']
 
     def test_ratio_columns_skip_missing_lines(self, ec, line_table):
         subset = line_table[line_table['name'] != 'mgii_2796']
@@ -369,6 +416,7 @@ class TestAmplitudeConstraints:
         assert 'nii_6548'  in lines
         assert 'oiii_4959' in lines
         assert 'oii_7330'  in lines
+        assert 'mgii_2796' in lines
 
     def test_amplitude_fixed_factors_correct(self, ec):
         # Tolerance of 1e-3 catches gross errors while allowing for YAML
@@ -377,12 +425,32 @@ class TestAmplitudeConstraints:
         assert abs(factors['nii_6548']  - 1. / 3.0326) < 1e-3
         assert abs(factors['oiii_4959'] - 1. / 2.9643) < 1e-3
         assert abs(factors['oii_7330']  - 1. / 1.225)  < 1e-3
+        assert abs(factors['mgii_2796'] - 1.5 * 2803.53 / 2796.352) < 1e-3
 
-    @pytest.mark.parametrize('filename', ['emline-constraints.yaml', 'emline-constraints-hii.yaml'])
-    def test_mgii_ratio_is_physical(self, filename):
+    def test_shared_ratios(self, ec):
+        """The default and HII-region lists have the same fixed ratios, and a
+        ratio which is only fixed in one of them has the same definition."""
+        from importlib import resources
+        from fastspecfit.emlines import EmlineConstraints
+        hii = EmlineConstraints(str(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml')))
+        fixed = {e['line']: (e['ref'], e['factor']) for e in hii.amplitude_fixed}
+        shared = [e for e in ec.amplitude_fixed if e['line'] in fixed]
+        assert {e['line'] for e in shared} >= {'nev_3346', 'neiii_3968', 'oi_6364', 'ariii_7751'}
+        for entry in shared:
+            assert fixed[entry['line']] == (entry['ref'], entry['factor'])
+
+        ratios = [{e['param_name'].upper(): (e['line'], e['ref']) for e in c.amplitude_fixed + c.doublet_ratios}
+                  for c in (ec, hii)]
+        common = set(ratios[0]) & set(ratios[1])
+        assert 'OIII_DOUBLET_RATIO' in common
+        for name in common:
+            assert ratios[0][name] == ratios[1][name], name
+
+    def test_mgii_ratio_is_physical(self):
+        """The ratio is fixed in the default list, but not for HII regions."""
         import yaml
         from importlib import resources
-        with open(resources.files('fastspecfit').joinpath('data', filename)) as fh:
+        with open(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml')) as fh:
             ratios = yaml.safe_load(fh)['amplitude_constraints']['doublet_ratios']
         bounds, = [r['bounds'] for r in ratios if r['param_name'] == 'mgii_doublet_ratio']
         assert (bounds['min'], bounds['max']) == (1., 2.)
@@ -393,7 +461,7 @@ class TestAmplitudeConstraints:
         from fastspecfit.emlines import EmlineConstraints, EMFitTools, ParamType
 
         assert ec.group_prior['narrow_only.forbidden'] == (100., 100.)
-        assert ec.group_prior[''] == ec.default_prior == (500., 1000.)
+        assert ec.group_prior[''] == ec.default_prior == (1000., 1000.)
         assert set(ec.group_prior) == set(ec.group_final_pass) | {''}
 
         emfit = EMFitTools(line_table, ec)
@@ -431,7 +499,8 @@ class TestAmplitudeConstraints:
         _, vshift, sigma = emfit.line_table['params'][emfit.line_map['civ_1549']]
         assert linemodel['prior_sigma'][sigma] == 900.
         assert prior_mean[sigma] == 2000.
-        others = np.array([gname != '' for gname in linemodel['group_name']])
+        # the MgII doublet has its own prior center
+        others = np.array([gname not in ('', 'global.mgii_pair') for gname in linemodel['group_name']])
         assert np.array_equal(prior_mean[others], initials[others])
         assert prior_mean[vshift] == initials[vshift]
 

@@ -82,6 +82,89 @@ def test_stackfit_line_fluxes(filenames, templates, outdir):
         assert np.isclose(data[f'{line}_SIGMA'][0], sigma_kms, rtol=0.05)
 
 
+@pytest.mark.parametrize('faint', [(), ('oii_3729', 'nev_3426')])
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_doublet_shifts(filenames, templates, outdir, monkeypatch, faint):
+    """Doublets with a free ([OII]) and a fixed ([NeV]) ratio are shifted with
+    respect to [OIII], e.g., because of the wavelength calibration, even if
+    only one of the two lines (not in ``faint``) is well detected."""
+    import fitsio
+    from shutil import copyfile
+    from fastspecfit.emlines import EMFitTools
+    from fastspecfit.fastspecfit import stackfit, parse
+    from fastspecfit.resolution import Resolution
+    from fastspecfit.util import C_LIGHT
+
+    line_snr = EMFitTools.line_snr
+    def _line_snr(self, *args, **kwargs):
+        snr = line_snr(self, *args, **kwargs)
+        snr[np.isin(self.line_table['name'], faint)] = 0.
+        return snr
+    monkeypatch.setattr(EMFitTools, 'line_snr', _line_snr)
+
+    # rest wavelength, amplitude, and velocity shift
+    sigma_kms, oii_shift, nev_shift = 120., 60., -50.
+    lines = [(5008.240, 10., 0.), (4960.295, 10. / 2.9643, 0.),
+             (3729.874, 5., oii_shift), (3727.092, 4., oii_shift),
+             (3426.85, 5., nev_shift), (3346.79, 0.3789 * 5., nev_shift)]
+
+    stackfile = os.path.join(outdir, f'stack-doublets{len(faint)}.fits')
+    copyfile(filenames['stackfile'], stackfile)
+    with fitsio.FITS(stackfile, 'rw') as F:
+        wave = F['WAVE'].read()
+        flux = F['FLUX'].read()
+        res = Resolution(F['RES'].read()[0].astype('f8'))
+        for restwave, amp, vshift in lines:
+            linewave = restwave * (1. + vshift / C_LIGHT)
+            sigma = sigma_kms / C_LIGHT * linewave
+            flux[0, :] += res.dot(amp * np.exp(-0.5 * ((wave - linewave) / sigma)**2))
+        F['FLUX'].write(flux)
+
+    outfile = os.path.join(outdir, f'stackfit-doublets{len(faint)}.fits')
+    cmd = f'stackfit {stackfile} -o {outfile} --templates {templates} --nmonte 0'
+    stackfit(args=parse(options=cmd.split()[1:]))
+
+    data = fitsio.read(outfile, ext='FASTSPEC')[0]
+    assert data['DELTA_KINENDOF'] > 0
+    assert np.isclose(data['OII_3729_VSHIFT'] - data['OIII_5007_VSHIFT'], oii_shift, rtol=0., atol=5.)
+    assert np.isclose(data['NEV_3426_VSHIFT'] - data['OIII_5007_VSHIFT'], nev_shift, rtol=0., atol=5.)
+    assert np.isclose(data['OII_DOUBLET_RATIO'], 0.8, rtol=0., atol=0.05)
+    for line, ref in (('OII_3726', 'OII_3729'), ('NEV_3346', 'NEV_3426')):
+        assert data[f'{line}_VSHIFT'] == data[f'{ref}_VSHIFT']
+        assert data[f'{line}_SIGMA'] == data[f'{ref}_SIGMA'] == data['OIII_5007_SIGMA']
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_doublet_ratios(fastspec_output, fastspec_hii_output):
+    """The two lines of a doublet have the same kinematics, and every ratio is
+    line / ref, whether it is fixed (with zero inverse variance) or free."""
+    from importlib import resources
+    from fastspecfit.emlines import EmlineConstraints
+    from fastspecfit.io import read_fastspecfit
+
+    for outfile, basename in ((fastspec_output, 'emline-constraints.yaml'),
+                              (fastspec_hii_output, 'emline-constraints-hii.yaml')):
+        constraints = EmlineConstraints(str(resources.files('fastspecfit').joinpath('data', basename)))
+        data = read_fastspecfit(outfile).fastfit[0]
+        nfit = 0
+        for entry in constraints.amplitude_fixed + constraints.doublet_ratios:
+            line, ref = entry['line'].upper(), entry['ref'].upper()
+            if data[f'{line}_SIGMA'] == 0. or data[f'{ref}_SIGMA'] == 0.:
+                continue # out of range
+            nfit += 1
+            for col in ('VSHIFT', 'SIGMA'):
+                assert data[f'{line}_{col}'] == data[f'{ref}_{col}'], (line, col)
+            if 'param_name' not in entry:
+                continue
+            ratio = entry['param_name'].upper()
+            if entry in constraints.amplitude_fixed:
+                assert np.isclose(data[ratio], entry['factor'], rtol=2e-3), ratio
+                assert data[f'{ratio}_IVAR'] == 0., ratio
+            if data[f'{ref}_MODELAMP'] != 0.:
+                assert np.isclose(data[f'{line}_MODELAMP'] / data[f'{ref}_MODELAMP'], data[ratio], rtol=5e-3), ratio
+        assert nfit >= 8
+
+
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_fastspec(fastspec_output):
     """Test that fastspec produces a valid output file."""
@@ -95,7 +178,7 @@ def test_fastspec(fastspec_output):
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_fastspec_hii_morelines(fastspec_hii_output):
-    """The HII-region maximal line list (63 lines) exceeds the FITS 999-column
+    """The HII-region maximal line list (86 lines) exceeds the FITS 999-column
     limit, triggering the FASTSPEC/MORELINES HDU split (see issue #236)."""
     import fitsio
     from fastspecfit.io import read_fastspecfit, MAX_FASTSPEC_COLUMNS, MORELINES_IDCOLS
@@ -107,6 +190,7 @@ def test_fastspec_hii_morelines(fastspec_hii_output):
     fastspec_cols = fits['FASTSPEC'].get_colnames()
     morelines_cols = fits['MORELINES'].get_colnames()
     assert len(fastspec_cols) <= MAX_FASTSPEC_COLUMNS
+    assert len(morelines_cols) <= MAX_FASTSPEC_COLUMNS
     assert 'TARGETID' in morelines_cols
 
     # a known strong line stays in FASTSPEC; a known weak/auroral line moves
