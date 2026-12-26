@@ -8,6 +8,9 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.0.0 (unreleased)
 ------------------
 
+* Set which emission lines are fit in the constraints file, and merge the
+  default and HII-region line tables; custom line tables and constraints files
+  need to be updated.
 * Support Legacy Surveys DR11 photometry, and clean up the uncertainties and
   absolute magnitudes [`PR #331`_]:
 
