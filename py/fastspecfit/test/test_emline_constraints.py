@@ -20,9 +20,10 @@ def ec():
 
 
 @pytest.fixture(scope='module')
-def line_table():
+def line_table(ec):
+    """Table of the lines to fit."""
     from fastspecfit.linetable import LineTable
-    return LineTable().table
+    return ec.select_lines(LineTable().table)
 
 
 @pytest.fixture(scope='module')
@@ -150,16 +151,56 @@ class TestConsistencyCheck:
         from fastspecfit.emlines import EmlineConstraints
         EmlineConstraints(line_table=line_table)   # must not raise
 
-    def test_missing_line_raises(self, line_table, tmp_path):
-        from astropy.table import vstack, Table
+    def test_select_lines(self, ec):
+        """Only the lines in the constraints file are fit."""
+        from fastspecfit.linetable import LineTable
+        master = LineTable().table
+        table = ec.select_lines(master)
+        assert set(table['name']) == set(ec.line_roles)
+        assert 'pa9' in master['name'] and 'pa9' not in table['name']
+        assert 'role' not in master.colnames # not modified
+
+        roles = dict(table.iterrows('name', 'role'))
+        assert roles['civ_1549'] == 'broad'
+        assert roles['halpha'] == roles['oiii_5007'] == 'narrow'
+        assert roles['halpha_broad'] == 'broad_balmer'
+
+        # lines of the same doublet or with the same label are listed once
+        titles = dict(table.iterrows('name', 'nicename'))
+        assert titles['oiii_5007'] == r'[OIII]-$\lambda\lambda$4959,5007'
+        assert titles['h8'] == titles['neiii_3869'] == r'[NeIII]-$\lambda$3869+H8'
+
+    @staticmethod
+    def _group(raw, name, profile='narrow_only'):
+        group, = [g for g in raw['profiles'][profile]['kinematic_groups'] if g['name'] == name]
+        return group
+
+    @pytest.mark.parametrize('edit, match', [
+        (lambda raw, group: group(raw, 'forbidden').pop('role'), 'must have a role'),
+        (lambda raw, group: group(raw, 'forbidden').update(role='wide'), 'must have a role'),
+        (lambda raw, group: raw['global'].pop('default_role'), 'default_role'),
+        (lambda raw, group: group(raw, 'forbidden').update(role='broad'), 'same role and bounds'),
+        (lambda raw, group: group(raw, 'forbidden')['bounds']['sigma'].update(max=500.), 'same role and bounds'),
+        (lambda raw, group: group(raw, 'forbidden')['bounds']['sigma'].update(min=800.), 'sigma bounds'),
+        (lambda raw, group: group(raw, 'forbidden')['bounds']['vshift'].update(min=-100.), 'symmetric'),
+        (lambda raw, group: group(raw, 'forbidden')['members'].append('hbeta'), 'more than once'),
+        (lambda raw, group: group(raw, 'forbidden')['members'].append('civ_1549'), 'more than once'),
+        (lambda raw, group: group(raw, 'forbidden')['members'].remove('oi_6300'), 'missing lines'),
+        (lambda raw, group: [raw['profiles'][p]['fixed_lines'].append('pa9') for p in raw['profiles']], 'not fit in any'),
+        (lambda raw, group: raw['moments'][0]['lines'].append('pa9'), 'moment group'),
+        (lambda raw, group: raw['amplitude_constraints']['fixed'][0].update(ref='pa9'), 'amplitude constraint'),
+    ])
+    def test_rules(self, ec, tmp_path, edit, match):
+        """The rules listed at the top of the constraints file are enforced."""
+        import yaml
         from fastspecfit.emlines import EmlineConstraints
-
-        fake_row = Table(line_table[:1])
-        fake_row['name'] = 'fake_line_9999'   # ≤14 chars to fit the fixed-width column
-        augmented = vstack([line_table, fake_row])
-
-        with pytest.raises(ValueError, match='missing'):
-            EmlineConstraints(line_table=augmented)
+        with open(ec.file) as fh:
+            raw = yaml.safe_load(fh)
+        edit(raw, self._group)
+        bad = tmp_path / 'bad.yaml'
+        bad.write_text(yaml.dump(raw))
+        with pytest.raises(ValueError, match=match):
+            EmlineConstraints(str(bad))
 
     def test_extra_yaml_line_raises(self, line_table, tmp_path):
         import yaml
@@ -176,7 +217,12 @@ class TestConsistencyCheck:
         with open(bad_yaml, 'w') as fh:
             yaml.dump(raw, fh)
 
-        with pytest.raises(ValueError, match='references'):
+        raw['profiles']['narrow_broad'].setdefault('free_lines', [])
+        raw['profiles']['narrow_broad']['free_lines'].append('nonexistent_line_xyz')
+        with open(bad_yaml, 'w') as fh:
+            yaml.dump(raw, fh)
+
+        with pytest.raises(ValueError, match='not in the emission-line table'):
             EmlineConstraints(constraints_file=str(bad_yaml), line_table=line_table)
 
 
@@ -206,30 +252,20 @@ class TestConsistencyCheck:
             EmlineConstraints(constraints_file=str(bad_yaml))
 
 
-class TestHIIConsistencyCheck:
-    """The HII-region maximal line list (data/emlines-hii.ecsv) and its
-    constraints file (data/emline-constraints-hii.yaml) must be consistent
-    with one another, same as the default files above."""
-
-    @pytest.fixture(scope='class')
-    def hii_line_table(self):
-        from importlib import resources
-        from fastspecfit.linetable import LineTable
-        emlines_file = str(resources.files('fastspecfit').joinpath('data/emlines-hii.ecsv'))
-        return LineTable(emlines_file=emlines_file).table
-
-    @pytest.fixture(scope='class')
-    def hii_constraints_file(self):
-        from importlib import resources
-        return str(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml'))
-
-    def test_hii_files_exist(self, hii_constraints_file):
-        assert os.path.isfile(hii_constraints_file)
-
-    def test_hii_bundled_files_pass(self, hii_line_table, hii_constraints_file):
-        from fastspecfit.emlines import EmlineConstraints
-        EmlineConstraints(constraints_file=hii_constraints_file,
-                           line_table=hii_line_table)   # must not raise
+def test_hii_lines(ec):
+    """The HII-region list uses the same line table as the default one."""
+    from importlib import resources
+    from fastspecfit.emlines import EmlineConstraints
+    from fastspecfit.linetable import LineTable
+    master = LineTable().table
+    hii = EmlineConstraints(str(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml')), master)
+    table = hii.select_lines(master)
+    assert len(table) > len(ec.line_roles)
+    assert 'pa9' in table['name'] and 'civ_1549' not in table['name']
+    # every known line is used by at least one of the lists
+    assert set(master['name']) == set(ec.line_roles) | set(hii.line_roles)
+    # the role depends on the list
+    assert (ec.line_roles['heii_4686'], hii.line_roles['heii_4686']) == ('broad', 'narrow')
 
 
 # ── Group 3: line_bounds ──────────────────────────────────────────────────────
@@ -238,38 +274,37 @@ class TestLineBounds:
 
     def test_narrow_forbidden_anchor(self, ec):
         # oiii_5007 is the anchor of the forbidden group in narrow_only.
-        sigma_min, sigma_max, vshift_max, sigma_init, vshift_init = \
-            ec.line_bounds('oiii_5007')
+        sigma_min, sigma_max, vshift_max = ec.line_bounds('oiii_5007')
         assert sigma_min >= 0.
         assert 0. < sigma_max <= 1000.
         assert vshift_max > 0.
 
     def test_narrow_balmer_member(self, ec):
-        sigma_min, sigma_max, vshift_max, _, _ = ec.line_bounds('hbeta')
+        sigma_min, sigma_max, vshift_max = ec.line_bounds('hbeta')
         assert 0. < sigma_max <= 1000.
         assert vshift_max <= 1000.
 
     def test_broad_balmer_line(self, ec):
-        sigma_min, sigma_max, vshift_max, _, _ = ec.line_bounds('hbeta_broad')
+        sigma_min, sigma_max, vshift_max = ec.line_bounds('hbeta_broad')
         assert sigma_max > 1000.    # broad Balmer group allows much wider sigma
         assert vshift_max >= 2000.
 
     def test_uv_free_line(self, ec):
         # lyalpha is in global.free_lines and gets global default bounds.
-        sigma_min, sigma_max, vshift_max, _, _ = ec.line_bounds('lyalpha')
+        sigma_min, sigma_max, vshift_max = ec.line_bounds('lyalpha')
         assert sigma_max > 1000.
         assert vshift_max >= 2000.
 
     def test_global_micro_group_line(self, ec):
         # siliii_1892 is a member of the global ciii_aliii kinematic pair.
-        sigma_min, sigma_max, vshift_max, _, _ = ec.line_bounds('siliii_1892')
+        sigma_min, sigma_max, vshift_max = ec.line_bounds('siliii_1892')
         assert sigma_max > 0.
 
     def test_fixed_in_one_profile_gets_real_bounds(self, ec):
         """Regression: hgamma_broad is in narrow_only.fixed_lines but belongs to
         the broad_balmer kinematic group in narrow_broad.  line_bounds must
         return the non-zero bounds from the kinematic group, not zeros."""
-        sigma_min, sigma_max, vshift_max, _, _ = ec.line_bounds('hgamma_broad')
+        sigma_min, sigma_max, vshift_max = ec.line_bounds('hgamma_broad')
         assert sigma_max > 0., \
             'Expected non-zero sigma_max; got zeros because fixed_lines was checked first'
 
@@ -380,9 +415,25 @@ class TestAmplitudeConstraints:
 
         assert EmlineConstraints(_write(None)).default_prior == (np.inf, np.inf)
         assert EmlineConstraints(_write({'vshift': 50., 'sigma': None})).default_prior == (50., np.inf)
-        for bad in ({'vshift': -1.}, {'width': 100.}):
+        for bad in ({'vshift': -1.}, {'width': 100.}, {'sigma': {'center': 2000.}},
+                    {'sigma': {'center': None, 'width': 100.}}, {'sigma': {'center': 2e4, 'width': 100.}}):
             with pytest.raises(ValueError, match='prior'):
                 EmlineConstraints(_write(bad))
+
+        # the center is optional, and defaults to the initial value
+        ec2 = EmlineConstraints(_write({'vshift': 1000., 'sigma': {'center': 2000., 'width': 900.}}))
+        assert ec2.default_prior == (1000., 900.)
+        emfit = EMFitTools(line_table, ec2)
+        emfit.compute_inrange_lines(2.5)
+        linemodel, _ = emfit.build_linemodels()
+        initials = np.arange(len(linemodel), dtype=float)
+        prior_mean = emfit.get_prior_mean(linemodel, initials)
+        _, vshift, sigma = emfit.line_table['params'][emfit.line_map['civ_1549']]
+        assert linemodel['prior_sigma'][sigma] == 900.
+        assert prior_mean[sigma] == 2000.
+        others = np.array([gname != '' for gname in linemodel['group_name']])
+        assert np.array_equal(prior_mean[others], initials[others])
+        assert prior_mean[vshift] == initials[vshift]
 
     @pytest.mark.parametrize('constraints_file', ['emline-constraints.yaml', 'emline-constraints-hii.yaml'])
     def test_allow_negative_default(self, constraints_file, tmp_path):

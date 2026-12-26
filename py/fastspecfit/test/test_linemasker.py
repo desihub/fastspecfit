@@ -150,7 +150,8 @@ def test_broad_mask_width():
     from fastspecfit.linetable import LineTable
     from fastspecfit.resolution import Resolution
 
-    table = LineTable().table
+    constraints = EmlineConstraints()
+    table = constraints.select_lines(LineTable().table)
     redshift = 2.5
     wave = np.arange(3600., 9800., 0.8)
     flux = np.ones(len(wave))
@@ -160,7 +161,7 @@ def test_broad_mask_width():
     flux += np.random.default_rng(1).normal(scale=0.1, size=len(wave))
     ivar = np.full(len(wave), 100.)
 
-    LM = LineMasker(table, EmlineConstraints(line_table=table))
+    LM = LineMasker(table, constraints)
     out = LM.build_linemask(wave, flux, ivar, (Resolution(np.ones((1, len(wave)))), ), redshift=redshift)
     assert out['linesigma_broad'] >= 3000.
     assert out['linevshift_broad'] == 0.

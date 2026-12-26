@@ -133,19 +133,18 @@ def fastspec_nondefault_output(filenames, templates, outdir):
 
 @pytest.fixture(scope='session')
 def fastspec_hii_output(filenames, templates, outdir):
-    """fastspec with the HII-region maximal line list (--emlinesfile/
-    --constraintsfile): 63 lines, enough to exceed the FITS 999-column limit
+    """fastspec with the HII-region maximal line list
+    (--constraintsfile): 63 lines, enough to exceed the FITS 999-column limit
     and trigger the FASTSPEC/MORELINES HDU split (see issue #236)."""
     from importlib import resources
     from fastspecfit.fastspecfit import fastspec, parse
-    emlinesfile = str(resources.files('fastspecfit').joinpath('data/emlines-hii.ecsv'))
     constraintsfile = str(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml'))
     outfile = os.path.join(outdir, 'fastspec-hii.fits')
     cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--specprod {filenames["specprod"]} --templates {templates} '
-           f'--emlinesfile {emlinesfile} --constraintsfile {constraintsfile}')
+           f'--constraintsfile {constraintsfile}')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 
