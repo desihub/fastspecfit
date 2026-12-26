@@ -380,7 +380,7 @@ class EmlineConstraints:
                             f'halpha and halpha_broad, but these are not fit: {missing}')
 
         for context, lines in (
-                [(f"amplitude constraint '{entry.get('param_name')}'", [entry['line'], entry['ref']])
+                [(f"amplitude constraint of '{entry['line']}'", [entry['line'], entry['ref']])
                  for entry in self.amplitude_fixed + self.doublet_ratios] +
                 [(f"moment group '{label}'", lines) for label, lines in self.moments.items()]):
             unknown = sorted(set(lines) - everything)
@@ -1318,10 +1318,11 @@ class EMFitTools(object):
 
             # Store the fixed amplitude ratio for amplitude-constrained lines
             # (e.g. [OIII] 4959, [NII] 6548, [OII] 7330).  The column name
-            # comes from amplitude_constraints.fixed[].param_name in the YAML.
+            # comes from amplitude_constraints.fixed[].param_name in the YAML,
+            # and the ratio is line / ref, as for the free doublet ratios.
             col = self.amp_fixed_col.get(line_amp)
             if col is not None:
-                fastfit[col] = 1. / linemodel['tiedfactor'][line_amp]
+                fastfit[col] = linemodel['tiedfactor'][line_amp]
                 fastfit[f'{col}_IVAR'] = 0.  # not optimized
 
 

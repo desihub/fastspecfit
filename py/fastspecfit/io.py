@@ -1969,6 +1969,12 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
 
             if morelines_cols:
                 idcols = [col for col in MORELINES_IDCOLS if col in meta.colnames]
+
+                # MORELINES has the same limit, so leave the reddest lines in FASTSPEC
+                nsuffix = len(LINE_COLUMN_SUFFIXES)
+                nmax = (MAX_FASTSPEC_COLUMNS - len(idcols)) // nsuffix
+                weaklines, morelines_cols = weaklines[:nmax], morelines_cols[:nmax * nsuffix]
+
                 morelines = Table()
                 for col in idcols:
                     morelines[col] = meta[col]

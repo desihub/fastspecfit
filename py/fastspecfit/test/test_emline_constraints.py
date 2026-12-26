@@ -121,12 +121,16 @@ class TestLoading:
             'nii_6548',  'nii_6584',   # amplitude_constraints.fixed
             'oiii_4959', 'oiii_5007',  # amplitude_constraints.fixed (anchor)
             'oii_7320',  'oii_7330',   # amplitude_constraints.fixed
+            'nev_3346',  'nev_3426',   # amplitude_constraints.fixed
+            'neiii_3869', 'neiii_3968', # amplitude_constraints.fixed
+            'oi_6300',   'oi_6364',    # amplitude_constraints.fixed
+            'ariii_7135', 'ariii_7751', # amplitude_constraints.fixed
         ):
             assert line in forbidden_locked, \
                 f"Expected '{line}' in narrow_only.forbidden locked_members"
 
         # Non-doublet members of the forbidden group must not be locked.
-        for line in ('neiii_3869', 'nev_3346', 'ariii_7135', 'oi_6300', 'siii_9069'):
+        for line in ('oiii_4363', 'nii_5755', 'siii_6312', 'siii_9069'):
             assert line not in forbidden_locked, \
                 f"'{line}' should not be in narrow_only.forbidden locked_members"
 
@@ -359,8 +363,10 @@ class TestAmplitudeConstraints:
     def test_ratio_columns(self, ec, line_table):
         # Derived from the constraint file, in rest-wavelength order.
         assert ec.ratio_columns(line_table) == [
-            'MGII_DOUBLET_RATIO', 'OII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO',
-            'NII_DOUBLET_RATIO', 'SII_DOUBLET_RATIO', 'OIIRED_DOUBLET_RATIO']
+            'MGII_DOUBLET_RATIO', 'NEV_DOUBLET_RATIO', 'OII_DOUBLET_RATIO',
+            'NEIII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO', 'OI_DOUBLET_RATIO',
+            'NII_DOUBLET_RATIO', 'SII_DOUBLET_RATIO', 'OIIRED_DOUBLET_RATIO',
+            'ARIII_DOUBLET_RATIO']
 
     def test_ratio_columns_skip_missing_lines(self, ec, line_table):
         subset = line_table[line_table['name'] != 'mgii_2796']
@@ -371,7 +377,7 @@ class TestAmplitudeConstraints:
         assert 'nii_6548'  in lines
         assert 'oiii_4959' in lines
         assert 'oii_7330'  in lines
-        assert 'mgii_2803' in lines
+        assert 'mgii_2796' in lines
 
     def test_amplitude_fixed_factors_correct(self, ec):
         # Tolerance of 1e-3 catches gross errors while allowing for YAML
@@ -380,7 +386,7 @@ class TestAmplitudeConstraints:
         assert abs(factors['nii_6548']  - 1. / 3.0326) < 1e-3
         assert abs(factors['oiii_4959'] - 1. / 2.9643) < 1e-3
         assert abs(factors['oii_7330']  - 1. / 1.225)  < 1e-3
-        assert abs(factors['mgii_2803'] - 2796.352 / 2803.53 / 1.5) < 1e-4
+        assert abs(factors['mgii_2796'] - 1.5 * 2803.53 / 2796.352) < 1e-3
 
     def test_mgii_ratio_is_physical(self):
         """The ratio is fixed in the default list, but not for HII regions."""

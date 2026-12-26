@@ -3,7 +3,7 @@ fastspecfit.qa
 ==============
 
 """
-import os, sys, time
+import os, re, sys, time
 import numpy as np
 
 from fastspecfit.logger import log
@@ -938,7 +938,24 @@ def _fetch_cutout(metadata, outdir, pngfile, layer, pixscale, width_arcsec=30.):
     return img, wcs, width, height
 
 
-def _setup_figure(fastphot, fitstack, wcs):
+def _wrap_title(title, maxlen=25):
+    """Split the title of an emission-line panel into lines which fit."""
+    lines, length = [''], 0
+    labels = title.split('+')
+    for ilabel, label in enumerate(labels):
+        if ilabel < len(labels) - 1:
+            label += '+'
+        # count each symbol, e.g., \lambda, as one character
+        n = len(re.sub(r'\\[a-z]+', 'x', label).replace('$', ''))
+        if length > 0 and length + n > maxlen:
+            lines.append('')
+            length = 0
+        lines[-1] += label
+        length += n
+    return '\n'.join(lines)
+
+
+def _setup_figure(fastphot, fitstack, wcs, nline=0):
     """Create the QA figure and gridspec layout.
 
     Parameters
@@ -950,6 +967,8 @@ def _setup_figure(fastphot, fitstack, wcs):
     wcs : :class:`astropy.wcs.WCS` or None
         WCS projection for the cutout axes; ``None`` when ``fitstack`` is
         ``True``.
+    nline : :class:`int`, optional
+        Number of emission-line panels; rows are added if there are many.
 
     Returns
     -------
@@ -975,20 +994,22 @@ def _setup_figure(fastphot, fitstack, wcs):
         specax = None
         nlinecols = 0
     elif fitstack:
-        fig = plt.figure(figsize=(24, 14))
-        gs = fig.add_gridspec(6, 9)
+        nlinecols = 4
+        nrows = max(6, int(np.ceil(nline / nlinecols)))
+        fig = plt.figure(figsize=(24, 14 * nrows / 6))
+        gs = fig.add_gridspec(nrows, 9)
         cutax = None
         sedax = None
         specax = fig.add_subplot(gs[0:4, 0:5])
-        nlinecols = 4
     else:
-        height_ratios = np.hstack(([1.0]*3, 0.25, [1.0]*6))
-        fig = plt.figure(figsize=(24, 18))
-        gs = fig.add_gridspec(10, 8, height_ratios=height_ratios)
+        nlinecols = 3
+        nrows = max(6, int(np.ceil(nline / nlinecols)))
+        height_ratios = np.hstack(([1.0]*3, 0.25, [1.0]*nrows))
+        fig = plt.figure(figsize=(24, 18 * (nrows + 3.25) / 9.25))
+        gs = fig.add_gridspec(nrows + 4, 8, height_ratios=height_ratios)
         cutax = fig.add_subplot(gs[0:3, 5:8], projection=wcs)
         sedax = fig.add_subplot(gs[0:3, 0:5])
         specax = fig.add_subplot(gs[4:8, 0:5])
-        nlinecols = 3
 
     return fig, gs, cutax, sedax, specax, nlinecols
 
@@ -1298,7 +1319,8 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     bbox2 = dict(boxstyle='round', facecolor='lightgray', alpha=0.7)
 
     # Set up the figure
-    fig, gs, cutax, sedax, specax, nlinecols = _setup_figure(fastphot, fitstack, wcs)
+    fig, gs, cutax, sedax, specax, nlinecols = _setup_figure(
+        fastphot, fitstack, wcs, nline=0 if fastphot else len(set(linetable['plotgroup'])))
 
     # ---- Viewer cutout panel ----
     if not fitstack:
@@ -1574,7 +1596,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         minwaves, maxwaves, meanwaves, deltawaves, sigmas, linenames, _linenames = [], [], [], [], [], [], []
         for plotgroup in set(linetable['plotgroup']):
             I = np.where(plotgroup == linetable['plotgroup'])[0]
-            linename = linetable['nicename'][I[0]].replace('-', ' ')
+            linename = linetable['nicename'][I[0]].replace('-$', ' $')
             linenames.append(linename)
             _linenames.append(linetable['nicename'][I[0]])
             minwaves.append(np.min(linetable['restwave'][I]))
@@ -1625,7 +1647,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                     if '1640' in linename or 'AlIII' in linename:
                         # separate HeII 1640 from CIV 1549 and AlIII 1857 from CIII]/SiIII] 1908
                         for oneline in linetable[linetable['nicename'] == _linename]:
-                            thislinename = oneline['label'].replace('-', ' ')
+                            thislinename = oneline['label'].replace('-$', ' $')
                             if 'CIII]'  in thislinename:
                                 thislinename = thislinename+'\n'
                             specax.text(oneline['restwave']*(1+redshift)/1e4, spec_ymax*0.97, thislinename,
@@ -1732,9 +1754,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         xx.set_xlim(wmin/1e4, wmax/1e4)
 
                     if icam == 0: # only label once
-                        if 'AlIII' in linename:
-                            linename = '+\n'.join(linename.rsplit('+', maxsplit=1)) # more space
-                        xx.text(0.03, 0.94, linename, ha='left', va='top',
+                        xx.text(0.03, 0.94, _wrap_title(linename), ha='left', va='top',
                                 transform=xx.transAxes, fontsize=11)
 
                     xx.tick_params(axis='x', labelsize=16)

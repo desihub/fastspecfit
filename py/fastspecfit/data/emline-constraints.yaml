@@ -52,6 +52,9 @@ amplitude_constraints:
   # Factors encode the theoretical flux ratio corrected to velocity-space
   # amplitudes (flux_ratio * lambda_reference / lambda_constrained).
   # See comments in emlines.py for references.
+  # param_name is the output column, which has the ratio line / ref (i.e., the
+  # factor) and an inverse variance of zero. To fit the ratio instead, move the
+  # entry to doublet_ratios, which uses the same definition and column.
   fixed:
     - line: nii_6548
       ref:  nii_6584
@@ -67,10 +70,27 @@ amplitude_constraints:
       param_name: OIIRED_DOUBLET_RATIO
     # The ratio is not constrained when the lines are broad, so use the mean of
     # the star-forming galaxies in Table 2 of Guseva et al. (2013).
-    - line: mgii_2803
-      ref:  mgii_2796
-      factor: 0.66496    # 1/1.5039  (MgII flux ratio 1.5, lambda-corrected)
+    - line: mgii_2796
+      ref:  mgii_2803
+      factor: 1.5039     # MgII flux ratio 1.5, lambda-corrected
       param_name: MGII_DOUBLET_RATIO
+    # The two lines of each of these pairs have the same upper level.
+    - line: nev_3346
+      ref:  nev_3426
+      factor: 0.3789     # [NeV] flux ratio 0.370, lambda-corrected
+      param_name: NEV_DOUBLET_RATIO
+    - line: neiii_3968
+      ref:  neiii_3869
+      factor: 0.2955     # [NeIII] flux ratio 0.303, lambda-corrected
+      param_name: NEIII_DOUBLET_RATIO
+    - line: oi_6364
+      ref:  oi_6300
+      factor: 0.3158     # [OI] flux ratio 0.319, lambda-corrected
+      param_name: OI_DOUBLET_RATIO
+    - line: ariii_7751
+      ref:  ariii_7135
+      factor: 0.2182     # [ArIII] flux ratio 0.237, lambda-corrected
+      param_name: ARIII_DOUBLET_RATIO
 
   # Doublet ratios: amplitude ratio is a free fitted parameter.
   # The ratio is defined as line / ref, bounded as below.
@@ -201,21 +221,24 @@ profiles:
           sigma:  {min: 1.0,    max: 750.0}
           vshift: {min: -500.0, max: 500.0}
         members:
-          - nev_3346
+          - nev_3346      # amplitude also constrained via amplitude_constraints.fixed
           - nev_3426
           - oii_3726      # amplitude also constrained via doublet_ratios
           - oii_3729
           - neiii_3869
+          - neiii_3968    # amplitude also constrained via amplitude_constraints.fixed
           - oiii_4363
           - oiii_4959     # amplitude also constrained via amplitude_constraints.fixed
           - nii_5755
           - oi_6300
+          - oi_6364       # amplitude also constrained via amplitude_constraints.fixed
           - siii_6312
           - nii_6548      # amplitude also constrained via amplitude_constraints.fixed
           - nii_6584
           - sii_6716
           - sii_6731      # amplitude also constrained via doublet_ratios
           - ariii_7135
+          - ariii_7751    # amplitude also constrained via amplitude_constraints.fixed
           - oii_7320
           - oii_7330      # amplitude also constrained via amplitude_constraints.fixed
           - siii_9069
@@ -237,6 +260,8 @@ profiles:
           - hbeta
           - hei_4471
           - hei_5876
+          - hei_6678
+          - hei_7065
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: true, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
@@ -278,20 +303,23 @@ profiles:
           sigma:  {min: 1.0,    max: 750.0}
           vshift: {min: -500.0, max: 500.0}
         members:
-          - nev_3346
+          - nev_3346      # amplitude also constrained via amplitude_constraints.fixed
           - nev_3426
           - oii_3726
           - oii_3729
           - neiii_3869
+          - neiii_3968    # amplitude also constrained via amplitude_constraints.fixed
           - oiii_4363
           - nii_5755
           - oi_6300
+          - oi_6364       # amplitude also constrained via amplitude_constraints.fixed
           - siii_6312
           - nii_6548
           - nii_6584
           - sii_6716
           - sii_6731
           - ariii_7135
+          - ariii_7751    # amplitude also constrained via amplitude_constraints.fixed
           - oii_7320
           - oii_7330
           - siii_9069
@@ -303,6 +331,8 @@ profiles:
           - hbeta
           - hei_4471
           - hei_5876
+          - hei_6678
+          - hei_7065
         # Keep all narrow lines fully tied in the final pass.
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
