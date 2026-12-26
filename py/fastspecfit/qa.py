@@ -326,18 +326,13 @@ def _compute_line_stats(EMFit, fastspec, data, redshift, snrcut=1.5):
     linetable = EMFit.line_table[EMFit.line_in_range]
 
     narrow_stats, broad_stats, uv_stats = [], [], []
-    for name, isbroad, isbalmer in linetable.iterrows('name', 'isbroad', 'isbalmer'):
+    for name, role in linetable.iterrows('name', 'role'):
         linesnr = fastspec[f'{name.upper()}_AMP'] * np.sqrt(fastspec[f'{name.upper()}_AMP_IVAR'])
         linez = (1. + redshift) * (1. + fastspec[f'{name.upper()}_VSHIFT'] / C_LIGHT) - 1.
         linesigma = fastspec[f'{name.upper()}_SIGMA']
         if linesnr > snrcut:
-            if isbroad:
-                if isbalmer:
-                    broad_stats.append((linesigma, linez))
-                else:
-                    uv_stats.append((linesigma, linez))
-            else:
-                narrow_stats.append((linesigma, linez))
+            stats = {'narrow': narrow_stats, 'broad': uv_stats, 'broad_balmer': broad_stats}[role]
+            stats.append((linesigma, linez))
 
     line_stats = Table()
     for groupname, stats in zip(['NARROW', 'BROAD', 'UV'],
@@ -1588,18 +1583,17 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 if plotsig < 50:
                     plotsig = 50.
             else:
-                if np.any(linetable['isbroad'][I]):
-                    if np.any(linetable['isbalmer'][I]):
-                        plotsig = line_stats['BROAD_SIGMA']
+                if 'broad_balmer' in linetable['role'][I]:
+                    plotsig = line_stats['BROAD_SIGMA']
+                    if plotsig < 50:
+                        plotsig = line_stats['NARROW_SIGMA']
                         if plotsig < 50:
-                            plotsig = line_stats['NARROW_SIGMA']
-                            if plotsig < 50:
-                                plotsig = plotsig_default
-                                #plotsig = plotsig_default_broad
-                    else:
-                        plotsig = line_stats['UV_SIGMA']
-                        if plotsig < 50:
-                            plotsig = plotsig_default_broad
+                            plotsig = plotsig_default
+                            #plotsig = plotsig_default_broad
+                elif 'broad' in linetable['role'][I]:
+                    plotsig = line_stats['UV_SIGMA']
+                    if plotsig < 50:
+                        plotsig = plotsig_default_broad
                 else:
                     plotsig = line_stats['NARROW_SIGMA']
                     if plotsig < 50:

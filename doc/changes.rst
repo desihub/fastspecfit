@@ -8,6 +8,9 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.0.0 (unreleased)
 ------------------
 
+* Set which emission lines are fit in the constraints file, using a single line
+  table; custom line tables and constraints files need to be updated
+  [`PR #333`_].
 * Support Legacy Surveys DR11 photometry, and clean up the uncertainties and
   absolute magnitudes [`PR #331`_]:
 
@@ -70,6 +73,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #325`: https://github.com/desihub/fastspecfit/pull/325
 .. _`PR #328`: https://github.com/desihub/fastspecfit/pull/328
 .. _`PR #331`: https://github.com/desihub/fastspecfit/pull/331
+.. _`PR #333`: https://github.com/desihub/fastspecfit/pull/333
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)

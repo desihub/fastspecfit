@@ -151,6 +151,10 @@ def test_infer_datafiles(tmp_path):
     del header['FITMODE'] # before version 4.0.0
     assert _infer(header, templates='x').emlinesfile == installed
 
+    # the HII-region line table was merged into the default one
+    header = _header(EMLINES_FILE=str(original.with_name('emlines-hii.ecsv')))
+    assert _infer(header, templates='x').emlinesfile == installed
+
 
 def test_infer_cosmology():
     args = _infer(_header(COSMO='DESI'), templates='x')

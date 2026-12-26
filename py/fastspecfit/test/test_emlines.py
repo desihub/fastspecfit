@@ -20,7 +20,8 @@ from astropy.table import Table
 def _make_emfit(**kwargs):
     from fastspecfit.linetable import LineTable
     from fastspecfit.emlines import EMFitTools, EmlineConstraints
-    return EMFitTools(LineTable().table, EmlineConstraints(), **kwargs)
+    constraints = EmlineConstraints()
+    return EMFitTools(constraints.select_lines(LineTable().table), constraints, **kwargs)
 
 
 @pytest.fixture(scope='module')

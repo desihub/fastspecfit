@@ -114,13 +114,14 @@ class Singletons(object):
                                    vdisp_bounds=vdisp_bounds)
         log.debug(f'Cached stellar templates {self.templates.file}')
 
-        # emission line table
+        # table of all the known emission lines
         self.emlines = LineTable(emlines_file)
         log.debug(f'Cached emission-line table {self.emlines.file}')
 
-        # kinematic constraint file (validated against emlines at startup)
+        # constraints file, which also sets which of the lines are fit
         from fastspecfit.emlines import EmlineConstraints
         self.constraints = EmlineConstraints(constraints_file, self.emlines.table)
+        self.emlines.table = self.constraints.select_lines(self.emlines.table)
         log.debug(f'Cached emission-line constraints {self.constraints.file}')
 
         # photometry

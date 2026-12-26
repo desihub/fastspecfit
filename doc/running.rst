@@ -81,9 +81,9 @@ described in the :ref:`data model<fastspec datamodel>` pages.
                                 Template version number. (default: 2.2.0)
           --imf IMF             Initial mass function. (default: chabrier)
           --emlinesfile EMLINESFILE
-                                Emission line parameter file. (default: None)
+                                Table of all the known emission lines. (default: None)
           --constraintsfile CONSTRAINTSFILE
-                                Emission-line kinematic constraint YAML file. (default: None)
+                                YAML file with the emission lines to fit and their constraints. (default: None)
           --cosmology {flatLCDM}
                                 Use an alternate cosmology model instead of the tabulated DESI fiducial cosmology. (default: None)
           --omega-m OMEGA_M     Matter density parameter; only used with --cosmology flatLCDM (h is fixed at 1). (default: 0.3)

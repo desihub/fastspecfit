@@ -2,7 +2,7 @@
 fastspecfit.linetable
 =====================
 
-Emission line table, read from a file.
+Table of all the known emission lines, read from a file.
 
 """
 import os
@@ -11,7 +11,10 @@ from astropy.table import Table
 from fastspecfit.logger import log
 
 class LineTable(object):
-    """Emission line table used for spectral fitting.
+    """Table of all the emission lines which can be fit.
+
+    The lines which *are* fit are set by the constraints file; see
+    :meth:`fastspecfit.emlines.EmlineConstraints.select_lines`.
 
     Parameters
     ----------
@@ -27,6 +30,8 @@ class LineTable(object):
         Emission-line parameters.
 
     """
+    COLUMNS = ('name', 'restwave', 'patch', 'isstrong', 'label', 'plotgroup')
+
     def __init__(self, emlines_file=None):
         if emlines_file is None:
             # use default emlines location
@@ -47,6 +52,13 @@ class LineTable(object):
             log.critical(errmsg)
             raise IOError(errmsg)
 
-        linetable.sort('restwave')
+        missing = [col for col in self.COLUMNS if col not in linetable.colnames]
+        if missing:
+            errmsg = (f'Emission lines parameter file {emlines_file} is missing the column(s) '
+                      f'{", ".join(missing)}; files from before version 4.0.0 need to be updated.')
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+
+        linetable.sort('restwave', kind='stable') # narrow lines before broad ones
 
         self.table = linetable

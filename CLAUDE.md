@@ -79,7 +79,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 
 The `sc_data` singleton (a `Singletons` instance) is initialized once per process and shared across all worker threads/processes. It holds:
 - `sc_data.templates` — stellar population synthesis templates (`Templates`)
-- `sc_data.emlines` — emission line table (`LineTable`)
+- `sc_data.emlines` — table of the emission lines to fit (`LineTable`)
 - `sc_data.constraints` — emission-line constraints (`EmlineConstraints`)
 - `sc_data.photometry` — filter curves and photometric parameters (`Photometry`)
 - `sc_data.cosmology` — tabulated DESI fiducial cosmology (`TabulatedDESI`)
@@ -104,7 +104,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | `photometry.py` | `Photometry` class — filter curves (via speclite), photometric bands, dust reddening |
 | `templates.py` | `Templates` class — reads SPS template FITS files, convolves them to a given velocity dispersion |
 | `resolution.py` | DESI resolution matrix handling; deconvolution using Koposov/rvspecfit approach; defines `SIGMA0_ANGSTROM` pre-convolution Gaussian sigma |
-| `linetable.py` | Reads `data/emlines.ecsv` emission-line parameter table; `EmlineConstraints` reads `data/emline-constraints.yaml` for kinematic groups, doublet bounds, and fitting-strategy parameters |
+| `linetable.py` | Reads `data/emlines.ecsv`, the table of all known emission lines; `EmlineConstraints` (in `emlines.py`) reads `data/emline-constraints.yaml`, which sets which of them are fit (`select_lines`) and their kinematic groups, doublet bounds, and fitting-strategy parameters |
 | `igm.py` | `Inoue14` IGM attenuation (Ly-α forest) |
 | `cosmo.py` | Tabulated DESI fiducial cosmology interpolation |
 | `mpi.py` | MPI/multiprocessing utilities for large-scale production runs |
@@ -120,9 +120,9 @@ This pattern avoids re-reading large files in multiprocessing workers.
 
 ### Bundled Data Files (`py/fastspecfit/data/`)
 
-- `emlines.ecsv` — emission line table (wavelengths, line types, constraints)
-- `emline-constraints.yaml` — YAML-based kinematic groups, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters
-- `emlines-hii.ecsv` / `emline-constraints-hii.yaml` — alternate line list/constraints for HII-region fitting; select via the `--emlinesfile`/`--constraintsfile` CLI flags
+- `emlines.ecsv` — table of all known emission lines (wavelengths, references, labels); shared by all the line lists
+- `emline-constraints.yaml` — default line list: a line is fit only if it is placed in this file. Also sets the role (narrow, broad, or broad_balmer) and priors of each line, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters
+- `emline-constraints-hii.yaml` — line list for HII-region fitting; select with `--constraintsfile`
 - `legacysurvey-dr9.yaml` (default) / `legacysurvey-dr10.yaml` / `legacysurvey-dr11.yaml` — photometric filter/band configuration
 - `stacked-phot.yaml` — photometric configuration for stacked spectra
 - `desi_fiducial_cosmology.dat` — tabulated cosmology table

@@ -32,8 +32,8 @@ def add_model_options(parser):
     group.add_argument('--templates', type=str, default=None, help='Optional full path and filename to the templates.')
     group.add_argument('--templateversion', type=str, default=Templates.DEFAULT_TEMPLATEVERSION, help='Template version number.')
     group.add_argument('--imf', type=str, default=Templates.DEFAULT_IMF, help='Initial mass function.')
-    group.add_argument('--emlinesfile', type=str, default=None, help='Emission line parameter file.')
-    group.add_argument('--constraintsfile', type=str, default=None, help='Emission-line kinematic constraint YAML file.')
+    group.add_argument('--emlinesfile', type=str, default=None, help='Table of all the known emission lines.')
+    group.add_argument('--constraintsfile', type=str, default=None, help='YAML file with the emission lines to fit and their constraints.')
     group.add_argument('--cosmology', type=str, default=None, choices=COSMOLOGY_MODELS,
                        help='Use an alternate cosmology model instead of the tabulated DESI fiducial cosmology.')
     group.add_argument('--omega-m', type=float, default=DEFAULT_OMEGA_M,
@@ -120,6 +120,8 @@ def _infer_datafile(filename, use_installed=False):
     exists = os.path.isfile(filename)
     if use_installed or not exists:
         dirname, basename = os.path.split(filename)
+        if basename == 'emlines-hii.ecsv': # merged into emlines.ecsv in version 4.0.0
+            basename = 'emlines.ecsv'
         installed = resources.files('fastspecfit').joinpath('data', basename)
         if dirname.endswith(os.path.join('fastspecfit', 'data')) and installed.is_file():
             return str(installed)
