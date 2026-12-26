@@ -93,15 +93,16 @@ class TestLoading:
         assert gfp['narrow_broad.broad_balmer']['free_sigma']  is False
 
         # global groups stay fully tied
-        assert gfp['global.ciii_aliii']['free_vshift'] is False
+        assert gfp['global.heii_4686']['free_vshift'] is False
         assert gfp['global.mgii_pair']['free_vshift']  is False
 
         # delta bounds: narrow groups use 100/100, broad groups use 500/1000
+        assert gfp['global.heii_4686']['delta_sigma_max'] == 100.0
         assert gfp['narrow_broad.narrow_all']['delta_vshift_max']  == 100.0
         assert gfp['narrow_broad.narrow_all']['delta_sigma_max']   == 100.0
         assert gfp['narrow_broad.broad_balmer']['delta_vshift_max'] == 500.0
         assert gfp['narrow_broad.broad_balmer']['delta_sigma_max']  == 1000.0
-        assert gfp['global.ciii_aliii']['delta_vshift_max'] == 500.0
+        assert gfp['global.mgii_pair']['delta_vshift_max'] == 500.0
         assert gfp['global.mgii_pair']['delta_sigma_max']   == 1000.0
 
     def test_locked_members(self, ec):
@@ -262,10 +263,10 @@ def test_hii_lines(ec):
     table = hii.select_lines(master)
     assert len(table) > len(ec.line_roles)
     assert 'pa9' in table['name'] and 'civ_1549' not in table['name']
-    # every known line is used by at least one of the lists
-    assert set(master['name']) == set(ec.line_roles) | set(hii.line_roles)
-    # the role depends on the list
-    assert (ec.line_roles['heii_4686'], hii.line_roles['heii_4686']) == ('broad', 'narrow')
+    # every known line is used by at least one of the lists, except the
+    # individual lines of the blends
+    assert set(master['name']) - set(ec.line_roles) - set(hii.line_roles) == {
+        'siliv_1396', 'siliii_1892', 'ciii_1908'}
 
 
 # ── Group 3: line_bounds ──────────────────────────────────────────────────────
@@ -296,9 +297,11 @@ class TestLineBounds:
         assert vshift_max >= 2000.
 
     def test_global_micro_group_line(self, ec):
-        # siliii_1892 is a member of the global ciii_aliii kinematic pair.
-        sigma_min, sigma_max, vshift_max = ec.line_bounds('siliii_1892')
-        assert sigma_max > 0.
+        # mgii_2796 is a member of the global mgii_pair kinematic pair.
+        sigma_min, sigma_max, vshift_max = ec.line_bounds('mgii_2796')
+        assert sigma_max > 1000.
+        # heii_4686 is narrow, but in its own group.
+        assert ec.line_bounds('heii_4686') == ec.line_bounds('hbeta')
 
     def test_fixed_in_one_profile_gets_real_bounds(self, ec):
         """Regression: hgamma_broad is in narrow_only.fixed_lines but belongs to
@@ -336,7 +339,6 @@ class TestAmplitudeConstraints:
         names = {dr['param_name'] for dr in ec.doublet_ratios}
         assert 'oii_doublet_ratio'  in names
         assert 'sii_doublet_ratio'  in names
-        assert 'mgii_doublet_ratio' in names
 
     def test_doublet_ratio_bounds_are_floats(self, ec):
         for dr in ec.doublet_ratios:
@@ -369,6 +371,7 @@ class TestAmplitudeConstraints:
         assert 'nii_6548'  in lines
         assert 'oiii_4959' in lines
         assert 'oii_7330'  in lines
+        assert 'mgii_2803' in lines
 
     def test_amplitude_fixed_factors_correct(self, ec):
         # Tolerance of 1e-3 catches gross errors while allowing for YAML
@@ -377,12 +380,13 @@ class TestAmplitudeConstraints:
         assert abs(factors['nii_6548']  - 1. / 3.0326) < 1e-3
         assert abs(factors['oiii_4959'] - 1. / 2.9643) < 1e-3
         assert abs(factors['oii_7330']  - 1. / 1.225)  < 1e-3
+        assert abs(factors['mgii_2803'] - 2796.352 / 2803.53 / 1.5) < 1e-4
 
-    @pytest.mark.parametrize('filename', ['emline-constraints.yaml', 'emline-constraints-hii.yaml'])
-    def test_mgii_ratio_is_physical(self, filename):
+    def test_mgii_ratio_is_physical(self):
+        """The ratio is fixed in the default list, but not for HII regions."""
         import yaml
         from importlib import resources
-        with open(resources.files('fastspecfit').joinpath('data', filename)) as fh:
+        with open(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml')) as fh:
             ratios = yaml.safe_load(fh)['amplitude_constraints']['doublet_ratios']
         bounds, = [r['bounds'] for r in ratios if r['param_name'] == 'mgii_doublet_ratio']
         assert (bounds['min'], bounds['max']) == (1., 2.)

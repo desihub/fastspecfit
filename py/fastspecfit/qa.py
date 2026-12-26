@@ -154,6 +154,8 @@ def format_niceline(line):
             return r'OI $\lambda1304$'
         case 'siliv_1396':
             return r'SiIV $\lambda1396$'
+        case 'siliv_oiv_1399':
+            return r'SiIV/OIV] $\lambda1399$'
         case 'civ_1549':
             return r'CIV $\lambda1549$'
         case 'heii_1640':
@@ -164,6 +166,8 @@ def format_niceline(line):
             return r'SiIII] $\lambda1892$'
         case 'ciii_1908':
             return r'CIII] $\lambda1908$'
+        case 'ciii_siliii_1908':
+            return r'CIII]/SiIII] $\lambda1908$'
         case 'mgii_2796':
             return r'MgII $\lambda2796$'
         case 'mgii_2803':
@@ -464,13 +468,15 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg_uv['ewlya'] = r'EW(Ly$\alpha$)'+r'$={:.1f}$'.format(fastspec['LYALPHA_EW'])+r' $\AA$'
         if 'CIV_1549_AMP' in fastspec.colnames and fastspec['CIV_1549_AMP']*np.sqrt(fastspec['CIV_1549_AMP_IVAR']) > snrcut:
             leg_uv['ewciv'] = r'EW(CIV)'+r'$={:.1f}$'.format(fastspec['CIV_1549_EW'])+r' $\AA$'
-        if 'CIII_1908_AMP' in fastspec.colnames and fastspec['CIII_1908_AMP']*np.sqrt(fastspec['CIII_1908_AMP_IVAR']) > snrcut:
-            leg_uv['ewciii'] = r'EW(CIII])'+r'$={:.1f}$'.format(fastspec['CIII_1908_EW'])+r' $\AA$'
+        for line, label in (('CIII_SILIII_1908', 'CIII]/SiIII]'), ('CIII_1908', 'CIII]')):
+            if f'{line}_AMP' in fastspec.colnames and fastspec[f'{line}_AMP']*np.sqrt(fastspec[f'{line}_AMP_IVAR']) > snrcut:
+                leg_uv['ewciii'] = f'EW({label})'+r'$={:.1f}$'.format(fastspec[f'{line}_EW'])+r' $\AA$'
         if 'MGII_2796_AMP' in fastspec.colnames and (
                 fastspec['MGII_2796_AMP']*np.sqrt(fastspec['MGII_2796_AMP_IVAR']) > snrcut or
                 fastspec['MGII_2803_AMP']*np.sqrt(fastspec['MGII_2803_AMP_IVAR']) > snrcut):
             leg_uv['ewmgii'] = r'EW(MgII)'+r'$={:.1f}$'.format(fastspec['MGII_2796_EW']+fastspec['MGII_2803_EW'])+r' $\AA$'
-            leg_uv['mgii_doublet'] = r'MgII $\lambda2796/\lambda2803={:.3f}$'.format(fastspec['MGII_DOUBLET_RATIO'])
+            if fastspec['MGII_DOUBLET_RATIO_IVAR'] > 0: # zero if the ratio is fixed
+                leg_uv['mgii_doublet'] = r'MgII $\lambda2796/\lambda2803={:.3f}$'.format(fastspec['MGII_DOUBLET_RATIO'])
 
         leg_broad['linerchi2'] = r'$\chi^{2}_{\nu,\mathrm{line}}=$'+r'${:.2f}$'.format(reduced_chi2(specphot, 'LINE'))
         leg_broad['deltachi2'] = r'$\Delta\chi^{2}_{\mathrm{nobroad}}=$'+r'${:.0f}$'.format(fastspec['DELTA_LINECHI2'])
@@ -1617,9 +1623,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 #print(meanwave, ymax_spec)
                 if meanwave > spec_wavelims[0] and meanwave < spec_wavelims[1]:
                     if '1640' in linename or 'AlIII' in linename:
-                        # separate HeII 1640 from CIV 1549 and AlIII 1857 from SiIII] 1892 and CIII] 1908
-                        for oneline, thislinename in zip(linetable[linetable['nicename'] == _linename], _linename.split('+')):
-                            thislinename = thislinename.replace('-', ' ')
+                        # separate HeII 1640 from CIV 1549 and AlIII 1857 from CIII]/SiIII] 1908
+                        for oneline in linetable[linetable['nicename'] == _linename]:
+                            thislinename = oneline['label'].replace('-', ' ')
                             if 'CIII]'  in thislinename:
                                 thislinename = thislinename+'\n'
                             specax.text(oneline['restwave']*(1+redshift)/1e4, spec_ymax*0.97, thislinename,
@@ -1727,8 +1733,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
                     if icam == 0: # only label once
                         if 'AlIII' in linename:
-                            _line = linename.split('+')
-                            linename = '+'.join(_line[:2])+'+\n'+_line[2] # more space
+                            linename = '+\n'.join(linename.rsplit('+', maxsplit=1)) # more space
                         xx.text(0.03, 0.94, linename, ha='left', va='top',
                                 transform=xx.transAxes, fontsize=11)
 
