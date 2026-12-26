@@ -54,7 +54,8 @@ amplitude_constraints:
   # See comments in emlines.py for references.
   # param_name is the output column, which has the ratio line / ref (i.e., the
   # factor) and an inverse variance of zero. To fit the ratio instead, move the
-  # entry to doublet_ratios, which uses the same definition and column.
+  # entry to doublet_ratios, which uses the same definition and column. Either
+  # way, the two lines always have the same kinematics.
   fixed:
     - line: nii_6548
       ref:  nii_6584
@@ -122,10 +123,10 @@ global:
   default_bounds:
     sigma:  {min: 1.0, max: 10000.0}
     vshift: {min: -2500.0, max: 2500.0}
-  # Priors on the kinematics of the same lines (see SECTION 3).
-  default_prior:
-    vshift: 500.0
-    sigma:  1000.0
+  # Priors on the kinematics of the same lines (see SECTION 3). The starting
+  # width of the broad lines is that of the line mask, which is at least 3000
+  # km/s, so center the prior on a more typical width.
+  default_prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
 
   # Lines with fully independent kinematics in every profile.
   # These are UV AGN/QSO-type lines, including two blends: SiIV+OIV] 1399 and
@@ -133,7 +134,6 @@ global:
   free_lines:
     - lyalpha
     - nv_1240
-    - oi_1304
     - siliv_oiv_1399
     - civ_1549
     - heii_1640
@@ -164,7 +164,7 @@ global:
         vshift: {min: -2500.0, max: 2500.0}
       members:
         - mgii_2796
-      prior: {vshift: 500.0, sigma: 1000.0}
+      prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
       final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
 
@@ -192,7 +192,8 @@ global:
 #
 # Per-group final_pass fields:
 #   free_vshift     [bool]    : release vshift ties for all well-detected (S/N>5)
-#                                   members in the final pass
+#                                   members in the final pass; the two lines of a doublet
+#                                   (with a fixed or free ratio) move together
 #   free_sigma      [bool]    : same, for sigma
 #   delta_vshift_max [float|null] : max deviation of every free vshift in the group
 #                                   (anchor included, and even when free_vshift is

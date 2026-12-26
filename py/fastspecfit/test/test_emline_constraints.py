@@ -112,40 +112,43 @@ class TestLoading:
         for key, val in gfp.items():
             assert 'locked_members' in val, f"'{key}' missing locked_members"
 
-        # narrow_only.forbidden: every amplitude-constrained doublet line that
-        # belongs to the group (members + anchor) must be locked.
+        # narrow_only.forbidden: only the constrained line of each doublet is
+        # locked, since it moves with its reference line.
         forbidden_locked = gfp['narrow_only.forbidden']['locked_members']
         for line in (
-            'oii_3726',  'oii_3729',   # doublet_ratios
-            'sii_6716',  'sii_6731',   # doublet_ratios
-            'nii_6548',  'nii_6584',   # amplitude_constraints.fixed
-            'oiii_4959', 'oiii_5007',  # amplitude_constraints.fixed (anchor)
-            'oii_7320',  'oii_7330',   # amplitude_constraints.fixed
-            'nev_3346',  'nev_3426',   # amplitude_constraints.fixed
-            'neiii_3869', 'neiii_3968', # amplitude_constraints.fixed
-            'oi_6300',   'oi_6364',    # amplitude_constraints.fixed
-            'ariii_7135', 'ariii_7751', # amplitude_constraints.fixed
+            'oii_3726',                # doublet_ratios
+            'sii_6731',                # doublet_ratios
+            'nii_6548',                # amplitude_constraints.fixed
+            'oiii_4959',               # amplitude_constraints.fixed
+            'oii_7330',                # amplitude_constraints.fixed
+            'nev_3346',                # amplitude_constraints.fixed
+            'neiii_3968',              # amplitude_constraints.fixed
+            'oi_6364',                 # amplitude_constraints.fixed
+            'ariii_7751',              # amplitude_constraints.fixed
         ):
             assert line in forbidden_locked, \
                 f"Expected '{line}' in narrow_only.forbidden locked_members"
 
-        # Non-doublet members of the forbidden group must not be locked.
-        for line in ('oiii_4363', 'nii_5755', 'siii_6312', 'siii_9069'):
+        # The other members of the forbidden group must not be locked.
+        for line in ('oii_3729', 'sii_6716', 'nev_3426', 'neiii_3869', 'oi_6300', 'nii_6584', 'oiii_4363', 'nii_5755', 'siii_6312', 'siii_9069'):
             assert line not in forbidden_locked, \
                 f"'{line}' should not be in narrow_only.forbidden locked_members"
 
         # narrow_balmer has no doublet members.
         assert gfp['narrow_only.narrow_balmer']['locked_members'] == set()
 
-        # global mgii_pair: both MgII doublet lines must be locked.
+        assert ec.paired_lines['nev_3426'] == ['nev_3346']
+        assert ec.paired_lines['oii_3729'] == ['oii_3726']
+
+        # global mgii_pair: the ratio is fixed, so only MgII 2796 is locked.
         mgii_locked = gfp['global.mgii_pair']['locked_members']
         assert 'mgii_2796' in mgii_locked
-        assert 'mgii_2803' in mgii_locked
+        assert 'mgii_2803' not in mgii_locked
 
-        # narrow_broad.oiii_doublet: the member and anchor are both doublet lines.
+        # narrow_broad.oiii_doublet: only the member is locked.
         oiii_locked = gfp['narrow_broad.oiii_doublet']['locked_members']
         assert 'oiii_4959' in oiii_locked
-        assert 'oiii_5007' in oiii_locked
+        assert 'oiii_5007' not in oiii_locked
 
 
 # ── Group 2: consistency check ────────────────────────────────────────────────
@@ -268,9 +271,9 @@ def test_hii_lines(ec):
     assert len(table) > len(ec.line_roles)
     assert 'pa9' in table['name'] and 'civ_1549' not in table['name']
     # every known line is used by at least one of the lists, except the
-    # individual lines of the blends
+    # individual lines of the blends and OI 1304
     assert set(master['name']) - set(ec.line_roles) - set(hii.line_roles) == {
-        'siliv_1396', 'siliii_1892', 'ciii_1908'}
+        'siliv_1396', 'siliii_1892', 'ciii_1908', 'oi_1304'}
 
 
 # ── Group 3: line_bounds ──────────────────────────────────────────────────────
@@ -403,7 +406,7 @@ class TestAmplitudeConstraints:
         from fastspecfit.emlines import EmlineConstraints, EMFitTools, ParamType
 
         assert ec.group_prior['narrow_only.forbidden'] == (100., 100.)
-        assert ec.group_prior[''] == ec.default_prior == (500., 1000.)
+        assert ec.group_prior[''] == ec.default_prior == (1000., 1000.)
         assert set(ec.group_prior) == set(ec.group_final_pass) | {''}
 
         emfit = EMFitTools(line_table, ec)
@@ -441,7 +444,8 @@ class TestAmplitudeConstraints:
         _, vshift, sigma = emfit.line_table['params'][emfit.line_map['civ_1549']]
         assert linemodel['prior_sigma'][sigma] == 900.
         assert prior_mean[sigma] == 2000.
-        others = np.array([gname != '' for gname in linemodel['group_name']])
+        # the MgII doublet has its own prior center
+        others = np.array([gname not in ('', 'global.mgii_pair') for gname in linemodel['group_name']])
         assert np.array_equal(prior_mean[others], initials[others])
         assert prior_mean[vshift] == initials[vshift]
 

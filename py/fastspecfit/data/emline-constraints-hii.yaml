@@ -54,7 +54,8 @@ amplitude_constraints:
   # See comments in emlines.py for references.
   # param_name is the output column, which has the ratio line / ref (i.e., the
   # factor) and an inverse variance of zero. To fit the ratio instead, move the
-  # entry to doublet_ratios, which uses the same definition and column.
+  # entry to doublet_ratios, which uses the same definition and column. Either
+  # way, the two lines always have the same kinematics.
   fixed:
     # The two lines of each of these pairs have the same upper level.
     - line: nev_3346
@@ -195,7 +196,8 @@ global:
 #
 # Per-group final_pass fields:
 #   free_vshift     [bool]    : release vshift ties for all well-detected (S/N>5)
-#                                   members in the final pass
+#                                   members in the final pass; the two lines of a doublet
+#                                   (with a fixed or free ratio) move together
 #   free_sigma      [bool]    : same, for sigma
 #   delta_vshift_max [float|null] : max deviation of every free vshift in the group
 #                                   (anchor included, and even when free_vshift is

@@ -99,15 +99,16 @@ class EmlineConstraints:
         # fail fast on an unphysical file: doublets must share kinematics
         self._check_doublet_kinematics()
 
-        # Lines that are members of amplitude-constrained doublets (both fixed
-        # ratios and free doublet ratios). These must never receive independent
-        # kinematics in the final pass: releasing them individually would give
-        # physically identical transitions different sigma or vshift.
-        doublet_lines = frozenset(
-            item
-            for entry in _getlist(ac, 'fixed') + _getlist(ac, 'doublet_ratios')
-            for item in (entry['line'], entry['ref'])
-        )
+        # The other line(s) of the doublet of each reference line, for both fixed
+        # and free ratios, which share its kinematics if it is released in the
+        # final pass.
+        self.paired_lines = {}
+        for entry in self.amplitude_fixed + self.doublet_ratios:
+            self.paired_lines.setdefault(entry['ref'], []).append(entry['line'])
+
+        # Lines which must never be released on their own in the final pass, since
+        # that would give the two lines of a doublet different kinematics.
+        doublet_lines = frozenset(line for lines in self.paired_lines.values() for line in lines)
 
         def _parse_group_fp(g, context):
             """Parse and validate a kinematic group's final_pass block."""
@@ -2169,12 +2170,23 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
             if gfp is None:
                 continue
             iline = EMFit.param_table['line'][i]
-            if (EMFit.line_table['name'][iline] in gfp['locked_members'] or
-                    linesnr[iline] < minsnr_relax):
+            line = EMFit.line_table['name'][iline]
+            if line in gfp['locked_members']:
+                continue
+            # The other line(s) of a doublet move with this one, so either one
+            # can be the well-detected line.
+            ipartners = [EMFit.line_map[name] for name in constraints.paired_lines.get(line, [])]
+            if np.max(linesnr[[iline] + ipartners]) < minsnr_relax:
                 continue
             param_type = EMFit.param_table['type'][i]
             if ((param_type == ParamType.VSHIFT and gfp['free_vshift']) or
                     (param_type == ParamType.SIGMA and gfp['free_sigma'])):
+                paired = [EMFit.line_table['params'][ipartner, param_type] for ipartner in ipartners]
+                if np.any(linemodel_relax['free'][paired]):
+                    continue # one of them is the anchor of the group
+                for ipaired in paired:
+                    if linemodel_relax['tiedtoparam'][ipaired] != -1:
+                        linemodel_relax['tiedtoparam'][ipaired] = i
                 linemodel_relax['tiedtoparam'][i] = -1
                 linemodel_relax['tiedfactor'][i]  = 0.
                 linemodel_relax['free'][i]        = True
