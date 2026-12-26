@@ -3,7 +3,7 @@ fastspecfit.qa
 ==============
 
 """
-import os, sys, time
+import os, re, sys, time
 import numpy as np
 
 from fastspecfit.logger import log
@@ -154,6 +154,8 @@ def format_niceline(line):
             return r'OI $\lambda1304$'
         case 'siliv_1396':
             return r'SiIV $\lambda1396$'
+        case 'siliv_oiv_1399':
+            return r'SiIV/OIV] $\lambda1399$'
         case 'civ_1549':
             return r'CIV $\lambda1549$'
         case 'heii_1640':
@@ -164,6 +166,8 @@ def format_niceline(line):
             return r'SiIII] $\lambda1892$'
         case 'ciii_1908':
             return r'CIII] $\lambda1908$'
+        case 'ciii_siliii_1908':
+            return r'CIII]/SiIII] $\lambda1908$'
         case 'mgii_2796':
             return r'MgII $\lambda2796$'
         case 'mgii_2803':
@@ -464,13 +468,15 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg_uv['ewlya'] = r'EW(Ly$\alpha$)'+r'$={:.1f}$'.format(fastspec['LYALPHA_EW'])+r' $\AA$'
         if 'CIV_1549_AMP' in fastspec.colnames and fastspec['CIV_1549_AMP']*np.sqrt(fastspec['CIV_1549_AMP_IVAR']) > snrcut:
             leg_uv['ewciv'] = r'EW(CIV)'+r'$={:.1f}$'.format(fastspec['CIV_1549_EW'])+r' $\AA$'
-        if 'CIII_1908_AMP' in fastspec.colnames and fastspec['CIII_1908_AMP']*np.sqrt(fastspec['CIII_1908_AMP_IVAR']) > snrcut:
-            leg_uv['ewciii'] = r'EW(CIII])'+r'$={:.1f}$'.format(fastspec['CIII_1908_EW'])+r' $\AA$'
+        for line, label in (('CIII_SILIII_1908', 'CIII]/SiIII]'), ('CIII_1908', 'CIII]')):
+            if f'{line}_AMP' in fastspec.colnames and fastspec[f'{line}_AMP']*np.sqrt(fastspec[f'{line}_AMP_IVAR']) > snrcut:
+                leg_uv['ewciii'] = f'EW({label})'+r'$={:.1f}$'.format(fastspec[f'{line}_EW'])+r' $\AA$'
         if 'MGII_2796_AMP' in fastspec.colnames and (
                 fastspec['MGII_2796_AMP']*np.sqrt(fastspec['MGII_2796_AMP_IVAR']) > snrcut or
                 fastspec['MGII_2803_AMP']*np.sqrt(fastspec['MGII_2803_AMP_IVAR']) > snrcut):
             leg_uv['ewmgii'] = r'EW(MgII)'+r'$={:.1f}$'.format(fastspec['MGII_2796_EW']+fastspec['MGII_2803_EW'])+r' $\AA$'
-            leg_uv['mgii_doublet'] = r'MgII $\lambda2796/\lambda2803={:.3f}$'.format(fastspec['MGII_DOUBLET_RATIO'])
+            if fastspec['MGII_DOUBLET_RATIO_IVAR'] > 0: # zero if the ratio is fixed
+                leg_uv['mgii_doublet'] = r'MgII $\lambda2796/\lambda2803={:.3f}$'.format(fastspec['MGII_DOUBLET_RATIO'])
 
         leg_broad['linerchi2'] = r'$\chi^{2}_{\nu,\mathrm{line}}=$'+r'${:.2f}$'.format(reduced_chi2(specphot, 'LINE'))
         leg_broad['deltachi2'] = r'$\Delta\chi^{2}_{\mathrm{nobroad}}=$'+r'${:.0f}$'.format(fastspec['DELTA_LINECHI2'])
@@ -932,7 +938,24 @@ def _fetch_cutout(metadata, outdir, pngfile, layer, pixscale, width_arcsec=30.):
     return img, wcs, width, height
 
 
-def _setup_figure(fastphot, fitstack, wcs):
+def _wrap_title(title, maxlen=25):
+    """Split the title of an emission-line panel into lines which fit."""
+    lines, length = [''], 0
+    labels = title.split('+')
+    for ilabel, label in enumerate(labels):
+        if ilabel < len(labels) - 1:
+            label += '+'
+        # count each symbol, e.g., \lambda, as one character
+        n = len(re.sub(r'\\[a-z]+', 'x', label).replace('$', ''))
+        if length > 0 and length + n > maxlen:
+            lines.append('')
+            length = 0
+        lines[-1] += label
+        length += n
+    return '\n'.join(lines)
+
+
+def _setup_figure(fastphot, fitstack, wcs, nline=0):
     """Create the QA figure and gridspec layout.
 
     Parameters
@@ -944,6 +967,8 @@ def _setup_figure(fastphot, fitstack, wcs):
     wcs : :class:`astropy.wcs.WCS` or None
         WCS projection for the cutout axes; ``None`` when ``fitstack`` is
         ``True``.
+    nline : :class:`int`, optional
+        Number of emission-line panels; rows are added if there are many.
 
     Returns
     -------
@@ -969,20 +994,22 @@ def _setup_figure(fastphot, fitstack, wcs):
         specax = None
         nlinecols = 0
     elif fitstack:
-        fig = plt.figure(figsize=(24, 14))
-        gs = fig.add_gridspec(6, 9)
+        nlinecols = 4
+        nrows = max(6, int(np.ceil(nline / nlinecols)))
+        fig = plt.figure(figsize=(24, 14 * nrows / 6))
+        gs = fig.add_gridspec(nrows, 9)
         cutax = None
         sedax = None
         specax = fig.add_subplot(gs[0:4, 0:5])
-        nlinecols = 4
     else:
-        height_ratios = np.hstack(([1.0]*3, 0.25, [1.0]*6))
-        fig = plt.figure(figsize=(24, 18))
-        gs = fig.add_gridspec(10, 8, height_ratios=height_ratios)
+        nlinecols = 3
+        nrows = max(6, int(np.ceil(nline / nlinecols)))
+        height_ratios = np.hstack(([1.0]*3, 0.25, [1.0]*nrows))
+        fig = plt.figure(figsize=(24, 18 * (nrows + 3.25) / 9.25))
+        gs = fig.add_gridspec(nrows + 4, 8, height_ratios=height_ratios)
         cutax = fig.add_subplot(gs[0:3, 5:8], projection=wcs)
         sedax = fig.add_subplot(gs[0:3, 0:5])
         specax = fig.add_subplot(gs[4:8, 0:5])
-        nlinecols = 3
 
     return fig, gs, cutax, sedax, specax, nlinecols
 
@@ -1292,7 +1319,8 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     bbox2 = dict(boxstyle='round', facecolor='lightgray', alpha=0.7)
 
     # Set up the figure
-    fig, gs, cutax, sedax, specax, nlinecols = _setup_figure(fastphot, fitstack, wcs)
+    fig, gs, cutax, sedax, specax, nlinecols = _setup_figure(
+        fastphot, fitstack, wcs, nline=0 if fastphot else len(set(linetable['plotgroup'])))
 
     # ---- Viewer cutout panel ----
     if not fitstack:
@@ -1568,7 +1596,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         minwaves, maxwaves, meanwaves, deltawaves, sigmas, linenames, _linenames = [], [], [], [], [], [], []
         for plotgroup in set(linetable['plotgroup']):
             I = np.where(plotgroup == linetable['plotgroup'])[0]
-            linename = linetable['nicename'][I[0]].replace('-', ' ')
+            linename = linetable['nicename'][I[0]].replace('-$', ' $')
             linenames.append(linename)
             _linenames.append(linetable['nicename'][I[0]])
             minwaves.append(np.min(linetable['restwave'][I]))
@@ -1617,9 +1645,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 #print(meanwave, ymax_spec)
                 if meanwave > spec_wavelims[0] and meanwave < spec_wavelims[1]:
                     if '1640' in linename or 'AlIII' in linename:
-                        # separate HeII 1640 from CIV 1549 and AlIII 1857 from SiIII] 1892 and CIII] 1908
-                        for oneline, thislinename in zip(linetable[linetable['nicename'] == _linename], _linename.split('+')):
-                            thislinename = thislinename.replace('-', ' ')
+                        # separate HeII 1640 from CIV 1549 and AlIII 1857 from CIII]/SiIII] 1908
+                        for oneline in linetable[linetable['nicename'] == _linename]:
+                            thislinename = oneline['label'].replace('-$', ' $')
                             if 'CIII]'  in thislinename:
                                 thislinename = thislinename+'\n'
                             specax.text(oneline['restwave']*(1+redshift)/1e4, spec_ymax*0.97, thislinename,
@@ -1726,10 +1754,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         xx.set_xlim(wmin/1e4, wmax/1e4)
 
                     if icam == 0: # only label once
-                        if 'AlIII' in linename:
-                            _line = linename.split('+')
-                            linename = '+'.join(_line[:2])+'+\n'+_line[2] # more space
-                        xx.text(0.03, 0.94, linename, ha='left', va='top',
+                        xx.text(0.03, 0.94, _wrap_title(linename), ha='left', va='top',
                                 transform=xx.transAxes, fontsize=11)
 
                     xx.tick_params(axis='x', labelsize=16)

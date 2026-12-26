@@ -59,7 +59,10 @@ def infer_model_options(args, header):
         Primary header of the catalog.
 
     """
+    from importlib import resources
     from desiutil.depend import getdep, hasdep
+
+    infer_constraints = args.constraintsfile is None
 
     def dep(key):
         return getdep(header, key) if hasdep(header, key) else None
@@ -68,11 +71,18 @@ def infer_model_options(args, header):
         args.templates = _infer_templates(dep('FTEMPLATES_FILE'), args.templateversion, args.imf)
 
     # use the current version of these files for older catalogs, since the
-    # names of their emission lines are updated on read
+    # names of their emission lines are updated on read; the exception is the
+    # line list, which changed in version 4.0.0
+    older = 'FITMODE' not in header
     for key, depname in (('emlinesfile', 'EMLINES_FILE'), ('constraintsfile', 'CONSTRAINTS_FILE'),
                          ('fphotofile', 'FPHOTO_FILE')):
         if getattr(args, key) is None:
-            setattr(args, key, _infer_datafile(dep(depname), use_installed='FITMODE' not in header))
+            setattr(args, key, _infer_datafile(dep(depname), use_installed=older))
+
+    default, older_default = [str(resources.files('fastspecfit').joinpath('data', basename)) for basename in
+                              ('emline-constraints.yaml', 'emline-constraints-v3.yaml')]
+    if older and infer_constraints and args.constraintsfile in (None, default):
+        args.constraintsfile = older_default
 
     if args.cosmology is None and 'COSMO' in header:
         cosmology = header['COSMO'].strip()

@@ -1958,8 +1958,10 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
             from fastspecfit.linetable import LineTable
             linetable = LineTable(emlines_file=emlinesfile).table
 
-            weaklines = set(name.upper() for name, isstrong in
-                            zip(linetable['name'], linetable['isstrong']) if not isstrong)
+            # the table has all the known lines, not just the ones which are fit
+            weaklines = [name.upper() for name, isstrong in
+                         zip(linetable['name'], linetable['isstrong'])
+                         if not isstrong and f'{name.upper()}_AMP' in fastfit.colnames]
 
             morelines_cols = [f'{line}{suffix}' for line in weaklines
                               for suffix in LINE_COLUMN_SUFFIXES
@@ -1967,6 +1969,12 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
 
             if morelines_cols:
                 idcols = [col for col in MORELINES_IDCOLS if col in meta.colnames]
+
+                # MORELINES has the same limit, so leave the reddest lines in FASTSPEC
+                nsuffix = len(LINE_COLUMN_SUFFIXES)
+                nmax = (MAX_FASTSPEC_COLUMNS - len(idcols)) // nsuffix
+                weaklines, morelines_cols = weaklines[:nmax], morelines_cols[:nmax * nsuffix]
+
                 morelines = Table()
                 for col in idcols:
                     morelines[col] = meta[col]
@@ -2404,13 +2412,14 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
 
         for wave in ['1500', '2800']:
             add_field(f'LOGLNU_{wave}',  dtype='f4', nbits=NBITS_LOG, unit=10**(-28)*u.erg/u.second/u.Hz)
-            add_field(f'LOGLNU_{wave}_IVAR',  dtype='f4', unit=10**(-28)*u.erg/u.second/u.Hz)
+            add_field(f'LOGLNU_{wave}_IVAR',  dtype='f4', unit=10**56*(u.second*u.Hz)**2/u.erg**2)
         for wave in ['1450', '1700', '3000', '5100']:
             add_field(f'LOGL_{wave}', dtype='f4', nbits=NBITS_LOG, unit=10**(10)*u.solLum)
-            add_field(f'LOGL_{wave}_IVAR', dtype='f4', unit=10**(10)*u.solLum)
+            add_field(f'LOGL_{wave}_IVAR', dtype='f4', unit=10**(-20)/u.solLum**2)
         for line in ['FLYA_1215', 'FOII_3727', 'FHBETA', 'FOIII_5007', 'FHALPHA']:
             add_field(f'{line}_CONT', dtype='f4', unit=10**(-17)*u.erg/(u.second*u.cm**2*u.Angstrom))
-            add_field(f'{line}_CONT_IVAR', dtype='f4', unit=10**(-17)*u.erg/(u.second*u.cm**2*u.Angstrom))
+            add_field(f'{line}_CONT_IVAR', dtype='f4',
+                      unit=10**34*u.second**2*u.cm**4*u.Angstrom**2/u.erg**2)
 
     else:
 

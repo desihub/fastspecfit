@@ -155,7 +155,7 @@ def test_broad_mask_width():
     redshift = 2.5
     wave = np.arange(3600., 9800., 0.8)
     flux = np.ones(len(wave))
-    for name, amp, sigma in (('lyalpha', 20., 1200.), ('civ_1549', 10., 3500.), ('ciii_1908', 5., 3500.)):
+    for name, amp, sigma in (('lyalpha', 20., 1200.), ('civ_1549', 10., 3500.), ('ciii_siliii_1908', 5., 3500.)):
         zwave = table['restwave'][table['name'] == name][0] * (1. + redshift)
         flux += amp * np.exp(-0.5 * (np.log(wave / zwave) * C_LIGHT / sigma)**2)
     flux += np.random.default_rng(1).normal(scale=0.1, size=len(wave))

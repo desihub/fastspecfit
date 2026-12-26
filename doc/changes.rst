@@ -8,6 +8,17 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.0.0 (unreleased)
 ------------------
 
+* Update the emission-line lists and constraints [`PR #334`_]:
+
+  * Fit SiIV+OIV] 1399 and CIII]+SiIII] 1908 as blends; add [NeIII] 3968,
+    [OI] 6364, HeI 6678, HeI 7065, and [ArIII] 7751; remove OI 1304; and fit
+    HeII 4686 as a narrow line.
+  * Fix the MgII ratio, and define every ``*_DOUBLET_RATIO`` column the same way,
+    which inverts the [OIII], [NII], and [OII] 7320,30 ratios.
+  * Allow doublets to shift as pairs in the final line-fitting pass, and update the
+    priors on the broad UV lines.
+  * Fix the units of the luminosity and continuum-flux inverse variances.
+
 * Set which emission lines are fit in the constraints file, using a single line
   table; custom line tables and constraints files need to be updated
   [`PR #333`_].
@@ -74,6 +85,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #328`: https://github.com/desihub/fastspecfit/pull/328
 .. _`PR #331`: https://github.com/desihub/fastspecfit/pull/331
 .. _`PR #333`: https://github.com/desihub/fastspecfit/pull/333
+.. _`PR #334`: https://github.com/desihub/fastspecfit/pull/334
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)

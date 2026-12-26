@@ -62,7 +62,7 @@ class TestEMFitToolsInit:
 
     def test_doublet_targets_in_doublet_idx(self, emfit):
         """Known doublet targets appear in doublet_idx."""
-        known_targets = {'mgii_2796', 'oii_3726', 'sii_6731'}
+        known_targets = {'oii_3726', 'sii_6731'}
         target_indices = {emfit.line_map[n] for n in known_targets}
         assert target_indices.issubset(set(emfit.doublet_idx.tolist()))
 

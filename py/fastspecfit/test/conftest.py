@@ -134,7 +134,7 @@ def fastspec_nondefault_output(filenames, templates, outdir):
 @pytest.fixture(scope='session')
 def fastspec_hii_output(filenames, templates, outdir):
     """fastspec with the HII-region maximal line list
-    (--constraintsfile): 63 lines, enough to exceed the FITS 999-column limit
+    (--constraintsfile): 86 lines, enough to exceed the FITS 999-column limit
     and trigger the FASTSPEC/MORELINES HDU split (see issue #236)."""
     from importlib import resources
     from fastspecfit.fastspecfit import fastspec, parse

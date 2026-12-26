@@ -151,6 +151,15 @@ def test_infer_datafiles(tmp_path):
     del header['FITMODE'] # before version 4.0.0
     assert _infer(header, templates='x').emlinesfile == installed
 
+    # which had a different line list
+    constraints = str(original.with_name('emline-constraints.yaml'))
+    for kwargs in ({}, {'CONSTRAINTS_FILE': constraints}):
+        header = _header(**kwargs)
+        del header['FITMODE']
+        assert _infer(header, templates='x').constraintsfile == installed.replace(
+            'emlines.ecsv', 'emline-constraints-v3.yaml')
+        assert _infer(header, templates='x', constraintsfile='y').constraintsfile == 'y'
+
     # the HII-region line table was merged into the default one
     header = _header(EMLINES_FILE=str(original.with_name('emlines-hii.ecsv')))
     assert _infer(header, templates='x').emlinesfile == installed

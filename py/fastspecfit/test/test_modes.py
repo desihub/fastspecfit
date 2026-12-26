@@ -5,6 +5,7 @@ fastspecfit.test.test_modes
 Tests for the registry of fitting modes.
 
 """
+import numpy as np
 import pytest
 
 
@@ -109,6 +110,29 @@ def test_min_sigma():
             for column, sigma in min_sigma.items():
                 assert sigma > 0.
                 assert {column, f'{column}_IVAR'} <= set(columns), column
+
+
+def test_ivar_units():
+    """The units of every inverse variance are those of the measurement ** -2."""
+    import astropy.units as u
+    from types import SimpleNamespace
+    from fastspecfit.emlines import EmlineConstraints
+    from fastspecfit.io import get_output_dtype
+    from fastspecfit.linetable import LineTable
+
+    phot = SimpleNamespace(bands=['r'], synth_bands=['r'], absmag_bands=['sdss_r'], band_shift=[0.1])
+    constraints = EmlineConstraints()
+    linetable = constraints.select_lines(LineTable().table)
+    ncheck = 0
+    for specphot in (True, False):
+        dtype, units, _ = get_output_dtype('loa', phot, linetable, 5, specphot=specphot,
+                                           constraints=constraints, nsmoothknots=[3, 3, 3])
+        for name in dtype.names:
+            if 'IVAR' in name:
+                ivar, unit = [u.Unit(units.get(col, '')) for col in (name, name.replace('_IVAR', ''))]
+                assert np.isclose((ivar * unit**2).to(u.dimensionless_unscaled), 1., rtol=1e-6), name
+                ncheck += 1
+    assert ncheck > 100
 
 
 def test_companions():
