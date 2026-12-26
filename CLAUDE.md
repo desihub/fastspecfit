@@ -123,6 +123,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 - `emlines.ecsv` — table of all known emission lines (wavelengths, references, labels); shared by all the line lists
 - `emline-constraints.yaml` — default line list: a line is fit only if it is placed in this file. Also sets the role (narrow, broad, or broad_balmer) and priors of each line, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters
 - `emline-constraints-hii.yaml` — line list for HII-region fitting; select with `--constraintsfile`
+- `emline-constraints-v3.yaml` — line list of the catalogs from before version 4.0.0, for `fastqa` and `build_models`; do not use it for new fits
 - `legacysurvey-dr9.yaml` (default) / `legacysurvey-dr10.yaml` / `legacysurvey-dr11.yaml` — photometric filter/band configuration
 - `stacked-phot.yaml` — photometric configuration for stacked spectra
 - `desi_fiducial_cosmology.dat` — tabulated cosmology table

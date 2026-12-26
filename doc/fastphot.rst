@@ -146,13 +146,14 @@ Name                   Type        Units      Description
               SPECTYPE    str6                Redrock spectral classification type.
                SUBTYPE   str20                Redrock spectral subtype.
                   Z_RR float64                Redrock redshift.
+              ZWARN_RR    int8                Redrock zwarning bit.
              TSNR2_BGS float32                Template signal-to-noise ratio squared for BGS targets.
              TSNR2_LRG float32                Like TSNR2_BGS but for LRG targets.
              TSNR2_ELG float32                Like TSNR2_BGS but for ELG targets.
              TSNR2_QSO float32                Like TSNR2_BGS but for QSO targets.
              TSNR2_LYA float32                Like TSNR2_BGS but for LYA targets.
                PHOTSYS  bytes1                Photometric system (*N* or *S*).
-                 LS_ID   int64                Unique Legacy Surveys identification number. For DR11, this is LS_ID_DR11, which is encoded differently than in earlier releases.
+                 LS_ID   int64                Unique Legacy Surveys ID (for DR11, LS_ID_DR11, which is encoded differently).
            FIBERFLUX_G float32           nmgy Fiber *g*-band flux corrected for Galactic extinction.
            FIBERFLUX_R float32           nmgy Like FIBERFLUX_G but for the *r*-band.
            FIBERFLUX_Z float32           nmgy Like FIBERFLUX_G but for the *z*-band.
@@ -188,8 +189,8 @@ HDU02
 
 EXTNAME = SPECPHOT
 
-Table with spectrophotometric quantities. See [6]_ for how the inverse variances
-are estimated.
+Spectrophotometric measurements. See :ref:`Uncertainties<uncertainty notes>` for
+how the inverse variances are estimated.
 
 Required Header Keywords
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -226,7 +227,7 @@ Name                          Type         Units                         Descrip
                    EXPID [3]_        int32                               Exposure ID number.
                          SEED        int64                               Random seed used for Monte Carlo realizations.
                         COEFF   float32[5]  1e-17 erg / (Angstrom cm2 s) Stellar continuum coefficients.
-               CHI2_PHOT [7]_      float64                               Chi-squared of the stellar continuum fit to the broadband photometry.
+               CHI2_PHOT [6]_      float64                               Chi-squared of the stellar continuum fit to the broadband photometry.
                    NDATA_PHOT        int32                               Number of bandpasses used to compute CHI2_PHOT.
                    NFREE_CONT        int32                               Number of free parameters of the stellar continuum fit.
                         VDISP      float32                        km / s Stellar velocity dispersion.
@@ -236,23 +237,23 @@ Name                          Type         Units                         Descrip
                      AGE_IVAR      float32                      1 / Gyr2 Inverse variance of AGE.
                         ZZSUN      float32                               Logarithmic stellar metallicity relative to solar.
                    ZZSUN_IVAR      float32                               Inverse variance of ZZSUN.
-                     LOGMSTAR      float32                          Msun Logarithmic stellar mass (h=1.0, Chabrier+2003 initial mass function).
+                     LOGMSTAR      float32                          Msun Logarithmic stellar mass (h=1.0, Chabrier 2003 IMF).
                 LOGMSTAR_IVAR      float32                     1 / Msun2 Inverse variance of LOGMSTAR.
-                          SFR      float32                     Msun / yr Star formation rate averaged over the most recent 100 Myr (h=1.0, Chabrier+2003 initial mass function).
+                          SFR      float32                     Msun / yr Star formation rate averaged over the last 100 Myr (h=1.0, Chabrier 2003 IMF).
                      SFR_IVAR      float32                   yr2 / Msun2 Inverse variance of SFR.
-                 DN4000_MODEL      float32                               Narrow 4000-A break index measured from the best-fitting continuum model.
+                 DN4000_MODEL      float32                               Narrow 4000-A break index of the best-fitting continuum model.
             DN4000_MODEL_IVAR      float32                               Inverse variance of DN4000_MODEL.
-       FLUX_SYNTH_PHOTMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the best-fitting photometric continuum model.
+       FLUX_SYNTH_PHOTMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS system) synthesized from the best-fitting photometric model.
        FLUX_SYNTH_PHOTMODEL_R      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *r*-band.
        FLUX_SYNTH_PHOTMODEL_Z      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *z*-band.
       FLUX_SYNTH_PHOTMODEL_W1      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W1*-band.
       FLUX_SYNTH_PHOTMODEL_W2      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W2*-band.
       FLUX_SYNTH_PHOTMODEL_W3      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W3*-band.
       FLUX_SYNTH_PHOTMODEL_W4      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W4*-band.
-              ABSMAG00_U [4]_      float32                           mag Absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 assuming h=1.0.
-              ABSMAG00_IVAR_U      float32                      1 / mag2 Inverse variance corresponding to ABSMAG00_U.
-             ABSMAG00_SYNTH_U      float32                           mag Synthesized absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 assuming h=1.0.
-        ABSMAG00_SYNTH_IVAR_U      float32                      1 / mag2 Inverse variance corresponding to ABSMAG00_SYNTH_U.
+              ABSMAG00_U [4]_      float32                           mag Absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 (h=1.0).
+              ABSMAG00_IVAR_U      float32                      1 / mag2 Inverse variance of ABSMAG00_U.
+             ABSMAG00_SYNTH_U      float32                           mag Synthesized absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 (h=1.0).
+        ABSMAG00_SYNTH_IVAR_U      float32                      1 / mag2 Inverse variance of ABSMAG00_SYNTH_U.
               ABSMAG00_B [4]_      float32                           mag Like ABSMAG00_U but for Johnson/Cousins *B*-band.
               ABSMAG00_IVAR_B      float32                      1 / mag2 Like ABSMAG00_IVAR_U but for Johnson/Cousins *B*-band.
              ABSMAG00_SYNTH_B      float32                           mag Like ABSMAG00_SYNTH_U but for Johnson/Cousins *B*-band.
@@ -261,14 +262,14 @@ Name                          Type         Units                         Descrip
               ABSMAG00_IVAR_V      float32                      1 / mag2 Like ABSMAG00_IVAR_U but for Johnson/Cousins *V*-band.
              ABSMAG00_SYNTH_V      float32                           mag Like ABSMAG00_SYNTH_U but for Johnson/Cousins *V*-band.
         ABSMAG00_SYNTH_IVAR_V      float32                      1 / mag2 Like ABSMAG00_SYNTH_IVAR_U but for Johnson/Cousins *V*-band.
-      ABSMAG00_TWOMASS_J [4]_      float32                           mag Absolute magnitude in 2MASS *J*-band band-shifted to z=0.0 assuming h=1.0.
-      ABSMAG00_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse variance corresponding to ABSMAG00_TWOMASS_J.
-     ABSMAG00_SYNTH_TWOMASS_J      float32                           mag Synthesized absolute magnitude in 2MASS *J*-band band-shifted to z=0.0 assuming h=1.0.
-ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse variance corresponding to ABSMAG00_SYNTH_TWOMASS_J.
-         ABSMAG01_SDSS_U [4]_      float32                           mag Absolute magnitude in SDSS *u*-band band-shifted to z=0.1 assuming h=1.0.
-         ABSMAG01_IVAR_SDSS_U      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_SDSS_U.
-        ABSMAG01_SYNTH_SDSS_U      float32                           mag Synthesized absolute magnitude in SDSS *u*-band band-shifted to z=0.1 assuming h=1.0.
-   ABSMAG01_SYNTH_IVAR_SDSS_U      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_SYNTH_SDSS_U.
+      ABSMAG00_TWOMASS_J [4]_      float32                           mag Absolute magnitude in 2MASS *J*-band band-shifted to z=0.0 (h=1.0).
+      ABSMAG00_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse variance of ABSMAG00_TWOMASS_J.
+     ABSMAG00_SYNTH_TWOMASS_J      float32                           mag Synthesized absolute magnitude in 2MASS *J*-band band-shifted to z=0.0 (h=1.0).
+ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse variance of ABSMAG00_SYNTH_TWOMASS_J.
+         ABSMAG01_SDSS_U [4]_      float32                           mag Absolute magnitude in SDSS *u*-band band-shifted to z=0.1 (h=1.0).
+         ABSMAG01_IVAR_SDSS_U      float32                      1 / mag2 Inverse variance of ABSMAG01_SDSS_U.
+        ABSMAG01_SYNTH_SDSS_U      float32                           mag Synthesized absolute magnitude in SDSS *u*-band band-shifted to z=0.1 (h=1.0).
+   ABSMAG01_SYNTH_IVAR_SDSS_U      float32                      1 / mag2 Inverse variance of ABSMAG01_SYNTH_SDSS_U.
          ABSMAG01_SDSS_G [4]_      float32                           mag Like ABSMAG01_SDSS_U but for SDSS *g*-band.
          ABSMAG01_IVAR_SDSS_G      float32                      1 / mag2 Like ABSMAG01_IVAR_SDSS_U but for SDSS *g*-band.
         ABSMAG01_SYNTH_SDSS_G      float32                           mag Like ABSMAG01_SYNTH_SDSS_U but for SDSS *g*-band.
@@ -285,10 +286,10 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
          ABSMAG01_IVAR_SDSS_Z      float32                      1 / mag2 Like ABSMAG01_IVAR_SDSS_U but for SDSS *z*-band.
         ABSMAG01_SYNTH_SDSS_Z      float32                           mag Like ABSMAG01_SYNTH_SDSS_U but for SDSS *z*-band.
    ABSMAG01_SYNTH_IVAR_SDSS_Z      float32                      1 / mag2 Like ABSMAG01_SYNTH_IVAR_SDSS_U but for SDSS *z*-band.
-             ABSMAG01_W1 [4]_      float32                           mag Absolute magnitude in WISE *W1*-band band-shifted to z=0.1 assuming h=1.0.
-             ABSMAG01_IVAR_W1      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_W1.
-            ABSMAG01_SYNTH_W1      float32                           mag Synthesized absolute magnitude in WISE *W1*-band band-shifted to z=0.1 assuming h=1.0.
-       ABSMAG01_SYNTH_IVAR_W1      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_SYNTH_W1.
+             ABSMAG01_W1 [4]_      float32                           mag Absolute magnitude in WISE *W1*-band band-shifted to z=0.1 (h=1.0).
+             ABSMAG01_IVAR_W1      float32                      1 / mag2 Inverse variance of ABSMAG01_W1.
+            ABSMAG01_SYNTH_W1      float32                           mag Synthesized absolute magnitude in WISE *W1*-band band-shifted to z=0.1 (h=1.0).
+       ABSMAG01_SYNTH_IVAR_W1      float32                      1 / mag2 Inverse variance of ABSMAG01_SYNTH_W1.
                     KCORR00_U      float32                           mag K-correction used to derive ABSMAG00_U band-shifted to z=0.0.
                     KCORR00_B      float32                           mag Like KCORR00_U but for Johnson/Cousins *B*-band.
                     KCORR00_V      float32                           mag Like KCORR00_U but for Johnson/Cousins *V*-band.
@@ -309,90 +310,38 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
        KCORR01_OBSBAND_SDSS_I      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_I.
        KCORR01_OBSBAND_SDSS_Z      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_Z.
            KCORR01_OBSBAND_W1      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_W1.
-                  LOGLNU_1500      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 1500 A in the rest-frame.
-             LOGLNU_1500_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance in LOGLNU_1500.
-                  LOGLNU_2800      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 2800 A in the rest-frame.
-             LOGLNU_2800_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance in LOGLNU_2800.
-                    LOGL_1450      float32                     1e10 Lsun Integrated luminosity at 1450 A in the rest-frame.
-               LOGL_1450_IVAR      float32                 1e-20 / Lsun2 Inverse variance in LOGL_1450.
-                    LOGL_1700      float32                     1e10 Lsun Integrated luminosity at 1700 A in the rest-frame.
-               LOGL_1700_IVAR      float32                 1e-20 / Lsun2 Inverse variance in LOGL_1700.
-                    LOGL_3000      float32                     1e10 Lsun Integrated luminosity at 3000 A in the rest-frame.
-               LOGL_3000_IVAR      float32                 1e-20 / Lsun2 Inverse variance in LOGL_3000.
-                    LOGL_5100      float32                     1e10 Lsun Integrated luminosity at 5100 A in the rest-frame.
-               LOGL_5100_IVAR      float32                 1e-20 / Lsun2 Inverse variance in LOGL_5100.
-               FLYA_1215_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 1215.67 A in the rest-frame.
-          FLYA_1215_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FLYA_1215_CONT.
-               FOII_3727_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 3728.483 A in the rest-frame.
-          FOII_3727_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FOII_3727_CONT.
-                  FHBETA_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 4862.683 A in the rest-frame.
-             FHBETA_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FHBETA_CONT.
-              FOIII_5007_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 5008.239 A in the rest-frame.
-         FOIII_5007_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FOIII_5007_CONT.
-                 FHALPHA_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 6564.613 A in the rest-frame.
-            FHALPHA_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FHALPHA_CONT.
+                  LOGLNU_1500      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 1500 A in the rest frame.
+             LOGLNU_1500_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance of LOGLNU_1500.
+                  LOGLNU_2800      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 2800 A in the rest frame.
+             LOGLNU_2800_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance of LOGLNU_2800.
+                    LOGL_1450      float32                     1e10 Lsun Integrated luminosity at 1450 A in the rest frame.
+               LOGL_1450_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_1450.
+                    LOGL_1700      float32                     1e10 Lsun Integrated luminosity at 1700 A in the rest frame.
+               LOGL_1700_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_1700.
+                    LOGL_3000      float32                     1e10 Lsun Integrated luminosity at 3000 A in the rest frame.
+               LOGL_3000_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_3000.
+                    LOGL_5100      float32                     1e10 Lsun Integrated luminosity at 5100 A in the rest frame.
+               LOGL_5100_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_5100.
+               FLYA_1215_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 1215.67 A in the rest frame.
+          FLYA_1215_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FLYA_1215_CONT.
+               FOII_3727_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 3728.483 A in the rest frame.
+          FOII_3727_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FOII_3727_CONT.
+                  FHBETA_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 4862.71 A in the rest frame.
+             FHBETA_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FHBETA_CONT.
+              FOIII_5007_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 5008.239 A in the rest frame.
+         FOIII_5007_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FOIII_5007_CONT.
+                 FHALPHA_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 6564.6 A in the rest frame.
+            FHALPHA_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FHALPHA_CONT.
 ============================= ============ ============================= ============================================
 
-.. [1] Column only present when fitting healpix coadds.
+.. [1] Only for healpix coadds.
 
-.. [2] Column only present when fitting cumulative, per-night, or per-expopsure tile-based coadds.
+.. [2] Only for cumulative, per-night, and per-exposure tile-based coadds.
 
-.. [3] Column only present when fitting per-exposure tile-based coadds.
+.. [3] Only for per-exposure tile-based coadds.
 
-.. [4] Only observed photometry with a minimum signal-to-noise ratio of two is
-       used to compute K-corrections. Absolute magnitudes are estimated using
-       from the (S/N>2) observed-frame bandpass nearest in wavelength to the
-       desired band-shifted rest-frame bandpass. If no observed-frame photometry
-       is available, then the absolute magnitude is synthesized from the
-       best-fitting model and the corresponding inverse variance is set to zero.
+.. [4] See :ref:`Absolute Magnitudes and K-corrections<absmag notes>`.
 
-       ``KCORR*_OBSBAND_*`` records which bandpass was used, as an index into the
-       ``bands`` in the photometric parameter file (``FPHOTO_FILE`` in the
-       header), which are in the same order as the ``FLUX_SYNTH_PHOTMODEL_*``
-       columns: for DR9 photometry, 0-6 are *g*, *r*, *z*, *W1*, *W2*, *W3*, and
-       *W4*; for DR10 and DR11, 0-7 are *g*, *r*, *i*, *z*, *W1*, *W2*, *W3*, and
-       *W4*. It is -1 if the absolute magnitude was synthesized or if there is no
-       fit. The K-correction can change abruptly where the bandpass changes with
-       redshift (e.g., from *r* to *z* at z~0.4 for KCORR01_SDSS_R) because it
-       includes the observed color of the galaxy. If the nearest bandpasses have
-       low signal-to-noise ratios, a much more distant one can be used (e.g., *W3*
-       or *z* for ABSMAG01_W1), in which case the result depends strongly on the
-       model.
+.. [5] Only for Commissioning and Survey Validation targets.
 
-.. [5] Column only present in Commissioning and Survey Validation spectroscopic observations.
-
-.. [6] Monte Carlo uncertainties are based on half of the central 68% range
-       (16th to 84th percentile) of the realizations, which is insensitive to a
-       few outliers. The standard deviation is used instead if more than about
-       16% of the realizations are exactly at a bound, and always for TAUV, AGE, and
-       SFR, which can pile up near a lower limit. The exceptions are
-       the ``ABSMAG*_IVAR_*`` columns (other than ``ABSMAG*_SYNTH_IVAR_*``), which
-       are propagated from the measurement uncertainties. In catalogs generated
-       with ``FastSpecFit`` versions earlier than ``4.0.0``, all the Monte Carlo
-       uncertainties are based on the standard deviation.
-
-       An inverse variance of zero means that the quantity was not measured (or, for
-       ``ABSMAG*_IVAR_*``, that it was synthesized), or that its uncertainty could
-       not be determined, e.g., because the parameter was fixed or without Monte
-       Carlo realizations. When a fitted parameter is at a bound in every
-       realization, the scatter is not a useful uncertainty, so we adopt the
-       following minimum uncertainties (``fastspecfit.modes.MIN_SIGMA``); larger
-       values are not changed:
-
-       * TAUV: 0.01
-       * AGE: 0.01 Gyr (the youngest template spans 0-30 Myr)
-       * SFR: :math:`10^{-12}` / yr times the stellar mass
-       * DN4000_MODEL: 0.001
-
-       In earlier versions, these uncertainties can be arbitrarily small, and TAUV
-       is zero in some catalogs if its inverse variance is zero (see the known issues
-       of each VAC).
-
-.. [7] The statistics are zero if there is no fit. NFREE_CONT includes every
-       template, even those with a coefficient of zero, and tau(V) if it is
-       fitted, but not the velocity dispersion, which is fixed in the final fit.
-
-       These columns replace the RCHI2_PHOT column in catalogs generated with
-       ``FastSpecFit`` versions earlier than ``4.0.0``, which can be computed using
-       CHI2_PHOT / (NDATA_PHOT - NFREE_CONT), or CHI2_PHOT / NDATA_PHOT if there are
-       not more bandpasses than free parameters.
+.. [6] See :ref:`Fit Statistics<fit statistics notes>`.

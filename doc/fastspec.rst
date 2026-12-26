@@ -148,8 +148,8 @@ Name                   Type        Units      Description
   SV1_SCND_TARGET [5]_   int64                SV1 secondary targeting bit.
   SV2_SCND_TARGET [5]_   int64                SV2 secondary targeting bit.
   SV3_SCND_TARGET [5]_   int64                SV3 secondary targeting bit.
-                     Z float64                Redshift based on either Redrock or QuasarNet (for QSO targets only).
-                 ZWARN    int8                Redshift zwarning bit based on either Redrock or QuasarNet (for QSO targets only).
+                     Z float64                Redshift from Redrock or, for some QSO targets, QuasarNet.
+                 ZWARN    int8                Redshift warning bitmask from Redrock or, for some QSO targets, QuasarNet.
              DELTACHI2 float64                Redrock delta-chi-squared.
               SPECTYPE    str6                Redrock spectral classification type.
                SUBTYPE   str20                Redrock spectral subtype.
@@ -161,7 +161,7 @@ Name                   Type        Units      Description
              TSNR2_QSO float32                Like TSNR2_BGS but for QSO targets.
              TSNR2_LYA float32                Like TSNR2_BGS but for LYA targets.
                PHOTSYS    str1                Photometric system (*N* or *S*).
-                 LS_ID   int64                Unique Legacy Surveys identification number. For DR11, this is LS_ID_DR11, which is encoded differently than in earlier releases.
+                 LS_ID   int64                Unique Legacy Surveys ID (for DR11, LS_ID_DR11, which is encoded differently).
            FIBERFLUX_G float32           nmgy Fiber *g*-band flux corrected for Galactic extinction.
            FIBERFLUX_R float32           nmgy Like FIBERFLUX_G but for the *r*-band.
            FIBERFLUX_Z float32           nmgy Like FIBERFLUX_G but for the *z*-band.
@@ -197,8 +197,8 @@ HDU02
 
 EXTNAME = SPECPHOT
 
-Table with spectrophotometric quantities. See [8]_ for how the inverse variances
-are estimated.
+Spectrophotometric measurements. See :ref:`Uncertainties<uncertainty notes>` for
+how the inverse variances are estimated.
 
 Required Header Keywords
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -235,13 +235,13 @@ Name                          Type         Units                         Descrip
                    EXPID [3]_        int32                               Exposure ID number.
                          SEED        int64                               Random seed used for Monte Carlo realizations.
                         COEFF   float32[5]  1e-17 erg / (Angstrom cm2 s) Stellar continuum coefficients.
-                    CHI2 [9]_      float64                               Chi-squared of the full model (continuum plus emission lines).
+                    CHI2 [8]_      float64                               Chi-squared of the full model (continuum plus emission lines).
                     CHI2_LINE      float64                               Chi-squared of the emission-line model.
                    NDATA_LINE        int32                               Number of pixels used to compute CHI2 and CHI2_LINE.
                    NFREE_LINE        int32                               Number of free parameters of the emission-line model.
-               CHI2_CONT [9]_      float64                               Chi-squared of the stellar continuum fit to the spectroscopy and photometry.
+               CHI2_CONT [8]_      float64                               Chi-squared of the stellar continuum fit to the spectroscopy and photometry.
                    NDATA_CONT        int32                               Number of pixels and bandpasses used to compute CHI2_CONT.
-               CHI2_PHOT [9]_      float64                               Chi-squared of the stellar continuum fit to the broadband photometry.
+               CHI2_PHOT [8]_      float64                               Chi-squared of the stellar continuum fit to the broadband photometry.
                    NDATA_PHOT        int32                               Number of bandpasses used to compute CHI2_PHOT.
                    NFREE_CONT        int32                               Number of free parameters of the stellar continuum fit.
                         VDISP      float32                        km / s Stellar velocity dispersion.
@@ -252,32 +252,32 @@ Name                          Type         Units                         Descrip
                      AGE_IVAR      float32                      1 / Gyr2 Inverse variance of AGE.
                         ZZSUN      float32                               Logarithmic stellar metallicity relative to solar.
                    ZZSUN_IVAR      float32                               Inverse variance of ZZSUN.
-                     LOGMSTAR      float32                          Msun Logarithmic stellar mass (h=1.0, Chabrier+2003 initial mass function).
+                     LOGMSTAR      float32                          Msun Logarithmic stellar mass (h=1.0, Chabrier 2003 IMF).
                 LOGMSTAR_IVAR      float32                     1 / Msun2 Inverse variance of LOGMSTAR.
-                          SFR      float32                     Msun / yr Star formation rate averaged over the most recent 100 Myr (h=1.0, Chabrier+2003 initial mass function).
+                          SFR      float32                     Msun / yr Star formation rate averaged over the last 100 Myr (h=1.0, Chabrier 2003 IMF).
                      SFR_IVAR      float32                   yr2 / Msun2 Inverse variance of SFR.
-                       DN4000      float32                               Narrow 4000-A break index (from Balogh et al. 1999) measured from the emission-line subtracted spectrum.
-                   DN4000_OBS      float32                               Narrow 4000-A break index measured from the observed spectrum.
+                       DN4000      float32                               Narrow 4000-A break index (Balogh et al. 1999) of the emission-line subtracted spectrum.
+                   DN4000_OBS      float32                               Narrow 4000-A break index of the observed spectrum.
                   DN4000_IVAR      float32                               Inverse variance of DN4000_OBS and of DN4000.
-                 DN4000_MODEL      float32                               Narrow 4000-A break index measured from the best-fitting continuum model.
+                 DN4000_MODEL      float32                               Narrow 4000-A break index of the best-fitting continuum model.
             DN4000_MODEL_IVAR      float32                               Inverse variance of DN4000_MODEL.
-                 FLUX_SYNTH_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the observed spectrum (corrected for Galactic extinction), using the best-fitting model in masked pixels.
+                 FLUX_SYNTH_G      float32                          nmgy *g*-band flux (in the PHOTSYS system) synthesized from the observed spectrum, using the best-fitting model in masked pixels and corrected for Galactic extinction.
                  FLUX_SYNTH_R      float32                          nmgy Like FLUX_SYNTH_G but for the *r*-band.
                  FLUX_SYNTH_Z      float32                          nmgy Like FLUX_SYNTH_G but for the *z*-band.
-       FLUX_SYNTH_SPECMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the best-fitting spectroscopic model.
+       FLUX_SYNTH_SPECMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS system) synthesized from the best-fitting spectroscopic model.
        FLUX_SYNTH_SPECMODEL_R      float32                          nmgy Like FLUX_SYNTH_SPECMODEL_G but in the *r*-band.
        FLUX_SYNTH_SPECMODEL_Z      float32                          nmgy Like FLUX_SYNTH_SPECMODEL_G but in the *z*-band.
-       FLUX_SYNTH_PHOTMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS photometric system) synthesized from the best-fitting photometric continuum model.
+       FLUX_SYNTH_PHOTMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS system) synthesized from the best-fitting photometric model.
        FLUX_SYNTH_PHOTMODEL_R      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *r*-band.
        FLUX_SYNTH_PHOTMODEL_Z      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *z*-band.
       FLUX_SYNTH_PHOTMODEL_W1      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W1*-band.
       FLUX_SYNTH_PHOTMODEL_W2      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W2*-band.
       FLUX_SYNTH_PHOTMODEL_W3      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W3*-band.
       FLUX_SYNTH_PHOTMODEL_W4      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *W4*-band.
-              ABSMAG00_U [4]_      float32                           mag Absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 assuming h=1.0.
-              ABSMAG00_IVAR_U      float32                      1 / mag2 Inverse variance corresponding to ABSMAG00_U.
-             ABSMAG00_SYNTH_U      float32                           mag Synthesized absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 assuming h=1.0.
-        ABSMAG00_SYNTH_IVAR_U      float32                      1 / mag2 Inverse variance corresponding to ABSMAG00_SYNTH_U.
+              ABSMAG00_U [4]_      float32                           mag Absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 (h=1.0).
+              ABSMAG00_IVAR_U      float32                      1 / mag2 Inverse variance of ABSMAG00_U.
+             ABSMAG00_SYNTH_U      float32                           mag Synthesized absolute magnitude in Johnson/Cousins *U*-band band-shifted to z=0.0 (h=1.0).
+        ABSMAG00_SYNTH_IVAR_U      float32                      1 / mag2 Inverse variance of ABSMAG00_SYNTH_U.
               ABSMAG00_B [4]_      float32                           mag Like ABSMAG00_U but for Johnson/Cousins *B*-band.
               ABSMAG00_IVAR_B      float32                      1 / mag2 Like ABSMAG00_IVAR_U but for Johnson/Cousins *B*-band.
              ABSMAG00_SYNTH_B      float32                           mag Like ABSMAG00_SYNTH_U but for Johnson/Cousins *B*-band.
@@ -286,14 +286,14 @@ Name                          Type         Units                         Descrip
               ABSMAG00_IVAR_V      float32                      1 / mag2 Like ABSMAG00_IVAR_U but for Johnson/Cousins *V*-band.
              ABSMAG00_SYNTH_V      float32                           mag Like ABSMAG00_SYNTH_U but for Johnson/Cousins *V*-band.
         ABSMAG00_SYNTH_IVAR_V      float32                      1 / mag2 Like ABSMAG00_SYNTH_IVAR_U but for Johnson/Cousins *V*-band.
-      ABSMAG00_TWOMASS_J [4]_      float32                           mag Absolute magnitude in 2MASS *J*-band band-shifted to z=0.0 assuming h=1.0.
-      ABSMAG00_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse variance corresponding to ABSMAG00_TWOMASS_J.
-     ABSMAG00_SYNTH_TWOMASS_J      float32                           mag Synthesized absolute magnitude in 2MASS *J*-band band-shifted to z=0.0 assuming h=1.0.
-ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse variance corresponding to ABSMAG00_SYNTH_TWOMASS_J.
-         ABSMAG01_SDSS_U [4]_      float32                           mag Absolute magnitude in SDSS *u*-band band-shifted to z=0.1 assuming h=1.0.
-         ABSMAG01_IVAR_SDSS_U      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_SDSS_U.
-        ABSMAG01_SYNTH_SDSS_U      float32                           mag Synthesized absolute magnitude in SDSS *u*-band band-shifted to z=0.1 assuming h=1.0.
-   ABSMAG01_SYNTH_IVAR_SDSS_U      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_SYNTH_SDSS_U.
+      ABSMAG00_TWOMASS_J [4]_      float32                           mag Absolute magnitude in 2MASS *J*-band band-shifted to z=0.0 (h=1.0).
+      ABSMAG00_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse variance of ABSMAG00_TWOMASS_J.
+     ABSMAG00_SYNTH_TWOMASS_J      float32                           mag Synthesized absolute magnitude in 2MASS *J*-band band-shifted to z=0.0 (h=1.0).
+ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse variance of ABSMAG00_SYNTH_TWOMASS_J.
+         ABSMAG01_SDSS_U [4]_      float32                           mag Absolute magnitude in SDSS *u*-band band-shifted to z=0.1 (h=1.0).
+         ABSMAG01_IVAR_SDSS_U      float32                      1 / mag2 Inverse variance of ABSMAG01_SDSS_U.
+        ABSMAG01_SYNTH_SDSS_U      float32                           mag Synthesized absolute magnitude in SDSS *u*-band band-shifted to z=0.1 (h=1.0).
+   ABSMAG01_SYNTH_IVAR_SDSS_U      float32                      1 / mag2 Inverse variance of ABSMAG01_SYNTH_SDSS_U.
          ABSMAG01_SDSS_G [4]_      float32                           mag Like ABSMAG01_SDSS_U but for SDSS *g*-band.
          ABSMAG01_IVAR_SDSS_G      float32                      1 / mag2 Like ABSMAG01_IVAR_SDSS_U but for SDSS *g*-band.
         ABSMAG01_SYNTH_SDSS_G      float32                           mag Like ABSMAG01_SYNTH_SDSS_U but for SDSS *g*-band.
@@ -310,10 +310,10 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
          ABSMAG01_IVAR_SDSS_Z      float32                      1 / mag2 Like ABSMAG01_IVAR_SDSS_U but for SDSS *z*-band.
         ABSMAG01_SYNTH_SDSS_Z      float32                           mag Like ABSMAG01_SYNTH_SDSS_U but for SDSS *z*-band.
    ABSMAG01_SYNTH_IVAR_SDSS_Z      float32                      1 / mag2 Like ABSMAG01_SYNTH_IVAR_SDSS_U but for SDSS *z*-band.
-             ABSMAG01_W1 [4]_      float32                           mag Absolute magnitude in WISE *W1*-band band-shifted to z=0.1 assuming h=1.0.
-             ABSMAG01_IVAR_W1      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_W1.
-            ABSMAG01_SYNTH_W1      float32                           mag Synthesized absolute magnitude in WISE *W1*-band band-shifted to z=0.1 assuming h=1.0.
-       ABSMAG01_SYNTH_IVAR_W1      float32                      1 / mag2 Inverse variance corresponding to ABSMAG01_SYNTH_W1.
+             ABSMAG01_W1 [4]_      float32                           mag Absolute magnitude in WISE *W1*-band band-shifted to z=0.1 (h=1.0).
+             ABSMAG01_IVAR_W1      float32                      1 / mag2 Inverse variance of ABSMAG01_W1.
+            ABSMAG01_SYNTH_W1      float32                           mag Synthesized absolute magnitude in WISE *W1*-band band-shifted to z=0.1 (h=1.0).
+       ABSMAG01_SYNTH_IVAR_W1      float32                      1 / mag2 Inverse variance of ABSMAG01_SYNTH_W1.
                     KCORR00_U      float32                           mag K-correction used to derive ABSMAG00_U band-shifted to z=0.0.
                     KCORR00_B      float32                           mag Like KCORR00_U but for Johnson/Cousins *B*-band.
                     KCORR00_V      float32                           mag Like KCORR00_U but for Johnson/Cousins *V*-band.
@@ -334,28 +334,28 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
        KCORR01_OBSBAND_SDSS_I      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_I.
        KCORR01_OBSBAND_SDSS_Z      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_Z.
            KCORR01_OBSBAND_W1      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_W1.
-                  LOGLNU_1500      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 1500 A in the rest-frame.
-             LOGLNU_1500_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance in LOGLNU_1500.
-                  LOGLNU_2800      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 2800 A in the rest-frame.
-             LOGLNU_2800_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance in LOGLNU_2800.
-                    LOGL_1450      float32                     1e10 Lsun Integrated luminosity at 1450 A in the rest-frame.
-               LOGL_1450_IVAR      float32                 1e-20 / Lsun2 Inverse variance in LOGL_1450.
-                    LOGL_1700      float32                     1e10 Lsun Integrated luminosity at 1700 A in the rest-frame.
-               LOGL_1700_IVAR      float32                 1e-20 / Lsun2 Inverse variance in LOGL_1700.
-                    LOGL_3000      float32                     1e10 Lsun Integrated luminosity at 3000 A in the rest-frame.
-               LOGL_3000_IVAR      float32                 1e-20 / Lsun2 Inverse variance in LOGL_3000.
-                    LOGL_5100      float32                     1e10 Lsun Integrated luminosity at 5100 A in the rest-frame.
-               LOGL_5100_IVAR      float32                 1e-20 / Lsun2 Inverse variance in LOGL_5100.
-               FLYA_1215_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 1215.67 A in the rest-frame.
-          FLYA_1215_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FLYA_1215_CONT.
-               FOII_3727_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 3728.483 A in the rest-frame.
-          FOII_3727_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FOII_3727_CONT.
-                  FHBETA_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 4862.71 A in the rest-frame.
-             FHBETA_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FHBETA_CONT.
-              FOIII_5007_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 5008.239 A in the rest-frame.
-         FOIII_5007_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FOIII_5007_CONT.
-                 FHALPHA_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 6564.6 A in the rest-frame.
-            FHALPHA_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance in FHALPHA_CONT.
+                  LOGLNU_1500      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 1500 A in the rest frame.
+             LOGLNU_1500_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance of LOGLNU_1500.
+                  LOGLNU_2800      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 2800 A in the rest frame.
+             LOGLNU_2800_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance of LOGLNU_2800.
+                    LOGL_1450      float32                     1e10 Lsun Integrated luminosity at 1450 A in the rest frame.
+               LOGL_1450_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_1450.
+                    LOGL_1700      float32                     1e10 Lsun Integrated luminosity at 1700 A in the rest frame.
+               LOGL_1700_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_1700.
+                    LOGL_3000      float32                     1e10 Lsun Integrated luminosity at 3000 A in the rest frame.
+               LOGL_3000_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_3000.
+                    LOGL_5100      float32                     1e10 Lsun Integrated luminosity at 5100 A in the rest frame.
+               LOGL_5100_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_5100.
+               FLYA_1215_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 1215.67 A in the rest frame.
+          FLYA_1215_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FLYA_1215_CONT.
+               FOII_3727_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 3728.483 A in the rest frame.
+          FOII_3727_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FOII_3727_CONT.
+                  FHBETA_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 4862.71 A in the rest frame.
+             FHBETA_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FHBETA_CONT.
+              FOIII_5007_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 5008.239 A in the rest frame.
+         FOIII_5007_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FOIII_5007_CONT.
+                 FHALPHA_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 6564.6 A in the rest frame.
+            FHALPHA_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FHALPHA_CONT.
 ============================= ============ ============================= ============================================
 
 HDU03
@@ -363,7 +363,8 @@ HDU03
 
 EXTNAME = FASTSPEC
 
-Table with spectral fitting results. See [8]_ for how the inverse variances are
+Emission-line and other spectroscopic measurements. See
+:ref:`Uncertainties<uncertainty notes>` for how the inverse variances are
 estimated.
 
 Required Header Keywords
@@ -401,72 +402,80 @@ Name                        Type         Units                         Descripti
                  EXPID [3]_        int32                               Exposure ID number.
                       SNR_B      float32                               Median signal-to-noise ratio per pixel in the *b* camera.
                       SNR_R      float32                               Like SNR_B but in the *r* camera.
-                      SNR_Z      float32                               Like SNR_B but in *z* camera.
-         DELTA_SMOOTHCHI2_B      float32                               Chi-squared difference between a continuum model without and with the smooth continuum in the *b* camera, measured over the pixels used to fit the smooth continuum.
+                      SNR_Z      float32                               Like SNR_B but in the *z* camera.
+         DELTA_SMOOTHCHI2_B      float32                               Decrease in chi-squared from adding the smooth continuum in the *b* camera, over the pixels used to fit it.
          DELTA_SMOOTHCHI2_R      float32                               Like DELTA_SMOOTHCHI2_B but in the *r* camera.
          DELTA_SMOOTHCHI2_Z      float32                               Like DELTA_SMOOTHCHI2_B but in the *z* camera.
-         DELTA_SMOOTHNDOF_B        int32                               Number of free parameters (spline coefficients) of the smooth continuum in the *b* camera.
+         DELTA_SMOOTHNDOF_B        int32                               Number of free parameters of the smooth continuum in the *b* camera.
          DELTA_SMOOTHNDOF_R        int32                               Like DELTA_SMOOTHNDOF_B but in the *r* camera.
          DELTA_SMOOTHNDOF_Z        int32                               Like DELTA_SMOOTHNDOF_B but in the *z* camera.
-                SMOOTHRMS_B      float32                       percent Root-mean-square of the smooth continuum relative to the median stellar continuum model in the *b* camera.
+                SMOOTHRMS_B      float32                       percent RMS of the smooth continuum relative to the median stellar continuum in the *b* camera.
                 SMOOTHRMS_R      float32                       percent Like SMOOTHRMS_B but in the *r* camera.
                 SMOOTHRMS_Z      float32                       percent Like SMOOTHRMS_B but in the *z* camera.
-        SMOOTHKNOTS_B [10]_      float32                      Angstrom Observed-frame wavelengths of the knots of the smooth-continuum spline in the *b* camera, padded with zeros.
-        SMOOTHKNOTS_R [10]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *r* camera.
-        SMOOTHKNOTS_Z [10]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *z* camera.
-        SMOOTHCOEFF_B [10]_      float32  1e-17 erg / (Angstrom cm2 s) Coefficients of the smooth-continuum spline in the *b* camera, padded with zeros.
-        SMOOTHCOEFF_R [10]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *r* camera.
-        SMOOTHCOEFF_Z [10]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *z* camera.
+         SMOOTHKNOTS_B [9]_      float32                      Angstrom Observed-frame wavelengths of the smooth-continuum spline knots in the *b* camera, padded with zeros.
+         SMOOTHKNOTS_R [9]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *r* camera.
+         SMOOTHKNOTS_Z [9]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *z* camera.
+         SMOOTHCOEFF_B [9]_      float32  1e-17 erg / (Angstrom cm2 s) Coefficients of the smooth-continuum spline in the *b* camera, padded with zeros.
+         SMOOTHCOEFF_R [9]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *r* camera.
+         SMOOTHCOEFF_Z [9]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *z* camera.
                    APERCORR      float32                               Median aperture correction factor.
                  APERCORR_G      float32                               Aperture correction factor measured in the *g*-band.
                  APERCORR_R      float32                               Like APERCORR_G but measured in the *r*-band.
                  APERCORR_Z      float32                               Like APERCORR_G but measured in the *z*-band.
               INIT_SIGMA_UV      float32                        km / s Initial line width for the rest-frame UV emission lines.
-          INIT_SIGMA_NARROW      float32                        km / s Like INIT_SIGMA_UV but for the forbidden plus narrow Balmer emission lines.
-          INIT_SIGMA_BALMER      float32                        km / s Like INIT_SIGMA_UV but for broad Balmer emission lines.
+          INIT_SIGMA_NARROW      float32                        km / s Like INIT_SIGMA_UV but for the narrow (forbidden and Balmer) emission lines.
+          INIT_SIGMA_BALMER      float32                        km / s Like INIT_SIGMA_UV but for the broad Balmer emission lines.
              INIT_VSHIFT_UV      float32                        km / s Initial velocity shift for the UV emission lines.
-         INIT_VSHIFT_NARROW      float32                        km / s Like INIT_VSHIFT_UV but for narrow (forbidden and narrow Balmer) emission lines.
-         INIT_VSHIFT_BALMER      float32                        km / s Like INIT_VSHIFT_UV but for broad Balmer emission lines.
-          INIT_BALMER_BROAD         bool                               Boolean flag indicating whether a broad Balmer emission line was initially identified in the spectral range.
-             DELTA_LINECHI2      float32                               Chi-squared difference between an emission-line model without and with broad lines.
-             DELTA_LINENDOF        int32                               Difference in the degrees of freedom between an emission-line model without and with broad lines.
-             DELTA_KINECHI2      float32                               Chi-squared difference between the constrained and relaxed emission-line model.
-             DELTA_KINENDOF        int32                               Difference in the degrees of freedom between the constrained and relaxed emission-line model.
-         MGII_DOUBLET_RATIO      float32                               MgII 2796 / 2803 doublet line-ratio.
-    MGII_DOUBLET_RATIO_IVAR      float32                               Inverse variance in MGII_DOUBLET_RATIO.
-          OII_DOUBLET_RATIO      float32                               [OII] 3726 / 3729 doublet line-ratio.
-     OII_DOUBLET_RATIO_IVAR      float32                               Inverse variance in OII_DOUBLET_RATIO.
-         OIII_DOUBLET_RATIO      float32                               [OIII] 5007 / 4959 doublet line-ratio.
-    OIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance in OIII_DOUBLET_RATIO.
-          SII_DOUBLET_RATIO      float32                               [SII] 6731 / 6716 doublet line-ratio.
-     SII_DOUBLET_RATIO_IVAR      float32                               Inverse variance in SII_DOUBLET_RATIO.
-          NII_DOUBLET_RATIO      float32                               [NII] 6584 / 6548 doublet line-ratio.
-     NII_DOUBLET_RATIO_IVAR      float32                               Inverse variance in NII_DOUBLET_RATIO.
-       OIIRED_DOUBLET_RATIO      float32                               [OII] 7320 / 7330 doublet (actually a quadruplet) line-ratio.
-  OIIRED_DOUBLET_RATIO_IVAR      float32                               Inverse variance in OIIRED_DOUBLET_RATIO.
-     LINENAME_MODELAMP [6]_      float32  1e-17 erg / (Angstrom cm2 s) Model emission-line amplitude (before convolution with the resolution matrix).
-          LINENAME_AMP [6]_      float32  1e-17 erg / (Angstrom cm2 s) Emission line amplitude.
-     LINENAME_AMP_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance in LINENAME_AMP.
+         INIT_VSHIFT_NARROW      float32                        km / s Like INIT_VSHIFT_UV but for the narrow (forbidden and Balmer) emission lines.
+         INIT_VSHIFT_BALMER      float32                        km / s Like INIT_VSHIFT_UV but for the broad Balmer emission lines.
+          INIT_BALMER_BROAD         bool                               A broad Balmer line was initially identified in the spectral range.
+             DELTA_LINECHI2      float32                               Decrease in chi-squared from adding broad Balmer lines.
+             DELTA_LINENDOF        int32                               Number of additional free parameters with broad Balmer lines.
+             DELTA_KINECHI2      float32                               Decrease in chi-squared from relaxing the kinematic constraints.
+             DELTA_KINENDOF        int32                               Number of additional free parameters with relaxed kinematic constraints.
+   MGII_DOUBLET_RATIO [10]_      float32                               MgII 2796 / 2803 amplitude ratio.
+    MGII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of MGII_DOUBLET_RATIO.
+    NEV_DOUBLET_RATIO [10]_      float32                               [NeV] 3346 / 3426 amplitude ratio.
+     NEV_DOUBLET_RATIO_IVAR      float32                               Inverse variance of NEV_DOUBLET_RATIO.
+    OII_DOUBLET_RATIO [10]_      float32                               [OII] 3726 / 3729 amplitude ratio.
+     OII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OII_DOUBLET_RATIO.
+  NEIII_DOUBLET_RATIO [10]_      float32                               [NeIII] 3968 / 3869 amplitude ratio.
+   NEIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of NEIII_DOUBLET_RATIO.
+   OIII_DOUBLET_RATIO [10]_      float32                               [OIII] 4959 / 5007 amplitude ratio.
+    OIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OIII_DOUBLET_RATIO.
+     OI_DOUBLET_RATIO [10]_      float32                               [OI] 6364 / 6300 amplitude ratio.
+      OI_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OI_DOUBLET_RATIO.
+    NII_DOUBLET_RATIO [10]_      float32                               [NII] 6548 / 6584 amplitude ratio.
+     NII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of NII_DOUBLET_RATIO.
+    SII_DOUBLET_RATIO [10]_      float32                               [SII] 6731 / 6716 amplitude ratio.
+     SII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of SII_DOUBLET_RATIO.
+ OIIRED_DOUBLET_RATIO [10]_      float32                               [OII] 7330 / 7320 amplitude ratio.
+  OIIRED_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OIIRED_DOUBLET_RATIO.
+  ARIII_DOUBLET_RATIO [10]_      float32                               [ArIII] 7751 / 7135 amplitude ratio.
+   ARIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of ARIII_DOUBLET_RATIO.
+     LINENAME_MODELAMP [6]_      float32  1e-17 erg / (Angstrom cm2 s) Model emission-line amplitude, before convolution with the resolution matrix.
+          LINENAME_AMP [6]_      float32  1e-17 erg / (Angstrom cm2 s) Observed emission-line amplitude.
+     LINENAME_AMP_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance of LINENAME_AMP.
          LINENAME_FLUX [6]_      float32           1e-17 erg / (cm2 s) Gaussian-integrated emission-line flux.
-    LINENAME_FLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance in LINENAME_FLUX.
+    LINENAME_FLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance of LINENAME_FLUX.
       LINENAME_BOXFLUX [6]_      float32           1e-17 erg / (cm2 s) Boxcar-integrated emission-line flux.
- LINENAME_BOXFLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance in LINENAME_BOXFLUX.
+ LINENAME_BOXFLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance of LINENAME_BOXFLUX.
        LINENAME_VSHIFT [6]_      float32                        km / s Rest-frame velocity shift relative to Z.
-  LINENAME_VSHIFT_IVAR [6]_      float32                      s2 / km2 Inverse variance in LINENAME_VSHIFT.
-        LINENAME_SIGMA [6]_      float32                        km / s Gaussian emission-line width (before convolution with the resolution matrix).
-   LINENAME_SIGMA_IVAR [6]_      float32                      s2 / km2 Inverse variance in LINENAME_SIGMA.
+  LINENAME_VSHIFT_IVAR [6]_      float32                      s2 / km2 Inverse variance of LINENAME_VSHIFT.
+        LINENAME_SIGMA [6]_      float32                        km / s Gaussian emission-line width, before convolution with the resolution matrix.
+   LINENAME_SIGMA_IVAR [6]_      float32                      s2 / km2 Inverse variance of LINENAME_SIGMA.
          LINENAME_CONT [6]_      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at line center.
-    LINENAME_CONT_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance in LINENAME_CONT.
+    LINENAME_CONT_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance of LINENAME_CONT.
            LINENAME_EW [6]_      float32                      Angstrom Rest-frame emission-line equivalent width.
-      LINENAME_EW_IVAR [6]_      float32                 1 / Angstrom2 Inverse variance in LINENAME_EW.
-         LINENAME_CHI2 [6]_      float32                               Chi-squared of the line-fit.
+      LINENAME_EW_IVAR [6]_      float32                 1 / Angstrom2 Inverse variance of LINENAME_EW.
+         LINENAME_CHI2 [6]_      float32                               Chi-squared of the line fit.
          LINENAME_NPIX [6]_        int32                               Number of unmasked pixels attributed to the emission line.
-     LINENAME2_MOMENT1 [7]_      float32                      Angstrom First moment of the continuum-subtracted pixel values within +/- 5-sigma of the Gaussian line-center.
-LINENAME2_MOMENT1_IVAR [7]_      float32                 1 / Angstrom2 Inverse variance in LINENAME2_MOMENT1.
+     LINENAME2_MOMENT1 [7]_      float32                      Angstrom First moment of the continuum-subtracted flux within 5 sigma of the line center.
+LINENAME2_MOMENT1_IVAR [7]_      float32                 1 / Angstrom2 Inverse variance of LINENAME2_MOMENT1.
      LINENAME2_MOMENT2 [7]_      float32                     Angstrom2 Second moment of the flux relative to LINENAME2_MOMENT1.
-LINENAME2_MOMENT2_IVAR [7]_      float32                 1 / Angstrom4 Inverse variance in LINENAME2_MOMENT2.
+LINENAME2_MOMENT2_IVAR [7]_      float32                 1 / Angstrom4 Inverse variance of LINENAME2_MOMENT2.
      LINENAME2_MOMENT3 [7]_      float32                     Angstrom3 Third moment of the flux relative to LINENAME2_MOMENT1.
-LINENAME2_MOMENT3_IVAR [7]_      float32                 1 / Angstrom6 Inverse variance in LINENAME2_MOMENT3.
+LINENAME2_MOMENT3_IVAR [7]_      float32                 1 / Angstrom6 Inverse variance of LINENAME2_MOMENT3.
 =========================== ============ ============================= ============================================
 
 HDU04
@@ -491,7 +500,7 @@ Required Header Keywords
     .. rst-class:: keywords
 
     ======== ============================ ===== ==============================================
-    KEY      Example Value Type Comment
+    KEY      Example Value                Type  Comment
     ======== ============================ ===== ==============================================
     NAXIS1   7781                         int   number of pixels
     NAXIS2   3                            int   number of models
@@ -508,126 +517,203 @@ Required Header Keywords
     DATASUM  3074907107                   str   data unit checksum updated 2022-08-03T14:25:08
     ======== ============================ ===== ==============================================
 
-Data: FITS image [int32, 7781x3,338]
+Data: FITS image [float32, 7781x3x338]
 
-.. [1] Column only present when fitting healpix coadds.
+.. [1] Only for healpix coadds.
 
-.. [2] Column only present when fitting cumulative, per-night, or per-expopsure
-       tile-based coadds.
+.. [2] Only for cumulative, per-night, and per-exposure tile-based coadds.
 
-.. [3] Column only present when fitting per-exposure tile-based coadds.
+.. [3] Only for per-exposure tile-based coadds.
 
-.. [4] Only observed photometry with a minimum signal-to-noise ratio of two is
-       used to compute K-corrections. Absolute magnitudes are estimated using
-       from the (S/N>2) observed-frame bandpass nearest in wavelength to the
-       desired band-shifted rest-frame bandpass. If no observed-frame photometry
-       is available, then the absolute magnitude is synthesized from the
-       best-fitting model and the corresponding inverse variance is set to zero.
+.. [4] See :ref:`Absolute Magnitudes and K-corrections<absmag notes>`.
 
-       ``KCORR*_OBSBAND_*`` records which bandpass was used, as an index into the
-       ``bands`` in the photometric parameter file (``FPHOTO_FILE`` in the
-       header), which are in the same order as the ``FLUX_SYNTH_PHOTMODEL_*``
-       columns: for DR9 photometry, 0-6 are *g*, *r*, *z*, *W1*, *W2*, *W3*, and
-       *W4*; for DR10 and DR11, 0-7 are *g*, *r*, *i*, *z*, *W1*, *W2*, *W3*, and
-       *W4*. It is -1 if the absolute magnitude was synthesized or if there is no
-       fit. The K-correction can change abruptly where the bandpass changes with
-       redshift (e.g., from *r* to *z* at z~0.4 for KCORR01_SDSS_R) because it
-       includes the observed color of the galaxy. If the nearest bandpasses have
-       low signal-to-noise ratios, a much more distant one can be used (e.g., *W3*
-       or *z* for ABSMAG01_W1), in which case the result depends strongly on the
-       model.
+.. [5] Only for Commissioning and Survey Validation targets.
 
-.. [5] Column only present in Commissioning and Survey Validation spectroscopic
-       observations.
+.. [6] ``LINENAME`` is the name of each line, e.g., ``HALPHA_FLUX``; see
+       :ref:`Emission Lines<emission line notes>`.
 
-.. [6] `LINENAME` represents the following modeled emission lines: LYALPHA,
-       NV_1240, OI_1304, SILIV_1396, CIV_1549, HEII_1640, ALIII_1857, SILIII_1892,
-       CIII_1908, MGII_2796, MGII_2803, NEV_3346, NEV_3426, OII_3726, OII_3729,
-       NEIII_3869, H8, H8_BROAD, HEPSILON, HEPSILON_BROAD, HDELTA, HDELTA_BROAD,
-       HGAMMA, HGAMMA_BROAD, OIII_4363, HEI_4471, HEII_4686, HBETA, HBETA_BROAD,
-       OIII_4959, OIII_5007, NII_5755, HEI_5876, OI_6300, SIII_6312, NII_6548,
-       HALPHA, HALPHA_BROAD, NII_6584, SII_6716, SII_6731, ARIII_7135, OII_7320,
-       OII_7330, SIII_9069, and SIII_9532. Note that in catalogs generated with
-       ``FastSpecFit`` versions earlier than ``3.6.2``, H8 and H8_BROAD are
-       mislabeled as H6 and H6_BROAD, respectively. The observed-frame line
-       center is restwave*(1+Z)*(1+LINENAME_VSHIFT/c). In catalogs
-       generated with earlier versions of ``FastSpecFit`` (through ``3.7.0``),
-       the line center is restwave*(1+Z+LINENAME_VSHIFT/c), so the
-       rest-frame velocity shift is LINENAME_VSHIFT/(1+Z) (and the inverse
-       variance is LINENAME_VSHIFT_IVAR*(1+Z)^2).
-       Weak Gaussian priors keep the velocity shifts and widths of undetected
-       lines near their initial values, so these quantities (and their
-       inverse variances) are only meaningful for well-detected lines. The
-       widths of the priors are set in ``emline-constraints.yaml``.
-       Line amplitudes, fluxes, and equivalent widths can be negative, so those
-       of undetected lines scatter around zero and can be averaged without
-       bias; do not take their logarithm without a signal-to-noise ratio cut. A
-       significantly negative line usually indicates absorption or a problem
-       with the continuum model, and can also affect the fluxes of nearby,
-       blended lines (e.g., the broad UV lines of QSOs). The two lines of a
-       doublet with a fitted amplitude ratio (e.g., [OII] 3726,29) always have
-       the same sign. In catalogs generated with ``FastSpecFit`` versions
-       earlier than ``4.0.0``, the amplitudes cannot be negative, and the
-       uncertainties of faint lines are underestimated. To require non-negative
-       amplitudes, set ``allow_negative: false`` in the constraints file.
-       The n-sigma flux limit of an undetected line is
-       n/sqrt(LINENAME_FLUX_IVAR), which replaces the LINENAME_FLUX_LIMIT column
-       in catalogs generated with versions earlier than ``4.0.0``. These
-       uncertainties do not include systematic errors in the continuum model.
-       For a line which was not fitted (e.g., a broad Balmer line
-       in an object without broad lines), or to assume a different line width, use
-       ``fastspecfit.emlines.line_flux_error``.
+.. [7] ``LINENAME2`` is ``CIV_1549``, ``MGII_2800`` (using the mean wavelength of
+       the doublet), ``HBETA``, or ``OIII_5007``.
 
-.. [7] `LINENAME2` represents the following emission lines: CIV_1549, MGII_2800
-       (using the mean wavelength of the doublet), HBETA, and OIII_5007.
+.. [8] See :ref:`Fit Statistics<fit statistics notes>`.
 
-.. [8] Monte Carlo uncertainties are based on half of the central 68% range
-       (16th to 84th percentile) of the realizations, which is insensitive to a
-       few outliers. The standard deviation is used instead if more than about
-       16% of the realizations are exactly at a bound (e.g., a doublet ratio), and
-       always for TAUV, AGE, and SFR, which can pile up near a lower limit. The exceptions are DN4000_IVAR and
-       the ``ABSMAG*_IVAR_*`` columns (other than ``ABSMAG*_SYNTH_IVAR_*``), which
-       are propagated from the measurement uncertainties. In catalogs generated with ``FastSpecFit`` versions
-       earlier than ``4.0.0``, all the Monte Carlo uncertainties are based on the
-       standard deviation, and those of the equivalent widths and line moments can
-       be dominated by outliers.
+.. [9] The number of knots depends on ``SMKNOTS``, so catalogs with different knot
+       spacings cannot be merged. There are two more coefficients than knots, and
+       both are zero if the camera has no smooth continuum. See
+       :func:`fastspecfit.continuum.eval_smooth_continuum`.
 
-       An inverse variance of zero means that the quantity was not measured (or, for
-       ``ABSMAG*_IVAR_*``, that it was synthesized), or that its uncertainty could
-       not be determined, e.g., because the parameter was fixed or without Monte
-       Carlo realizations. When a fitted parameter is at a bound in every
-       realization, the scatter is not a useful uncertainty, so we adopt the
-       following minimum uncertainties (``fastspecfit.modes.MIN_SIGMA``); larger
-       values are not changed:
+.. [10] See :ref:`Doublet Ratios<doublet ratio notes>`.
 
-       * TAUV: 0.01
-       * AGE: 0.01 Gyr (the youngest template spans 0-30 Myr)
-       * SFR: :math:`10^{-12}` / yr times the stellar mass
-       * DN4000_MODEL: 0.001
+Notes
+=====
 
-       In earlier versions, these uncertainties can be arbitrarily small, and TAUV
-       is zero in some catalogs if its inverse variance is zero (see the known issues
-       of each VAC).
+.. _emission line notes:
 
-.. [9] The statistics are zero if there is no fit. NFREE_CONT includes every
-       template, even those with a coefficient of zero, and tau(V) if it is
-       fitted, but not the velocity dispersion, which is fixed in the final fit.
-       CHI2_CONT and CHI2_LINE are based on different pixels, so they should not be
-       compared with one another.
+Emission Lines
+--------------
 
-       These columns replace the reduced chi-squared columns in catalogs
-       generated with ``FastSpecFit`` versions earlier than ``4.0.0``, which can be
-       computed using:
+The default line list has 49 lines, including two blends (``SILIV_OIV_1399`` and
+``CIII_SILIII_1908``) which are each fitted as a single line:
 
-       * RCHI2 = CHI2 / NDATA_LINE
-       * RCHI2_LINE = CHI2_LINE / (NDATA_LINE - NFREE_LINE)
-       * RCHI2_CONT = CHI2_CONT / (NDATA_CONT - NFREE_CONT)
-       * RCHI2_PHOT = CHI2_PHOT / (NDATA_PHOT - NFREE_CONT)
+* **Broad UV lines:** LYALPHA, NV_1240, SILIV_OIV_1399, CIV_1549, HEII_1640,
+  ALIII_1857, CIII_SILIII_1908, MGII_2796, and MGII_2803.
+* **Narrow lines:** NEV_3346, NEV_3426, OII_3726, OII_3729, NEIII_3869, H8,
+  NEIII_3968, HEPSILON, HDELTA, HGAMMA, OIII_4363, HEI_4471, HEII_4686, HBETA,
+  OIII_4959, OIII_5007, NII_5755, HEI_5876, OI_6300, SIII_6312, OI_6364, NII_6548,
+  HALPHA, NII_6584, HEI_6678, SII_6716, SII_6731, HEI_7065, ARIII_7135, OII_7320,
+  OII_7330, ARIII_7751, SIII_9069, and SIII_9532.
+* **Broad Balmer lines:** H8_BROAD, HEPSILON_BROAD, HDELTA_BROAD, HGAMMA_BROAD,
+  HBETA_BROAD, and HALPHA_BROAD.
 
-       If there are not more data points than free parameters, RCHI2_CONT and
-       RCHI2_PHOT are instead divided by the number of data points.
+The lines and their constraints are set in ``emline-constraints.yaml``; use
+``--constraintsfile`` to choose a different list, such as the one for HII regions
+(``emline-constraints-hii.yaml``). If a list needs more columns than FITS allows
+(999), the weaker lines are written to a ``MORELINES`` extension, which
+``read_fastspecfit`` merges with ``FASTSPEC``.
 
-.. [10] The number of knots per camera depends on ``SMKNOTS``, so catalogs with
-        different knot spacings cannot be merged. There are two more coefficients
-        than knots, and both are zero if the camera has no smooth continuum. See
-        :func:`fastspecfit.continuum.eval_smooth_continuum`.
+**Line centers.** The observed-frame line center is
+``restwave * (1 + Z) * (1 + LINENAME_VSHIFT / c)``, where ``restwave`` is the
+vacuum wavelength in ``emlines.ecsv``.
+
+**Undetected lines.** Weak priors keep the velocity shifts and widths of undetected
+lines near typical values, so these columns (and their inverse variances) are only
+meaningful for well-detected lines. The ``n``-sigma upper limit on the flux is
+``n / sqrt(LINENAME_FLUX_IVAR)``, not including systematic errors in the continuum.
+For a line which was not fitted (e.g., a broad Balmer line in an object without
+broad lines), or to assume a different width, use
+:func:`fastspecfit.emlines.line_flux_error`.
+
+**Negative lines.** Amplitudes, fluxes, and equivalent widths can be negative, so
+the measurements of undetected lines scatter around zero and can be averaged
+without bias. Apply a signal-to-noise ratio cut before taking a logarithm. A
+significantly negative line usually indicates absorption or a problem with the
+continuum model, and can affect nearby blended lines (e.g., the broad UV lines of
+QSOs). To require non-negative amplitudes, set ``allow_negative: false`` in the
+constraints file.
+
+.. _doublet ratio notes:
+
+Doublet Ratios
+--------------
+
+The two lines of a doublet always have the same velocity shift and width. Their
+ratio is either fixed at its theoretical value or fitted within the given range:
+
+====================== =================== ===================
+Column                 Amplitude Ratio     Value
+====================== =================== ===================
+MGII_DOUBLET_RATIO     MgII 2796 / 2803    1.504 (fixed)
+NEV_DOUBLET_RATIO      [NeV] 3346 / 3426   0.379 (fixed)
+OII_DOUBLET_RATIO      [OII] 3726 / 3729   0-2 (fitted)
+NEIII_DOUBLET_RATIO    [NeIII] 3968 / 3869 0.296 (fixed)
+OIII_DOUBLET_RATIO     [OIII] 4959 / 5007  0.337 (fixed)
+OI_DOUBLET_RATIO       [OI] 6364 / 6300    0.316 (fixed)
+NII_DOUBLET_RATIO      [NII] 6548 / 6584   0.330 (fixed)
+SII_DOUBLET_RATIO      [SII] 6731 / 6716   0-2 (fitted)
+OIIRED_DOUBLET_RATIO   [OII] 7330 / 7320   0.816 (fixed)
+ARIII_DOUBLET_RATIO    [ArIII] 7751 / 7135 0.218 (fixed)
+====================== =================== ===================
+
+These are ratios of the model amplitudes. To get the flux ratio, multiply by the
+ratio of the wavelengths, in the same order. The inverse variance of a fixed ratio
+is zero. The HII-region list fits the MgII, [NII], [OIII], and [OII] 7320,30 ratios,
+using the same definitions.
+
+.. _absmag notes:
+
+Absolute Magnitudes and K-corrections
+-------------------------------------
+
+Each absolute magnitude is based on the observed bandpass which is nearest in
+wavelength to the band-shifted rest-frame bandpass, using only photometry with a
+signal-to-noise ratio of at least two. If there is none, the absolute magnitude is
+synthesized from the best-fitting model and its inverse variance is zero.
+
+``KCORR*_OBSBAND_*`` is the index of the observed bandpass, in the same order as the
+``FLUX_SYNTH_PHOTMODEL_*`` columns, or -1 if the absolute magnitude was synthesized
+or there is no fit:
+
+* DR9: 0-6 are *g*, *r*, *z*, *W1*, *W2*, *W3*, and *W4*.
+* DR10 and DR11: 0-7 are *g*, *r*, *i*, *z*, *W1*, *W2*, *W3*, and *W4*.
+
+Two effects to be aware of:
+
+* The K-correction includes the observed color of the galaxy, so it can change
+  abruptly at the redshift where the bandpass changes (e.g., from *r* to *z* at
+  z~0.4 for KCORR01_SDSS_R).
+* If the nearest bandpasses have low signal-to-noise ratios, a much more distant one
+  can be used (e.g., *W3* or *z* for ABSMAG01_W1), and the result depends strongly on
+  the model.
+
+.. _uncertainty notes:
+
+Uncertainties
+-------------
+
+Most uncertainties are half of the central 68% range (16th to 84th percentile) of
+the Monte Carlo realizations, which is insensitive to outliers. The exceptions are:
+
+* The standard deviation is used for TAUV, AGE, and SFR, which can pile up near a
+  lower limit, and for any parameter which is exactly at a bound in more than about
+  16% of the realizations.
+* DN4000_IVAR and ``ABSMAG*_IVAR_*`` (but not ``ABSMAG*_SYNTH_IVAR_*``) are
+  propagated from the measurement uncertainties.
+
+**An inverse variance of zero** means that the quantity was not measured, that its
+uncertainty could not be determined (e.g., it was fixed, or there were no Monte
+Carlo realizations), or, for ``ABSMAG*_IVAR_*``, that it was synthesized.
+
+**Minimum uncertainties** (``fastspecfit.modes.MIN_SIGMA``) are adopted for the
+following parameters, since the scatter is not useful if a parameter is at a bound
+in every realization:
+
+* TAUV: 0.01
+* AGE: 0.01 Gyr (the youngest template spans 0-30 Myr)
+* SFR: :math:`10^{-12}` / yr times the stellar mass
+* DN4000_MODEL: 0.001
+
+.. _fit statistics notes:
+
+Fit Statistics
+--------------
+
+The statistics are zero if there is no fit. NFREE_CONT includes every template, even
+those with a coefficient of zero, and TAUV if it is fitted, but not the velocity
+dispersion, which is fixed in the final fit. CHI2_CONT and CHI2_LINE are based on
+different pixels, so they should not be compared with one another.
+
+The reduced chi-squared values in earlier catalogs are:
+
+* RCHI2 = CHI2 / NDATA_LINE
+* RCHI2_LINE = CHI2_LINE / (NDATA_LINE - NFREE_LINE)
+* RCHI2_CONT = CHI2_CONT / (NDATA_CONT - NFREE_CONT)
+* RCHI2_PHOT = CHI2_PHOT / (NDATA_PHOT - NFREE_CONT)
+
+If there are not more data points than free parameters, RCHI2_CONT and RCHI2_PHOT are
+instead divided by the number of data points.
+
+Differences from Earlier Versions
+---------------------------------
+
+Before version 4.0.0:
+
+* The line list had OI_1304, SILIV_1396, SILIII_1892, and CIII_1908, and did not have
+  SILIV_OIV_1399, CIII_SILIII_1908, NEIII_3968, OI_6364, HEI_6678, HEI_7065, or
+  ARIII_7751. HEII_4686 was fitted as a broad line.
+* OIII_DOUBLET_RATIO, NII_DOUBLET_RATIO, and OIIRED_DOUBLET_RATIO were the inverse of
+  the current ratios (e.g., 5007 / 4959), and the MgII ratio was fitted.
+* Line amplitudes could not be negative, and the uncertainties of faint lines were
+  underestimated.
+* All the Monte Carlo uncertainties were based on the standard deviation, so those of
+  the equivalent widths and line moments can be dominated by outliers.
+* There were no minimum uncertainties, and in some catalogs TAUV is zero if its
+  inverse variance is zero (see the known issues of each VAC).
+* The ``LINENAME_FLUX_LIMIT`` columns had the flux limits, and the ``RCHI2*`` columns
+  the reduced chi-squared values.
+
+Through version 3.7.0, the observed-frame line center is
+``restwave * (1 + Z + LINENAME_VSHIFT / c)``, so the rest-frame velocity shift is
+``LINENAME_VSHIFT / (1 + Z)`` and its inverse variance is
+``LINENAME_VSHIFT_IVAR * (1 + Z)**2``.
+
+Before version 3.6.2, H8 and H8_BROAD are mislabeled as H6 and H6_BROAD.

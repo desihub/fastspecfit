@@ -20,3 +20,20 @@ section details.summary-required-header-keywords-table div.wy-table-responsive t
 section details.summary-required-header-keywords-table div.wy-table-responsive table.keywords tbody tr.row-odd td { background-color: rgb(232, 232, 252); }
 section section div.wy-table-responsive table.columns tbody tr.row-even td { background-color: rgb(223, 246, 226); }
 section section div.wy-table-responsive table.columns tbody tr.row-odd td { background-color: rgb(232, 252, 232); }
+/*
+ * Wrap long descriptions and units instead of scrolling (the theme never wraps
+ * table cells), and use a wider page if there are data model tables.
+ */
+.wy-nav-content:has(table.columns) { max-width: 1100px; }
+.rst-content .wy-table-responsive table.columns td:nth-child(3),
+.rst-content .wy-table-responsive table.columns td:last-child,
+.rst-content .wy-table-responsive table.keywords td:last-child { white-space: normal; }
+.rst-content .wy-table-responsive table.columns td:nth-child(3) { min-width: 9em; }
+.rst-content .wy-table-responsive table.columns td:last-child { min-width: 20em; }
+/*
+ * Footnotes: hide the list of back-references, which can be very long, and use
+ * the full width for the text.
+ */
+html.writer-html5 .rst-content aside.footnote { grid-template-columns: max-content 1fr; column-gap: 0.65rem; }
+html.writer-html5 .rst-content aside.footnote > span.backrefs { display: none; }
+html.writer-html5 .rst-content aside.footnote > :not(span) { grid-column: 2; }
