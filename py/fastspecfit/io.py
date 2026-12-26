@@ -2287,8 +2287,8 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
         spectra, and ``SPECPHOT`` includes a block of columns for each of its
         continuum components. Defaults to ``'fastspec'``.
     constraints : :class:`fastspecfit.emlines.EmlineConstraints` or None, optional
-        Emission-line constraints, used to define the amplitude-ratio
-        columns. Defaults to ``sc_data.constraints``.
+        Emission-line constraints, used to define the amplitude-ratio and
+        line-moment columns. Defaults to ``sc_data.constraints``.
     nsmoothknots : list of int or None, optional
         Maximum number of smooth-continuum knots in each camera (see
         :func:`fastspecfit.continuum.n_smooth_knots`). Required for the
@@ -2501,7 +2501,7 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
                 add_field(f'{line}_CHI2', dtype='f4')
                 add_field(f'{line}_NPIX', dtype=np.int32)
 
-            for line in ['CIV_1549', 'MGII_2800', 'HBETA', 'OIII_5007']:
+            for line in constraints.moments:
                 for n in range(1, 4):
                     # the first moment is a wavelength
                     add_field(f'{line}_MOMENT{n}', dtype='f4', unit=u.Angstrom**n,
