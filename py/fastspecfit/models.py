@@ -213,8 +213,8 @@ def _cached_tools(template_file, emlines_file, constraints_file, cosmology, omeg
 
     emfit = None
     if fit_lines:
-        linetable = LineTable(emlines_file).table
-        emfit = EMFitTools(linetable, EmlineConstraints(constraints_file, linetable))
+        constraints = EmlineConstraints(constraints_file)
+        emfit = EMFitTools(constraints.select_lines(LineTable(emlines_file).table), constraints)
 
     return {
         'templates': Templates(template_file=template_file),

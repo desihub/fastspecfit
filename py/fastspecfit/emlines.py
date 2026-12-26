@@ -36,11 +36,11 @@ def _getlist(d, key):
 
 
 class EmlineConstraints:
-    """Parsed and validated emission-line kinematic constraint file.
+    """Parsed and validated emission-line constraints file.
 
-    Reads the companion YAML constraint file, runs a startup consistency
-    check against ``line_table``, and exposes the constraint data for use
-    by :class:`EMFitTools`.
+    The file sets which emission lines are fit (see :meth:`select_lines`) and
+    how, for use by :class:`EMFitTools`. The rules it must follow are listed at
+    the top of ``data/emline-constraints.yaml``.
 
     Parameters
     ----------
@@ -48,10 +48,14 @@ class EmlineConstraints:
         Path to the YAML constraint file. Uses the bundled default when
         ``None``.
     line_table : :class:`astropy.table.Table` or None
-        Full emission-line table. When provided, a consistency check
-        verifies that every line appears exactly once in each profile.
+        Table of all the known emission lines (see
+        :class:`fastspecfit.linetable.LineTable`). When provided, check that
+        it has all the lines in the constraints file.
 
     """
+    # Types of lines: narrow, broad (UV/QSO), and broad Balmer.
+    ROLES = ('narrow', 'broad', 'broad_balmer')
+
     def __init__(self, constraints_file=None, line_table=None):
         import yaml
         from importlib import resources
@@ -82,11 +86,11 @@ class EmlineConstraints:
 
         # global placements (shared across all profiles)
         g = raw['global']
+        self.default_role            = g.get('default_role')
         self.default_prior           = self._parse_prior(g.get('default_prior'), 'global.default_prior')
         self.global_free_lines       = list(_getlist(g, 'free_lines'))
         self.global_kinematic_groups = list(_getlist(g, 'kinematic_groups'))
         self.global_default_bounds   = g['default_bounds']
-        self.global_default_initial  = g['default_initial']
 
         # named profiles + per-profile final_pass strategy
         self.profiles = raw['profiles']
@@ -168,8 +172,17 @@ class EmlineConstraints:
             for entry in _getlist(raw, 'moments')
         }
 
+        # {line: role}, for all the lines to fit
+        self.line_roles = self._check_placements()
+
         if line_table is not None:
-            self._check_consistency(line_table)
+            self._check_known_lines(line_table)
+
+
+    def _raise(self, errmsg):
+        errmsg = f'Constraints file {self.file}: {errmsg}'
+        log.critical(errmsg)
+        raise ValueError(errmsg)
 
 
     @staticmethod
@@ -220,14 +233,10 @@ class EmlineConstraints:
 
 
     def line_bounds(self, line_name):
-        """Return ``(sigma_min, sigma_max, vshift_max, sigma_init, vshift_init)`` in km/s.
+        """Return ``(sigma_min, sigma_max, vshift_max)`` in km/s.
 
-        Searches global groups, global free lines, then all profiles' kinematic
-        groups, and finally ``fixed_lines``. Kinematic groups across all profiles
-        are checked before ``fixed_lines`` because a line may be fixed in one
-        profile (e.g. ``narrow_only``) but carry real bounds in another
-        (e.g. ``narrow_broad``).  Returns all zeros only for lines that appear
-        exclusively in ``fixed_lines`` and nowhere else.
+        The bounds are the same in every profile which fits the line, i.e.,
+        except where it is in ``fixed_lines``.
 
         Raises
         ------
@@ -235,31 +244,10 @@ class EmlineConstraints:
             If the line is not found anywhere in the constraint file.
 
         """
-        for g in self.global_kinematic_groups:
-            if line_name == g['anchor'] or line_name in _getlist(g, 'members'):
-                return self._unpack_bounds(g)
-        if line_name in self.global_free_lines:
-            db, di = self.global_default_bounds, self.global_default_initial
-            return (db['sigma']['min'], db['sigma']['max'],
-                    db['vshift']['max'], di['sigma'], di['vshift'])
-        # Check kinematic groups across ALL profiles before fixed_lines.
-        for profile in self.profiles.values():
-            for g in _getlist(profile, 'kinematic_groups'):
-                if line_name == g['anchor'] or line_name in _getlist(g, 'members'):
-                    return self._unpack_bounds(g)
-        # Only return zeros if the line appears in no kinematic group at all.
-        for profile in self.profiles.values():
-            if line_name in _getlist(profile, 'fixed_lines'):
-                return (0., 0., 0., 0., 0.)
-        raise ValueError(
-            f"Line '{line_name}' not found in constraint file '{self.file}'")
-
-
-    @staticmethod
-    def _unpack_bounds(g):
-        sb, vb, ig = g['bounds']['sigma'], g['bounds']['vshift'], g['initial']
-        return (float(sb['min']), float(sb['max']), float(vb['max']),
-                float(ig['sigma']), float(ig['vshift']))
+        if line_name not in self._line_bounds:
+            raise ValueError(
+                f"Line '{line_name}' not found in constraint file '{self.file}'")
+        return self._line_bounds[line_name]
 
 
     def _check_doublet_kinematics(self):
@@ -305,36 +293,117 @@ class EmlineConstraints:
                     raise ValueError(errmsg)
 
 
-    def _check_consistency(self, line_table):
-        emline_names = set(line_table['name'])
-        for profile_name, profile in self.profiles.items():
-            placed = set(self.global_free_lines)
-            for g in self.global_kinematic_groups:
-                placed.add(g['anchor'])
-                placed.update(_getlist(g, 'members'))
-            for g in _getlist(profile, 'kinematic_groups'):
-                placed.add(g['anchor'])
-                placed.update(_getlist(g, 'members'))
-            placed.update(_getlist(profile, 'free_lines'))
-            placed.update(_getlist(profile, 'fixed_lines'))
-            missing = emline_names - placed
-            extra   = placed - emline_names
-            if missing:
-                raise ValueError(
-                    f"Constraint profile '{profile_name}' is missing "
-                    f"lines from emlines.ecsv: {sorted(missing)}")
-            if extra:
-                raise ValueError(
-                    f"Constraint profile '{profile_name}' references "
-                    f"lines not in emlines.ecsv: {sorted(extra)}")
+    def _check_placements(self):
+        """Check the placement of every line, and get their roles and bounds.
 
-        # Validate moment line names.
-        for label, lines in self.moments.items():
-            unknown = set(lines) - emline_names
+        Returns
+        -------
+        roles : dict
+            Role of every line to be fit.
+
+        Raises
+        ------
+        ValueError
+            If the file does not follow the rules listed at the top of it.
+
+        """
+        def _parse_bounds(bounds, context):
+            lo, hi = (float(bounds['sigma'][key]) for key in ('min', 'max'))
+            vlo, vhi = (float(bounds['vshift'][key]) for key in ('min', 'max'))
+            if not 0. <= lo < hi:
+                self._raise(f'the sigma bounds of {context} must satisfy 0 <= min < max.')
+            if not (vhi > 0. and vlo == -vhi):
+                self._raise(f'the vshift bounds of {context} must be symmetric about zero.')
+            return lo, hi, vhi
+
+        roles, self._line_bounds = {}, {}
+        placed = {}
+        for pname, profile in self.profiles.items():
+            fitted = [] # (line, role, bounds)
+            for prefix, groups in (('global', self.global_kinematic_groups),
+                                   (pname, _getlist(profile, 'kinematic_groups'))):
+                for g in groups:
+                    gname = f'{prefix}.{g["name"]}'
+                    context = f"kinematic group '{gname}'"
+                    if g.get('role') not in self.ROLES:
+                        self._raise(f'{context} must have a role ({", ".join(self.ROLES)}), not '
+                                    f'{g.get("role")}; files from before version 4.0.0 need to be updated.')
+                    bounds = _parse_bounds(g['bounds'], context)
+                    fitted += [(line, g['role'], bounds) for line in [g['anchor']] + _getlist(g, 'members')]
+
+            free_lines = self.global_free_lines + _getlist(profile, 'free_lines')
+            if free_lines:
+                if self.default_role not in self.ROLES:
+                    self._raise(f'global.default_role must be one of {", ".join(self.ROLES)}, not '
+                                f'{self.default_role}; files from before version 4.0.0 need to be updated.')
+                bounds = _parse_bounds(self.global_default_bounds, 'global.default_bounds')
+                fitted += [(line, self.default_role, bounds) for line in free_lines]
+
+            lines = [line for line, _, _ in fitted] + _getlist(profile, 'fixed_lines')
+            duplicates = sorted({line for line in lines if lines.count(line) > 1})
+            if duplicates:
+                self._raise(f"profile '{pname}' has lines which are placed more than once: {duplicates}")
+            placed[pname] = set(lines)
+
+            for line, role, bounds in fitted:
+                if (roles.setdefault(line, role) != role or
+                        self._line_bounds.setdefault(line, bounds) != bounds):
+                    self._raise(f"line '{line}' must have the same role and bounds in every profile.")
+
+        everything = set().union(*placed.values())
+        for pname, lines in placed.items():
+            if lines != everything:
+                self._raise(f"profile '{pname}' is missing lines which are in the other profiles: "
+                            f'{sorted(everything - lines)}')
+        if everything - set(roles):
+            self._raise(f'lines which are not fit in any profile: {sorted(everything - set(roles))}')
+
+        for context, lines in (
+                [(f"amplitude constraint '{entry.get('param_name')}'", [entry['line'], entry['ref']])
+                 for entry in self.amplitude_fixed + self.doublet_ratios] +
+                [(f"moment group '{label}'", lines) for label, lines in self.moments.items()]):
+            unknown = sorted(set(lines) - everything)
             if unknown:
-                raise ValueError(
-                    f"Moment group '{label}' references lines not in "
-                    f"emlines.ecsv: {sorted(unknown)}")
+                self._raise(f'{context} references lines which are not fit: {unknown}')
+
+        return roles
+
+
+    def _check_known_lines(self, line_table):
+        unknown = sorted(set(self.line_roles) - set(line_table['name']))
+        if unknown:
+            self._raise(f'references lines which are not in the emission-line table: {unknown}')
+
+
+    def select_lines(self, line_table):
+        """Return the table of the emission lines to fit.
+
+        Parameters
+        ----------
+        line_table : :class:`astropy.table.Table`
+            Table of all the known emission lines; see
+            :class:`fastspecfit.linetable.LineTable`.
+
+        Returns
+        -------
+        line_table : :class:`astropy.table.Table`
+            Subset of the input table, with two additional columns: ``role``
+            (one of :attr:`ROLES`) and ``nicename``, the title of the panel of
+            the QA figure which shows the line.
+
+        """
+        self._check_known_lines(line_table)
+        line_table = line_table[np.isin(line_table['name'], list(self.line_roles))]
+        line_table['role'] = [self.line_roles[name] for name in line_table['name']]
+
+        titles = {}
+        for plotgroup, label in line_table.iterrows('plotgroup', 'label'):
+            labels = titles.setdefault(plotgroup, [])
+            if label not in labels:
+                labels.append(label)
+        line_table['nicename'] = ['+'.join(titles[plotgroup]) for plotgroup in line_table['plotgroup']]
+
+        return line_table
 
 
 class EMFitTools(object):
@@ -347,7 +416,7 @@ class EMFitTools(object):
     Parameters
     ----------
     emline_table : :class:`astropy.table.Table`
-        Table of emission lines to fit.
+        Table of emission lines to fit; see :meth:`EmlineConstraints.select_lines`.
     constraints : :class:`EmlineConstraints`
         Parsed kinematic constraint file providing kinematic groups,
         amplitude constraints, doublet ratio bounds, and fitting strategy.
@@ -374,18 +443,12 @@ class EMFitTools(object):
         self.moment_lines = constraints.moments
 
         # Build some convenience (Boolean) arrays that we'll use in many places:
-        line_isbroad  = self.line_table['isbroad'].value
-        line_isbalmer = self.line_table['isbalmer'].value
+        line_role = self.line_table['role'].value
         line_isstrong = self.line_table['isstrong'].value
 
-        # broad UV/QSO lines but *not* broad Balmer or helium lines
-        self.isBroad = (line_isbroad & ~line_isbalmer)
-
-        # narrow lines (forbidden + Balmer + helium)
-        self.isNarrow = ~line_isbroad
-
-        # broad Balmer *and* helium lines
-        self.isBalmerBroad = (line_isbroad & line_isbalmer)
+        self.isBroad = (line_role == 'broad') # broad UV/QSO lines
+        self.isNarrow = (line_role == 'narrow')
+        self.isBalmerBroad = (line_role == 'broad_balmer')
 
         line_names = self.line_table['name'].value
 
@@ -649,28 +712,14 @@ class EMFitTools(object):
                               f'with factor {tiedfactor:.4f}', end='')
                         print(' and FIXED' if param_isfixed else '')
 
-        line_isbroad  = self.line_table['isbroad']
-        line_isbalmer = self.line_table['isbalmer']
-
-        print('---------------------')
-        print('UV/QSO (broad) lines:')
-        print('---------------------')
-        _print(line_isbroad & ~line_isbalmer)
-        print()
-        print('--------------------------')
-        print('Broad Balmer+helium lines:')
-        print('--------------------------')
-        _print(line_isbroad & line_isbalmer)
-        print()
-        print('---------------------------')
-        print('Narrow Balmer+helium lines:')
-        print('---------------------------')
-        _print(~line_isbroad & line_isbalmer)
-        print()
-        print('----------------')
-        print('Forbidden lines:')
-        print('----------------')
-        _print(~line_isbroad & ~line_isbalmer)
+        for title, line_mask in (('UV/QSO (broad) lines:', self.isBroad),
+                                 ('Broad Balmer lines:', self.isBalmerBroad),
+                                 ('Narrow lines:', self.isNarrow)):
+            print('-' * len(title))
+            print(title)
+            print('-' * len(title))
+            _print(line_mask)
+            print()
 
 
     def _initial_guesses_and_bounds(self, linepix, coadd_flux, contpix=None,
@@ -692,8 +741,13 @@ class EMFitTools(object):
         maxamp = +1e5
         minamp = -maxamp if allow_negative else 0.
 
-        for iline, (line_name, line_isbalmer, line_isbroad, line_params) in \
-            enumerate(self.line_table.iterrows('name', 'isbalmer', 'isbroad', 'params')):
+        initial_kinematics = {
+            'narrow': (initial_linevshift_narrow, initial_linesigma_narrow),
+            'broad': (initial_linevshift_broad, initial_linesigma_broad),
+            'broad_balmer': (initial_linevshift_balmer_broad, initial_linesigma_balmer_broad),
+        }
+
+        for line_name, line_role, line_params in self.line_table.iterrows('name', 'role', 'params'):
 
             amp, vshift, sigma = line_params
 
@@ -701,29 +755,9 @@ class EMFitTools(object):
             initials[amp] = 1.
             bounds[amp] = (minamp, maxamp)
 
-            sigma_min, sigma_max, vshift_max, _, _ = \
-                self.constraints.line_bounds(line_name)
+            sigma_min, sigma_max, vshift_max = self.constraints.line_bounds(line_name)
 
-            # Lines in a profile's fixed_lines have all-zero bounds.
-            # Clamp their initials to zero so the bounds check passes.
-            if sigma_max == 0.:
-                initials[vshift] = 0.
-                initials[sigma]  = 0.
-                bounds[vshift]   = (0., 0.)
-                bounds[sigma]    = (0., 0.)
-                continue
-
-            if line_isbroad:
-                if line_isbalmer:  # broad He+Balmer lines
-                    initials[vshift] = initial_linevshift_balmer_broad
-                    initials[sigma]  = initial_linesigma_balmer_broad
-                else:              # broad UV/QSO lines (non-Balmer)
-                    initials[vshift] = initial_linevshift_broad
-                    initials[sigma]  = initial_linesigma_broad
-            else:                  # narrow He+Balmer lines and forbidden lines
-                initials[vshift] = initial_linevshift_narrow
-                initials[sigma]  = initial_linesigma_narrow
-
+            initials[vshift], initials[sigma] = initial_kinematics[line_role]
             bounds[vshift] = (-vshift_max, +vshift_max)
             bounds[sigma]  = (sigma_min, sigma_max)
 
@@ -1067,7 +1101,7 @@ class EMFitTools(object):
             return np.searchsorted(A, (v_lo, v_hi), side='right')
 
 
-        def preprocess_linesigma(linesigma, linezwave, isbroad, isbalmer):
+        def preprocess_linesigma(linesigma, linezwave, role):
             """Pre-process linesigma by using a default value when a line is
             dropped and computing the width (in Angstroms) used to compute
             various quantities like boxflux.
@@ -1077,7 +1111,7 @@ class EMFitTools(object):
             if linesigma == 0.:
                 limitsigma_narrow = limitsigma_narrow_default
                 limitsigma_broad = limitsigma_broad_default
-                if isbroad and isbalmer:
+                if role == 'broad_balmer':
                     linesigma = limitsigma_broad
                 else:
                     linesigma = limitsigma_narrow
@@ -1163,8 +1197,8 @@ class EMFitTools(object):
         narrow_stats, broad_stats, uv_stats = [], [], []
 
         # iterate on each line
-        for iline, (name, restwave, isbroad, isbalmer) in \
-            enumerate(self.line_table.iterrows('name', 'restwave', 'isbroad', 'isbalmer')):
+        for iline, (name, restwave, role) in \
+            enumerate(self.line_table.iterrows('name', 'restwave', 'role')):
 
             linename = name.upper()
             line_amp, line_vshift, line_sigma = self.line_table['params'][iline]
@@ -1181,7 +1215,7 @@ class EMFitTools(object):
                 linesigma0 = values[line_sigma] # original value [km/s]
 
                 linesigma, linesigma_ang, linesigma_ang_window = \
-                    preprocess_linesigma(linesigma0, linezwave, isbroad, isbalmer)
+                    preprocess_linesigma(linesigma0, linezwave, role)
 
                 line_s, line_e = get_boundaries(emlinewave_s,
                                                 linezwave - nsigma * linesigma_ang_window,
@@ -1286,7 +1320,7 @@ class EMFitTools(object):
                 elif np.abs(obsamps[line_amp]) > TINY:
                     linezwave = restwave * (1. + linez)
                     _, _, linesigma_ang_window = preprocess_linesigma(
-                        values[line_sigma], linezwave, isbroad, isbalmer)
+                        values[line_sigma], linezwave, role)
                     keep = get_profile_frac(linezwave, linesigma_ang_window) >= min_profile_frac
                 else:
                     keep = False
@@ -1373,13 +1407,7 @@ class EMFitTools(object):
                     # keep track of sigma and z but only using XX-sigma lines
                     linesnr = obsamps[line_amp] * np.sqrt(amp_ivar)
                     if linesnr > 1.5:
-                        if isbroad: # includes UV and broad Balmer lines
-                            if isbalmer:
-                                stats = broad_stats
-                            else:
-                                stats = uv_stats
-                        else:
-                            stats = narrow_stats
+                        stats = {'narrow': narrow_stats, 'broad': uv_stats, 'broad_balmer': broad_stats}[role]
                         stats.append((linesigma, linez))
 
             if results_monte is not None:
@@ -1414,7 +1442,7 @@ class EMFitTools(object):
             mline = self.line_table[moment_lines[0]] # take the zeroth line in the case of a doublet
 
             _, line_vshift, line_sigma = mline['params']
-            isbroad, isbalmer = mline['isbroad'], mline['isbalmer']
+            role = mline['role']
 
             def get_moments(values, emlineflux_s):
                 """Get first three (non-parametric) moments of the flux
@@ -1425,7 +1453,7 @@ class EMFitTools(object):
                 linesigma = values[line_sigma] # [km/s]
 
                 linesigma, _, linesigma_ang_window = preprocess_linesigma(
-                    linesigma, linezwave, isbroad, isbalmer)
+                    linesigma, linezwave, role)
 
                 ss, ee = get_boundaries(emlinewave_s,
                                         linezwave - moment_nsigma * linesigma_ang_window,
