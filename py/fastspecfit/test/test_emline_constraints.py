@@ -196,7 +196,7 @@ class TestConsistencyCheck:
         (lambda raw, group: group(raw, 'forbidden')['members'].remove('oi_6300'), 'missing lines'),
         (lambda raw, group: [raw['profiles'][p]['fixed_lines'].append('pa9') for p in raw['profiles']], 'not fit in any'),
         (lambda raw, group: raw['moments'][0]['lines'].append('pa9'), 'moment group'),
-        (lambda raw, group: raw['amplitude_constraints']['fixed'][0].update(ref='pa9'), 'amplitude constraint'),
+        (lambda raw, group: raw['amplitude_constraints']['fixed'][0].update(ref='pa9'), "amplitude constraint of 'nii_6548'"),
     ])
     def test_rules(self, ec, tmp_path, edit, match):
         """The rules listed at the top of the constraints file are enforced."""
@@ -209,6 +209,42 @@ class TestConsistencyCheck:
         bad.write_text(yaml.dump(raw))
         with pytest.raises(ValueError, match=match):
             EmlineConstraints(str(bad))
+
+    def test_broad_halpha_required(self, ec, tmp_path):
+        """A line list with broad lines must include broad H-alpha, but the
+        broad lines are optional."""
+        import yaml
+        from fastspecfit.emlines import EmlineConstraints
+        with open(ec.file) as fh:
+            raw = yaml.safe_load(fh)
+        custom = tmp_path / 'custom.yaml'
+
+        # another line becomes the anchor of the broad lines
+        raw['profiles']['narrow_only']['fixed_lines'].remove('halpha_broad')
+        group = self._group(raw, 'broad_balmer', 'narrow_broad')
+        assert group['anchor'] == 'halpha_broad'
+        group['members'].remove('hbeta_broad')
+        group['anchor'] = 'hbeta_broad'
+        raw['moments'] = []
+        custom.write_text(yaml.dump(raw))
+        with pytest.raises(ValueError, match=r"not fit: \['halpha_broad'\]"):
+            EmlineConstraints(str(custom))
+
+        raw['profiles']['narrow_only']['fixed_lines'] = []
+        raw['profiles']['narrow_broad']['kinematic_groups'].remove(group)
+        custom.write_text(yaml.dump(raw))
+        roles = EmlineConstraints(str(custom)).line_roles
+        assert 'halpha' in roles and 'broad_balmer' not in roles.values()
+
+    @pytest.mark.parametrize('constraints_file', [
+        'emline-constraints.yaml', 'emline-constraints-hii.yaml', 'emline-constraints-v3.yaml'])
+    def test_blends(self, constraints_file):
+        """A blend is never fit together with its individual lines."""
+        from importlib import resources
+        from fastspecfit.emlines import EmlineConstraints
+        lines = set(EmlineConstraints(str(resources.files('fastspecfit').joinpath(f'data/{constraints_file}'))).line_roles)
+        for blend, parts in {'siliv_oiv_1399': {'siliv_1396'}, 'ciii_siliii_1908': {'ciii_1908', 'siliii_1892'}}.items():
+            assert blend not in lines or not parts & lines
 
     def test_extra_yaml_line_raises(self, line_table, tmp_path):
         import yaml
@@ -390,6 +426,25 @@ class TestAmplitudeConstraints:
         assert abs(factors['oiii_4959'] - 1. / 2.9643) < 1e-3
         assert abs(factors['oii_7330']  - 1. / 1.225)  < 1e-3
         assert abs(factors['mgii_2796'] - 1.5 * 2803.53 / 2796.352) < 1e-3
+
+    def test_shared_ratios(self, ec):
+        """The default and HII-region lists have the same fixed ratios, and a
+        ratio which is only fixed in one of them has the same definition."""
+        from importlib import resources
+        from fastspecfit.emlines import EmlineConstraints
+        hii = EmlineConstraints(str(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml')))
+        fixed = {e['line']: (e['ref'], e['factor']) for e in hii.amplitude_fixed}
+        shared = [e for e in ec.amplitude_fixed if e['line'] in fixed]
+        assert {e['line'] for e in shared} >= {'nev_3346', 'neiii_3968', 'oi_6364', 'ariii_7751'}
+        for entry in shared:
+            assert fixed[entry['line']] == (entry['ref'], entry['factor'])
+
+        ratios = [{e['param_name'].upper(): (e['line'], e['ref']) for e in c.amplitude_fixed + c.doublet_ratios}
+                  for c in (ec, hii)]
+        common = set(ratios[0]) & set(ratios[1])
+        assert 'OIII_DOUBLET_RATIO' in common
+        for name in common:
+            assert ratios[0][name] == ratios[1][name], name
 
     def test_mgii_ratio_is_physical(self):
         """The ratio is fixed in the default list, but not for HII regions."""
