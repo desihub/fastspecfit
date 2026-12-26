@@ -23,7 +23,7 @@
 #       * patch - lines with the same letter share a continuum patch when building the line mask; must be in
 #         alphabetical order of wavelength (e.g., f, fa, g)
 #       * isstrong - line used to build the line mask
-#       * label - label in the QA figures; lines with the same plotgroup are shown together
+#       * label - label in the QA figures; lines with the same plotgroup are shown together, so keep the groups small
 #
 #     Wavelength references:
 #       * NIST - https://physics.nist.gov/PhysRefData/ASD/lines_form.html (observed or Ritz)
@@ -64,41 +64,41 @@ ciii_siliii_1908 CIII]   1908.73   VB01    f True  CIII]/SiIII]-$\lambda$1908   
       oii_3726 [OII]   3727.1    NIST    i True  [OII]-$\lambda\lambda$3726,29    oii_3726_29
       oii_3729 [OII]   3729.86   NIST    i True  [OII]-$\lambda\lambda$3726,29    oii_3726_29
            h13 HI      3735.43   NIST    i False H13--H16                         oii_3726_29
-           h12 HI      3751.216  NIST    j False H12                              neiii_3869_h8
-           h11 HI      3771.701  NIST    j False H11                              neiii_3869_h8
-           h10 HI      3798.978  NIST    j False H10                              neiii_3869_h8
-      hei_3820 HeI     3820.691  NIST    j False HeI-$\lambda$3820                neiii_3869_h8
-            h9 HI      3836.478  NIST    j False H9                               neiii_3869_h8
+           h12 HI      3751.216  NIST    j False H9--H12                          h9_h12_hei_3820
+           h11 HI      3771.701  NIST    j False H9--H12                          h9_h12_hei_3820
+           h10 HI      3798.978  NIST    j False H9--H12                          h9_h12_hei_3820
+      hei_3820 HeI     3820.691  NIST    j False HeI-$\lambda$3820                h9_h12_hei_3820
+            h9 HI      3836.478  NIST    j False H9--H12                          h9_h12_hei_3820
     neiii_3869 [NeIII] 3869.86   NIST    j False [NeIII]-$\lambda$3869            neiii_3869_h8
             h8 HI      3890.166  NIST    j False H8                               neiii_3869_h8
       h8_broad HI      3890.166  NIST    j False H8                               neiii_3869_h8
       hei_3965 HeI     3965.851  NIST    k False HeI-$\lambda$3965                hepsilon
     neiii_3968 [NeIII] 3968.593  NIST    k False [NeIII]-$\lambda$3968            hepsilon
-      hepsilon HI      3971.198  NIST    k False H$\epsilon$-$\lambda$3970        hepsilon
-hepsilon_broad HI      3971.198  NIST    k False H$\epsilon$-$\lambda$3970        hepsilon
-      hei_4026 HeI     4027.329  NIST    k False HeI-$\lambda$4026                hepsilon
-      sii_4069 [SII]   4069.75   NIST    l False [SII]-$\lambda\lambda$4069,76    hdelta
-      sii_4076 [SII]   4077.5    NIST    l False [SII]-$\lambda\lambda$4069,76    hdelta
-        hdelta HI      4102.892  NIST    l False H$\delta$-$\lambda$4101          hdelta
-  hdelta_broad HI      4102.892  NIST    l False H$\delta$-$\lambda$4101          hdelta
+      hepsilon HI      3971.198  NIST    k False H$\epsilon$                      hepsilon
+hepsilon_broad HI      3971.198  NIST    k False H$\epsilon$                      hepsilon
+      hei_4026 HeI     4027.329  NIST    k False HeI-$\lambda$4026                hei_4026_sii_4069_76
+      sii_4069 [SII]   4069.75   NIST    l False [SII]-$\lambda\lambda$4069,76    hei_4026_sii_4069_76
+      sii_4076 [SII]   4077.5    NIST    l False [SII]-$\lambda\lambda$4069,76    hei_4026_sii_4069_76
+        hdelta HI      4102.892  NIST    l False H$\delta$                        hdelta
+  hdelta_broad HI      4102.892  NIST    l False H$\delta$                        hdelta
      feii_4288 [FeII]  4288.599  NIST    m False [FeII]-$\lambda$4288             hgamma_oiii_4363
-        hgamma HI      4341.692  NIST    m True  H$\gamma$-$\lambda$4340          hgamma_oiii_4363
-  hgamma_broad HI      4341.692  NIST    m True  H$\gamma$-$\lambda$4340          hgamma_oiii_4363
+        hgamma HI      4341.692  NIST    m True  H$\gamma$                        hgamma_oiii_4363
+  hgamma_broad HI      4341.692  NIST    m True  H$\gamma$                        hgamma_oiii_4363
      feii_4360 [FeII]  4360.557  NIST    m False [FeII]-$\lambda$4360             hgamma_oiii_4363
      oiii_4363 [OIII]  4364.436  Chianti m False [OIII]-$\lambda$4363             hgamma_oiii_4363
       hei_4388 HeI     4389.162  NIST    n False HeI-$\lambda$4388                hei_4471
       hei_4471 HeI     4472.735  NIST    n False HeI-$\lambda$4471                hei_4471
     feiii_4658 [FeIII] 4659.4    NIST    o False [FeIII]-$\lambda$4658            heii_4686
      heii_4686 HeII    4687.02   VB01    o False HeII-$\lambda$4686               heii_4686
-    feiii_4702 [FeIII] 4702.873  NIST    o False [FeIII]-$\lambda$4702            heii_4686
-     ariv_4711 [ArIV]  4712.67   NIST    o False [ArIV]-$\lambda\lambda$4711,40   heii_4686
-      hei_4713 HeI     4714.4644 NIST    o False HeI-$\lambda$4713                heii_4686
-     ariv_4740 [ArIV]  4741.495  NIST    o False [ArIV]-$\lambda\lambda$4711,40   heii_4686
-    feiii_4755 [FeIII] 4756.08   NIST    o False [FeIII]-$\lambda$4755            heii_4686
-         hbeta HI      4862.71   NIST    p True  H$\beta$-$\lambda$4861           hbeta
-   hbeta_broad HI      4862.71   NIST    p True  H$\beta$-$\lambda$4861           hbeta
-    feiii_4881 [FeIII] 4882.4    NIST    p False [FeIII]-$\lambda$4881            hbeta
-      hei_4922 HeI     4923.304  NIST    p False HeI-$\lambda$4922                oiii_doublet
+    feiii_4702 [FeIII] 4702.873  NIST    o False [FeIII]-$\lambda$4702            ariv_4711
+     ariv_4711 [ArIV]  4712.67   NIST    o False [ArIV]-$\lambda$4711             ariv_4711
+      hei_4713 HeI     4714.4644 NIST    o False HeI-$\lambda$4713                ariv_4711
+     ariv_4740 [ArIV]  4741.495  NIST    o False [ArIV]-$\lambda$4740             ariv_4740
+    feiii_4755 [FeIII] 4756.08   NIST    o False [FeIII]-$\lambda$4755            ariv_4740
+         hbeta HI      4862.71   NIST    p True  H$\beta$                         hbeta
+   hbeta_broad HI      4862.71   NIST    p True  H$\beta$                         hbeta
+    feiii_4881 [FeIII] 4882.4    NIST    p False [FeIII]-$\lambda$4881            feiii_4881_hei_4922
+      hei_4922 HeI     4923.304  NIST    p False HeI-$\lambda$4922                feiii_4881_hei_4922
      oiii_4959 [OIII]  4960.295  Chianti p True  [OIII]-$\lambda\lambda$4959,5007 oiii_doublet
     feiii_4986 [FeIII] 4987.192  PyNeb   p False [FeIII]-$\lambda$4986            oiii_doublet
      oiii_5007 [OIII]  5008.24   Chianti p True  [OIII]-$\lambda\lambda$4959,5007 oiii_doublet
@@ -106,7 +106,7 @@ hepsilon_broad HI      3971.198  NIST    k False H$\epsilon$-$\lambda$3970      
     ariii_5192 [ArIII] 5193.27   NIST   pa False [ArIII]-$\lambda$5192            ni_5198_5200
        ni_5198 [NI]    5199.349  NIST   pa False [NI]-$\lambda\lambda$5198,5200   ni_5198_5200
        ni_5200 [NI]    5201.705  NIST   pa False [NI]-$\lambda\lambda$5198,5200   ni_5198_5200
-    feiii_5270 [FeIII] 5271.97   NIST   pa False [FeIII]-$\lambda$5270            ni_5198_5200
+    feiii_5270 [FeIII] 5271.97   NIST   pa False [FeIII]-$\lambda$5270            feiii_5270
     cliii_5517 [ClIII] 5519.242  NIST   pb False [ClIII]-$\lambda\lambda$5517,37  cliii_5517_37
     cliii_5537 [ClIII] 5539.411  NIST   pb False [ClIII]-$\lambda\lambda$5517,37  cliii_5517_37
       nii_5755 [NII]   5756.191  Chianti q False [NII]-$\lambda$5755              nii_5755
@@ -121,20 +121,20 @@ hepsilon_broad HI      3971.198  NIST    k False H$\epsilon$-$\lambda$3970      
       hei_6678 HeI     6679.995  NIST    t False HeI-$\lambda$6678                hei_6678
       sii_6716 [SII]   6718.294  NIST    u True  [SII]-$\lambda\lambda$6716,31    sii_6716_31
       sii_6731 [SII]   6732.674  NIST    u True  [SII]-$\lambda\lambda$6716,31    sii_6716_31
-      hei_7065 HeI     7067.138  NIST    v False HeI-$\lambda$7065                ariii_7135_oii_7320_30
-    ariii_7135 [ArIII] 7137.77   NIST    v False [ArIII]-$\lambda$7135            ariii_7135_oii_7320_30
-      hei_7281 HeI     7283.356  NIST    v False HeI-$\lambda$7281                ariii_7135_oii_7320_30
-      oii_7320 [OII]   7321.94   NIST    v False [OII]-$\lambda\lambda$7320,30    ariii_7135_oii_7320_30
-      oii_7330 [OII]   7332.21   NIST    v False [OII]-$\lambda\lambda$7320,30    ariii_7135_oii_7320_30
+      hei_7065 HeI     7067.138  NIST    v False HeI-$\lambda$7065                hei_7065_ariii_7135
+    ariii_7135 [ArIII] 7137.77   NIST    v False [ArIII]-$\lambda$7135            hei_7065_ariii_7135
+      hei_7281 HeI     7283.356  NIST    v False HeI-$\lambda$7281                hei_7281_oii_7320_30
+      oii_7320 [OII]   7321.94   NIST    v False [OII]-$\lambda\lambda$7320,30    hei_7281_oii_7320_30
+      oii_7330 [OII]   7332.21   NIST    v False [OII]-$\lambda\lambda$7320,30    hei_7281_oii_7320_30
     ariii_7751 [ArIII] 7753.24   NIST   va False [ArIII]-$\lambda$7751            ariii_7751
        oi_8446 OI      8448.68   NIST   vb False OI-$\lambda$8446                 oi_8446
-          pa15 HI      8547.731  Ritz    w False P8--P15                          paschen_series
-          pa14 HI      8600.752  NIST    w False P8--P15                          paschen_series
-          pa13 HI      8667.4    NIST    w False P8--P15                          paschen_series
-          pa12 HI      8752.876  Ritz    w False P8--P15                          paschen_series
-          pa11 HI      8865.216  Ritz    w False P8--P15                          paschen_series
-          pa10 HI      9017.384  Ritz    w False P8--P15                          paschen_series
+          pa15 HI      8547.731  Ritz    w False P11--P15                         p11_p15
+          pa14 HI      8600.752  NIST    w False P11--P15                         p11_p15
+          pa13 HI      8667.4    NIST    w False P11--P15                         p11_p15
+          pa12 HI      8752.876  Ritz    w False P11--P15                         p11_p15
+          pa11 HI      8865.216  Ritz    w False P11--P15                         p11_p15
+          pa10 HI      9017.384  Ritz    w False P10                              siii_9069
      siii_9069 [SIII]  9071.4    DR2     w False [SIII]-$\lambda$9069             siii_9069
-           pa9 HI      9231.546  Ritz    w False P8--P15                          paschen_series
+           pa9 HI      9231.546  Ritz    w False P9                               siii_9069
      siii_9532 [SIII]  9533.6    DR2     w False [SIII]-$\lambda$9532             siii_9532
-           pa8 HI      9548.588  Ritz    w False P8--P15                          paschen_series
+           pa8 HI      9548.588  Ritz    w False P8                               siii_9532

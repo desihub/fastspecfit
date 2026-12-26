@@ -178,6 +178,30 @@ class TestConsistencyCheck:
         assert titles['oiii_5007'] == r'[OIII]-$\lambda\lambda$4959,5007'
         assert titles['h8'] == titles['neiii_3869'] == r'[NeIII]-$\lambda$3869+H8'
 
+    def test_panel_titles(self):
+        """Each ion is listed once per QA panel, and the panels are small."""
+        from importlib import resources
+        from fastspecfit.emlines import EmlineConstraints
+        from fastspecfit.linetable import LineTable
+        hii = str(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml'))
+        table = EmlineConstraints(hii).select_lines(LineTable().table)
+        titles = dict(table.iterrows('name', 'nicename'))
+        assert titles['hei_4388'] == titles['hei_4471'] == r'HeI-$\lambda\lambda$4388,4471'
+        assert titles['hgamma'] == r'[FeII]-$\lambda\lambda$4288,4360+H$\gamma$+[OIII]-$\lambda$4363'
+        assert titles['h12'] == r'H9--H12+HeI-$\lambda$3820'
+        for title in set(table['nicename']):
+            assert len(set(table['restwave'][table['nicename'] == title])) <= 6
+
+    def test_spread_labels(self):
+        """Overlapping labels are separated; isolated ones do not move."""
+        from fastspecfit.qa import _spread_labels
+        pos = np.array([50., 10., 11., 10.5, 80.])
+        new = _spread_labels(pos, 2.)
+        assert np.all(np.argsort(new) == np.argsort(pos))
+        assert np.min(np.diff(np.sort(new))) >= 2. - 1e-9
+        assert new[0] == 50. and new[4] == 80.
+        assert np.isclose(np.mean(new[1:4]), 10.5)
+
     @staticmethod
     def _group(raw, name, profile='narrow_only'):
         group, = [g for g in raw['profiles'][profile]['kinematic_groups'] if g['name'] == name]

@@ -418,12 +418,24 @@ class EmlineConstraints:
         line_table = line_table[np.isin(line_table['name'], list(self.line_roles))]
         line_table['role'] = [self.line_roles[name] for name in line_table['name']]
 
+        # List each ion once per panel, e.g., HeI 4388,4471.
         titles = {}
         for plotgroup, label in line_table.iterrows('plotgroup', 'label'):
-            labels = titles.setdefault(plotgroup, [])
-            if label not in labels:
-                labels.append(label)
-        line_table['nicename'] = ['+'.join(titles[plotgroup]) for plotgroup in line_table['plotgroup']]
+            ion, _, wave = label.replace(r'\lambda\lambda', r'\lambda').partition(r'-$\lambda$')
+            waves = titles.setdefault(plotgroup, {}).setdefault(ion, [])
+            if wave and wave not in waves:
+                waves.append(wave)
+
+        def _title(ions):
+            labels = []
+            for ion, waves in ions.items():
+                wave = ','.join(waves)
+                if wave:
+                    ion += r'-$\lambda\lambda$' if ',' in wave else r'-$\lambda$'
+                labels.append(ion + wave)
+            return '+'.join(labels)
+
+        line_table['nicename'] = [_title(titles[plotgroup]) for plotgroup in line_table['plotgroup']]
 
         return line_table
 

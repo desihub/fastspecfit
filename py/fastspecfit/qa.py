@@ -450,7 +450,7 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg['vdisp'] = r'$\sigma_{{star}}={:.0f}\pm{:.0f}$ km/s'.format(
                 specphot['VDISP'], 1./np.sqrt(specphot['VDISP_IVAR']))
         else:
-            leg['vdisp'] = r'$\sigma_{{star}}={:g}$ km/s'.format(specphot['VDISP'])
+            leg['vdisp'] = r'$\sigma_{{star}}={:.0f}$ km/s'.format(specphot['VDISP'])
         leg['rchi2'] = r'$\chi^{2}_{\nu,\mathrm{specphot}}$='+'{:.2f}'.format(reduced_chi2(specphot))
         leg['rchi2_cont'] = r'$\chi^{2}_{\nu,\mathrm{cont}}$='+'{:.2f}'.format(reduced_chi2(specphot, 'CONT'))
 
@@ -938,7 +938,7 @@ def _fetch_cutout(metadata, outdir, pngfile, layer, pixscale, width_arcsec=30.):
     return img, wcs, width, height
 
 
-def _wrap_title(title, maxlen=25):
+def _wrap_title(title, maxlen=24):
     """Split the title of an emission-line panel into lines which fit."""
     lines, length = [''], 0
     labels = title.split('+')
@@ -953,6 +953,41 @@ def _wrap_title(title, maxlen=25):
         lines[-1] += label
         length += n
     return '\n'.join(lines)
+
+
+def _spread_labels(pos, minsep):
+    """Shift label positions, as little as possible, so they do not overlap.
+
+    Parameters
+    ----------
+    pos : array-like
+        Label positions.
+    minsep : :class:`float`
+        Minimum separation, in the units of ``pos``.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Shifted positions, in the order of ``pos``.
+
+    """
+    pos = np.asarray(pos, dtype=float)
+    order = np.argsort(pos, kind='stable')
+
+    # Merge overlapping labels into evenly spaced blocks, each centered on the
+    # mean position of its labels.
+    blocks = [] # [center, number of labels]
+    for x in pos[order]:
+        blocks.append([x, 1])
+        while len(blocks) > 1:
+            (x1, n1), (x2, n2) = blocks[-2:]
+            if x2 - x1 >= minsep * (n1 + n2) / 2:
+                break
+            blocks[-2:] = [[(n1 * x1 + n2 * x2) / (n1 + n2), n1 + n2]]
+
+    newpos = np.empty_like(pos)
+    newpos[order] = [x + (i - (n - 1) / 2) * minsep for x, n in blocks for i in range(n)]
+    return newpos
 
 
 def _setup_figure(fastphot, fitstack, wcs, nline=0):
@@ -1641,24 +1676,23 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             _linenames = np.hstack(_linenames)[srt]
 
             # Add the linenames to the spectrum plot.
+            speclabels = []
             for meanwave, linename, _linename in zip(meanwaves*(1+redshift), linenames, _linenames):
                 #print(meanwave, ymax_spec)
                 if meanwave > spec_wavelims[0] and meanwave < spec_wavelims[1]:
                     if '1640' in linename or 'AlIII' in linename:
                         # separate HeII 1640 from CIV 1549 and AlIII 1857 from CIII]/SiIII] 1908
                         for oneline in linetable[linetable['nicename'] == _linename]:
-                            thislinename = oneline['label'].replace('-$', ' $')
-                            if 'CIII]'  in thislinename:
-                                thislinename = thislinename+'\n'
-                            specax.text(oneline['restwave']*(1+redshift)/1e4, spec_ymax*0.97, thislinename,
-                                        ha='center', va='top', rotation=270, fontsize=12, alpha=0.5)
+                            speclabels.append((oneline['restwave']*(1+redshift), oneline['label'].replace('-$', ' $')))
                     else:
-                        if '4363' in linename:
-                            thislinename = linename+'\n'
-                        else:
-                            thislinename = linename
-                        specax.text(meanwave/1e4, spec_ymax*0.97, thislinename, ha='center', va='top',
-                                    rotation=270, fontsize=12, alpha=0.5)
+                        speclabels.append((meanwave, linename))
+
+            if speclabels:
+                labelwaves, labels = zip(*speclabels)
+                minsep = 0.014 * (spec_wavelims[1] - spec_wavelims[0]) # roughly the height of the text
+                for labelwave, label in zip(_spread_labels(labelwaves, minsep), labels):
+                    specax.text(labelwave/1e4, spec_ymax*0.97, label.replace('--', '\u2013'), ha='center',
+                                va='top', rotation=270, fontsize=12, alpha=0.5)
 
             removelabels = np.ones(nline, bool)
             line_ymin, line_ymax = np.zeros(nline)+1e6, np.zeros(nline)-1e6
@@ -1688,6 +1722,13 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
                 wmin = (minwave - deltawave) * (1+redshift) - 5 * sig * minwave * (1.+redshift) / C_LIGHT
                 wmax = (maxwave + deltawave) * (1+redshift) + 5 * sig * maxwave * (1.+redshift) / C_LIGHT
+
+                # Set the flux range using the pixels near these lines, not
+                # those of a stronger line at the edge of the panel.
+                ywmin = minwave * (1+redshift) * (1. - 3 * sig / C_LIGHT)
+                ywmax = maxwave * (1+redshift) * (1. + 3 * sig / C_LIGHT)
+
+                title = _wrap_title(linename.replace('--', '\u2013'), maxlen=20 if fitstack else 24) # narrower panels
 
                 # iterate over cameras
                 for icam in range(len(data['cameras'])): # iterate over cameras
@@ -1732,6 +1773,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         #xx.axhline(y=0, color='gray', ls='--')
 
                         # get the robust range
+                        yindx = indx[(emlinewave[indx] > ywmin) * (emlinewave[indx] < ywmax)]
+                        if len(yindx) > 1:
+                            indx = yindx
                         sigflux = np.std(emlineflux[indx])
                         filtflux = median_filter(emlineflux[indx], 3, mode='nearest')
 
@@ -1754,11 +1798,17 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         xx.set_xlim(wmin/1e4, wmax/1e4)
 
                     if icam == 0: # only label once
-                        xx.text(0.03, 0.94, _wrap_title(linename), ha='left', va='top',
+                        xx.text(0.03, 0.94, title, ha='left', va='top',
                                 transform=xx.transAxes, fontsize=11)
+                        # mark the position of each line
+                        for restwave in set(linetable['restwave'][linetable['nicename'] == _linename]):
+                            xx.axvline(restwave * (1+redshift) / 1e4, ymin=0.03, ymax=0.11, color='k', lw=1, alpha=0.7)
 
                     xx.tick_params(axis='x', labelsize=16)
                     xx.tick_params(axis='y', labelsize=16)
+
+                # make room for the title
+                line_ymax[iax] += 0.15 * title.count('\n') * (line_ymax[iax] - line_ymin[iax])
 
             for iax, xx in enumerate(ax):
                 if removelabels[iax]:
@@ -1869,13 +1919,14 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             fig.text(0.647, 0.925, '\n'.join(target), ha='left', va='bottom',
                      fontsize=fontsize2, linespacing=1.4)
 
-        # add some key results about the object at the bottom of the figure
-
+        # Add some key results about the object a fixed distance (in inches)
+        # below the spectrum; the figure height depends on the number of
+        # emission-line panels.
         if fitstack:
-            #toppos, startpos, deltapos = 0.21, 0.04, 0.13
-            toppos, leftpos, rightpos, adjust = 0.27, 0.05, 0.62, 0.01
+            offset, leftpos, rightpos, adjust = 1.51, 0.05, 0.62, 0.01
         else:
-            toppos, leftpos, rightpos, adjust = 0.21, 0.03, 0.62, 0.01
+            offset, leftpos, rightpos, adjust = 1.15, 0.03, 0.62, 0.01
+        toppos = specax.get_position().y0 - offset / fig.get_figheight()
 
         nbox = 2 + 1*bool(leg_narrow) + bool(leg_broad)
         boxpos = np.arange(nbox) * (rightpos - leftpos)/nbox + leftpos
