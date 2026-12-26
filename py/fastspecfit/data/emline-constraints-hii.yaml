@@ -24,6 +24,7 @@
 #   - Both lines of an amplitude constraint must be placed in this file, and in
 #     the same kinematic group.
 #   - bounds.sigma: 0 <= min < max; bounds.vshift: min = -max.
+#   - The center of a prior must be within the bounds.
 #   - Every kinematic group (global and profile-level) must contain a role and a
 #     final_pass block.
 #   - profiles.<name>.final_pass.adopt_if in {always, chi2_improves}, where
@@ -151,11 +152,13 @@ global:
 #                               narrow (NARROW_*), broad (UV_*), or broad_balmer (BROAD_*)
 #   anchor          [string]  : line name; its vshift and sigma are the free parameters
 #   bounds          [mapping] : hard optimizer bounds applied to the anchor's vshift/sigma
-#   prior           [mapping] : standard deviations [km/s] of Gaussian priors on vshift and
-#                               sigma, centered on their starting values, which keep the
+#   prior           [mapping] : Gaussian priors on vshift and sigma, which keep the
 #                               kinematics of undetected lines from wandering to their
-#                               bounds; optional, and null (or omitted) = no prior. Lines
-#                               freed in the final pass are centered on their group's fit.
+#                               bounds; optional, and null (or omitted) = no prior. Each
+#                               one is either a standard deviation [km/s], in which case
+#                               the prior is centered on the starting value, or
+#                               {center: X, width: Y} [km/s]. Lines freed in the final
+#                               pass are centered on their group's fit.
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
 #   final_pass      [mapping] : per-group relaxation policy (see below)
 #

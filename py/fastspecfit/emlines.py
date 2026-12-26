@@ -87,7 +87,8 @@ class EmlineConstraints:
         # global placements (shared across all profiles)
         g = raw['global']
         self.default_role            = g.get('default_role')
-        self.default_prior           = self._parse_prior(g.get('default_prior'), 'global.default_prior')
+        self.default_prior, self.default_prior_center = \
+            self._parse_prior(g.get('default_prior'), 'global.default_prior')
         self.global_free_lines       = list(_getlist(g, 'free_lines'))
         self.global_kinematic_groups = list(_getlist(g, 'kinematic_groups'))
         self.global_default_bounds   = g['default_bounds']
@@ -131,15 +132,18 @@ class EmlineConstraints:
                 'locked_members':   members & doublet_lines,
             }
 
-        # Priors on the kinematics, keyed by '' (for the free lines),
-        # 'global.<name>', or '<profile>.<name>'.
+        # Standard deviations and centers of the priors on the kinematics,
+        # keyed by '' (for the free lines), 'global.<name>', or
+        # '<profile>.<name>'.
         self.group_prior = {'': self.default_prior}
+        self.group_prior_center = {'': self.default_prior_center}
         for prefix, groups in ([('global', self.global_kinematic_groups)] +
                                [(pname, _getlist(profile, 'kinematic_groups'))
                                 for pname, profile in self.profiles.items()]):
             for g in groups:
                 gname = f'{prefix}.{g["name"]}'
-                self.group_prior[gname] = self._parse_prior(g.get('prior'), gname)
+                self.group_prior[gname], self.group_prior_center[gname] = \
+                    self._parse_prior(g.get('prior'), gname)
 
         # group_final_pass: keyed by 'global.<name>' or '<profile>.<name>'
         self.group_final_pass = {}
@@ -189,21 +193,28 @@ class EmlineConstraints:
     def _parse_prior(prior, context):
         """Parse an optional kinematic prior block.
 
-        Returns the standard deviations [km/s] of the Gaussian priors on the
-        velocity shift and line width, which are infinite (i.e., no prior) if
-        not specified.
+        Returns the standard deviations and the centers [km/s] of the Gaussian
+        priors on the velocity shift and line width. The standard deviations
+        are infinite (i.e., no prior) if not specified, and the centers are NaN
+        if the prior is centered on the starting value.
 
         """
         prior = prior or {}
-        unknown = set(prior) - {'vshift', 'sigma'}
-        widths = tuple(np.inf if prior.get(key) is None else float(prior[key])
-                       for key in ('vshift', 'sigma'))
-        if unknown or min(widths) <= 0.:
-            errmsg = (f"The prior of '{context}' must only contain positive (or null) "
-                      f"'vshift' and 'sigma' values, not {prior}.")
+        valid = set(prior) <= {'vshift', 'sigma'}
+        widths, centers = [], []
+        for key in ('vshift', 'sigma'):
+            val, center = prior.get(key), np.nan
+            if isinstance(val, dict):
+                valid &= set(val) == {'center', 'width'} and None not in val.values()
+                val, center = val.get('width'), val.get('center')
+            widths.append(np.inf if val is None else float(val))
+            centers.append(np.nan if center is None else float(center))
+        if not valid or min(widths) <= 0.:
+            errmsg = (f"The prior of '{context}' must only contain 'vshift' and 'sigma', each one "
+                      f"a positive width, null, or {{center, width}}, not {prior}.")
             log.critical(errmsg)
             raise ValueError(errmsg)
-        return widths
+        return tuple(widths), tuple(centers)
 
 
     def ratio_columns(self, line_table):
@@ -307,13 +318,16 @@ class EmlineConstraints:
             If the file does not follow the rules listed at the top of it.
 
         """
-        def _parse_bounds(bounds, context):
+        def _parse_bounds(bounds, prior_name, context):
             lo, hi = (float(bounds['sigma'][key]) for key in ('min', 'max'))
             vlo, vhi = (float(bounds['vshift'][key]) for key in ('min', 'max'))
             if not 0. <= lo < hi:
                 self._raise(f'the sigma bounds of {context} must satisfy 0 <= min < max.')
             if not (vhi > 0. and vlo == -vhi):
                 self._raise(f'the vshift bounds of {context} must be symmetric about zero.')
+            vcenter, center = self.group_prior_center[prior_name]
+            if abs(vcenter) > vhi or center < lo or center > hi: # False if NaN
+                self._raise(f'the center of the prior of {context} is outside its bounds.')
             return lo, hi, vhi
 
         roles, self._line_bounds = {}, {}
@@ -328,7 +342,7 @@ class EmlineConstraints:
                     if g.get('role') not in self.ROLES:
                         self._raise(f'{context} must have a role ({", ".join(self.ROLES)}), not '
                                     f'{g.get("role")}; files from before version 4.0.0 need to be updated.')
-                    bounds = _parse_bounds(g['bounds'], context)
+                    bounds = _parse_bounds(g['bounds'], gname, context)
                     fitted += [(line, g['role'], bounds) for line in [g['anchor']] + _getlist(g, 'members')]
 
             free_lines = self.global_free_lines + _getlist(profile, 'free_lines')
@@ -336,7 +350,7 @@ class EmlineConstraints:
                 if self.default_role not in self.ROLES:
                     self._raise(f'global.default_role must be one of {", ".join(self.ROLES)}, not '
                                 f'{self.default_role}; files from before version 4.0.0 need to be updated.')
-                bounds = _parse_bounds(self.global_default_bounds, 'global.default_bounds')
+                bounds = _parse_bounds(self.global_default_bounds, '', 'global.default_bounds')
                 fitted += [(line, self.default_role, bounds) for line in free_lines]
 
             lines = [line for line, _, _ in fitted] + _getlist(profile, 'fixed_lines')
@@ -612,7 +626,8 @@ class EMFitTools(object):
                 'tiedtoparam': tiedtoparam.copy(), # we reuse these later
                 'tiedfactor':  tiedfactor.copy(),
                 'group_name':  group_name,
-                'prior_sigma': self._prior_sigma(group_name),
+                'prior_sigma': self._prior_param(group_name, self.constraints.group_prior, np.inf),
+                'prior_center': self._prior_param(group_name, self.constraints.group_prior_center, np.nan),
             }, copy=False)
 
             return linemodel
@@ -677,16 +692,25 @@ class EMFitTools(object):
         return linemodel_broad, linemodel_nobroad
 
 
-    def _prior_sigma(self, group_name):
-        """Standard deviation of the prior on each parameter (infinite for amplitudes)."""
-        prior_sigma = np.full(len(self.param_table), np.inf)
+    def _prior_param(self, group_name, group_values, amp_value):
+        """Expand the ``(vshift, sigma)`` prior values of each kinematic group to
+        all the parameters, with a constant value for the amplitudes."""
+        values = np.full(len(self.param_table), amp_value)
         for iparam, (param_type, gname) in enumerate(zip(self.param_table['type'].value, group_name)):
-            vshift_prior, sigma_prior = self.constraints.group_prior[gname]
+            vshift, sigma = group_values[gname]
             if param_type == ParamType.VSHIFT:
-                prior_sigma[iparam] = vshift_prior
+                values[iparam] = vshift
             elif param_type == ParamType.SIGMA:
-                prior_sigma[iparam] = sigma_prior
-        return prior_sigma
+                values[iparam] = sigma
+        return values
+
+
+    @staticmethod
+    def get_prior_mean(linemodel, initials):
+        """Mean of the prior on each parameter, i.e., the center which is set in
+        the constraints file, if any, or otherwise its initial value."""
+        center = linemodel['prior_center'].value
+        return np.where(np.isfinite(center), center, initials)
 
 
     def summarize_linemodel(self, linemodel):
@@ -879,7 +903,7 @@ class EMFitTools(object):
         prior_mean : :class:`numpy.ndarray` or None, optional
             Mean of the Gaussian prior on each velocity shift and line width;
             the standard deviations are in the ``'prior_sigma'`` column of
-            ``linemodel``. Defaults to ``initials``.
+            ``linemodel``. Defaults to :meth:`get_prior_mean`.
         ftol : float, optional
             Stop when chi2 improves by less than this fraction.
         xtol : float, optional
@@ -925,7 +949,7 @@ class EMFitTools(object):
             return linemodel
         else:
             if prior_mean is None:
-                prior_mean = initials
+                prior_mean = self.get_prior_mean(linemodel, initials)
 
             solver = EMLine_Solver(obs_bin_centers, obs_bin_fluxes, obs_weights,
                                    redshift, line_wavelengths,
@@ -1898,7 +1922,7 @@ def linefit(EMFit, linemodel, initial_guesses, param_bounds,
     ----------
     prior_mean : :class:`numpy.ndarray` or None, optional
         Mean of the prior on the velocity shifts and line widths. Defaults to
-        ``initial_guesses``.
+        :meth:`EMFitTools.get_prior_mean`.
     ftol, xtol : float, optional
         Convergence criteria; see :meth:`EMFitTools.optimize`.
 
@@ -2114,9 +2138,9 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     # the adoption decision is a single global chi2 comparison.
     profile_name = 'narrow_broad' if adopt_broad else 'narrow_only'
 
-    # The prior on the kinematics is centered on the initial guesses, except for
-    # parameters which are only free in the final pass (see below).
-    prior_mean = initial_guesses.copy()
+    # Center of the prior on the kinematics, except for parameters which are only
+    # free in the final pass (see below).
+    prior_mean = EMFit.get_prior_mean(linemodel_pref, initial_guesses)
 
     fp = constraints.final_pass[profile_name]
     delta_kinechi2 = np.float32(0.) # initialize
