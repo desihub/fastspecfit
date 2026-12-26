@@ -21,6 +21,8 @@
 #     the global placements), and give each line the same role and bounds.
 #   - Every line must be in a kinematic group or in free_lines in at least one
 #     profile.
+#   - If any lines are in narrow_only.fixed_lines, then halpha and halpha_broad
+#     must be placed in this file, since they are used to test narrow_broad.
 #   - Both lines of an amplitude constraint must be placed in this file, and in
 #     the same kinematic group.
 #   - bounds.sigma: 0 <= min < max; bounds.vshift: min = -max.

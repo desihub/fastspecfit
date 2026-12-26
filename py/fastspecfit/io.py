@@ -1958,8 +1958,10 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
             from fastspecfit.linetable import LineTable
             linetable = LineTable(emlines_file=emlinesfile).table
 
-            weaklines = set(name.upper() for name, isstrong in
-                            zip(linetable['name'], linetable['isstrong']) if not isstrong)
+            # the table has all the known lines, not just the ones which are fit
+            weaklines = [name.upper() for name, isstrong in
+                         zip(linetable['name'], linetable['isstrong'])
+                         if not isstrong and f'{name.upper()}_AMP' in fastfit.colnames]
 
             morelines_cols = [f'{line}{suffix}' for line in weaklines
                               for suffix in LINE_COLUMN_SUFFIXES

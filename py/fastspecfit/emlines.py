@@ -270,7 +270,7 @@ class EmlineConstraints:
         (global or profile-specific), or both be listed in ``fixed_lines``.
         A partner placed in another group or in ``free_lines`` would receive
         an independent velocity and line width. Lines with no placement at
-        all are left to :meth:`_check_consistency`.
+        all are left to :meth:`_check_placements`.
 
         Raises
         ------
@@ -371,6 +371,13 @@ class EmlineConstraints:
                             f'{sorted(everything - lines)}')
         if everything - set(roles):
             self._raise(f'lines which are not fit in any profile: {sorted(everything - set(roles))}')
+
+        # test_broad_model compares the widths of narrow and broad H-alpha
+        if _getlist(self.profiles.get('narrow_only', {}), 'fixed_lines'):
+            missing = sorted({'halpha', 'halpha_broad'} - everything)
+            if missing:
+                self._raise("the lines which are only fit in 'narrow_broad' are tested using "
+                            f'halpha and halpha_broad, but these are not fit: {missing}')
 
         for context, lines in (
                 [(f"amplitude constraint '{entry.get('param_name')}'", [entry['line'], entry['ref']])

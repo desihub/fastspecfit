@@ -13,6 +13,8 @@
 # - {description: 'All the emission lines which fastspec can fit.
 #     Which of them are fit, and how, is set in the constraints file (e.g., emline-constraints.yaml).
 #     Wavelengths are in the vacuum, rest-frame Angstroms.
+#     The *_broad rows are broad components, not separate lines, so all their
+#     other columns must match those of the narrow line.
 #
 #     Columns:
 #       * source - reference for the wavelength (see below)
