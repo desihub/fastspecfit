@@ -32,7 +32,8 @@ from the same directory (CWD is checked first, then etc/ as a fallback).
 Step 2 — plan remaining work
 ----------------------------
 Query how many targets and healpix files are still unprocessed, and preview
-how they would be divided across N jobs:
+how they would be divided across N jobs (all the files of a pixel are in the
+same job):
 
   generate-fast-slurm \
       --specprod loa \
@@ -80,20 +81,22 @@ or let generate-fast-slurm submit immediately:
 
   generate-fast-slurm ... --submit
 
-Step 4a — review runtimes (optional)
-------------------------------------
-After jobs complete, parse the log files to review per-healpix timing
-statistics and check for unexpected failures:
+Step 4a — summarize the performance
+-----------------------------------
+After the jobs complete, use the log files to summarize the performance, and to
+find the files which did not finish:
 
-  parse-fast-logs $OUTDIR_DATA/loa
+  parse-fast-logs $OUTDIR_DATA/loa/healpix
 
-Use --pattern to restrict to a specific production or stage, e.g.:
+To include a table of the Slurm jobs and keep the summary with the catalogs:
 
-  parse-fast-logs $OUTDIR_DATA/loa --pattern "fastspec-loa-*.log"
+  parse-fast-logs $OUTDIR_DATA/loa/healpix \
+      --joblogs 'fastspec-loa-job*.log' \
+      --outfile loa-fastspec-results.txt
 
-The output reports per-file object counts and mean/median/P10/P90 timing for
-fitting, I/O, and per-object throughput.  These numbers are useful for
-diagnosing slow healpix pixels and refining node/time estimates for future runs.
+The summary has the versions and options, the timing of each step (for all the
+files, and by survey and program), the throughput and node-hours, the outcome of
+each job, and the slowest files. Add any notes by hand.
 
 Step 5 — merge output catalogs
 ------------------------------
@@ -111,9 +114,34 @@ Node / worker arithmetic (Perlmutter CPU, 128 physical cores per node)
   cpus-per-task        = mp * 2  (hyperthreading)
   Effective workers    = 128 * nodes  (all cores busy)
 
-Empirical throughput (loa v3.6.1 production run, --mp=16; see
-loa-3.6.1-benchmarks.txt for the full breakdown):
-  dark targets:   ~4 s/obj/core  (~15 obj/min/core)
-  bright targets: ~8 s/obj/core  (~7.5 obj/min/core)
-  Blended (all programs): ~6 s/obj/core (~10 obj/min/core); ~855
-  node-hours measured for the full 38.2M-object loa run.
+Empirical throughput (--mp=16, full node)
+-----------------------------------------
+  Fitting: ~1.7 s/obj/core for both dark and bright targets, measured with eight
+  loa files just before version 4.0.0. Version 3.6.1 took ~4 s (dark) and ~8 s
+  (bright).
+
+  Everything else: ~15-20 s per file, mostly to gather the metadata and read the
+  spectra, when most of the cores are idle.
+
+  All of loa (52,325 files, 38.2M objects) should take ~200 node-hours. This is a
+  projection; version 3.6.1 took 864.
+
+  To update these numbers after a production, use the throughput table from
+  parse-fast-logs, and change _SEC_PER_OBJ and _SEC_PER_FILE in
+  generate-fast-slurm.
+
+Walltime and memory
+-------------------
+  The estimated walltime has a 1.5x padding, is rounded up to 30 minutes, and
+  includes 15 minutes to start and plan the job. Use --time to override it.
+
+  Each file is fit in memory by one rank. The special survey has dark pixels with
+  up to 21,000 targets, and eight of them on one node ran out of memory in loa.
+  Fit this survey in a separate job, with fewer ranks per node:
+
+    generate-fast-slurm --specprod loa --survey special \
+        --nodes 8 --mp 64 --distribution cyclic
+
+  If the mean number of targets per file is less than --mp, each file is fit on
+  one core, so one large file can take much longer than the rest of the job. This
+  can happen with the backup and other programs.
