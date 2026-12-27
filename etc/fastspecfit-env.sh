@@ -14,12 +14,12 @@
 FASTSPECFIT_VERSION=${1:-"3.8.0"}
 
 DESIUTIL_VERSION=${DESIUTIL_VERSION:-"4.0.1"}
-DESISPEC_VERSION=${DESISPEC_VERSION:-"0.73.1"}
+DESISPEC_VERSION=${DESISPEC_VERSION:-"0.73.6"}
 DESITARGET_VERSION=${DESITARGET_VERSION:-"5.5.0"}
 SPECLITE_VERSION=${SPECLITE_VERSION:-"v1.0.0"}
 
 echo "Loading DESI software stack"
-source /dvs_ro/common/software/desi/desi_environment.sh 26.9
+source /dvs_ro/common/software/desi/desi_environment.sh 26.12
 module swap desiutil/${DESIUTIL_VERSION}
 module swap desispec/${DESISPEC_VERSION}
 module swap desitarget/${DESITARGET_VERSION}
