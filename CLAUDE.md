@@ -56,7 +56,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 - `fastqa` — generate QA figures from output catalogs
 - `mpi-fastspecfit` (bin script) — MPI parallel execution across many files
 - `generate-fast-slurm` (bin script) — generate load-balanced Slurm job scripts
-- `parse-fast-logs` (bin script) — parse log files and report timing statistics
+- `parse-fast-logs` (bin script) — summarize the performance of a production from its log files
 - `compare-fast-vacs` (bin script) — compare two FastSpecFit VACs
 - `profile-fastspec` (bin script) — profiling tool for fastspec performance
 - `build-mini-specprod` (bin script) — subset Redrock/coadd/afterburner/Tractor files for a sample of TARGETIDs into a mini `$DESI_ROOT`-like tree, for testing off-NERSC
@@ -130,6 +130,8 @@ This pattern avoids re-reading large files in multiprocessing workers.
 - `LAFcoeff.txt` / `DLAcoeff.txt` — IGM attenuation coefficients
 
 ### Performance-Critical Code
+
+Read FITS tables with `util.read_table`, not `fitsio.read(columns=...)` or `rows=...`, which is very slow on the NERSC compute nodes (except for tables which may not fit in memory).
 
 Numba `@jit` decorators are used heavily in `emline_fit/`, `continuum.py`, `vdisp.py`, `resolution.py`, `igm.py`, and `util.py`. Expect JIT compilation overhead on first call.
 

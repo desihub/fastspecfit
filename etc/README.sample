@@ -75,20 +75,22 @@ Step 4 — submit
 ---------------
   sbatch fastspec-loa-mysample.slurm
 
-Step 4a — review runtimes (optional)
-------------------------------------
-After jobs complete, parse the log files to review per-healpix timing
-statistics and check for unexpected failures:
+Step 4a — summarize the performance
+-----------------------------------
+After the jobs complete, use the log files to summarize the performance, and to
+find the files which did not finish:
 
-  parse-fast-logs $OUTDIR_DATA/loa
+  parse-fast-logs $OUTDIR_DATA/loa/healpix
 
-Use --pattern to restrict to a specific production or stage, e.g.:
+To include a table of the Slurm jobs and keep the summary with the catalogs:
 
-  parse-fast-logs $OUTDIR_DATA/loa --pattern "fastspec-loa-*.log"
+  parse-fast-logs $OUTDIR_DATA/loa/healpix \
+      --joblogs 'fastspec-loa-sample-*.log' \
+      --outfile loa-fastspec-results.txt
 
-The output reports per-file object counts and mean/median/P10/P90 timing for
-fitting, I/O, and per-object throughput.  These numbers are useful for
-diagnosing slow healpix pixels and refining node/time estimates for future runs.
+The summary has the versions and options, the timing of each step (for all the
+files, and by survey and program), the throughput and node-hours, the outcome of
+each job, and the slowest files. Add any notes by hand.
 
 Step 5 — merge output
 ---------------------
@@ -106,7 +108,11 @@ Node / worker arithmetic (Perlmutter CPU, 128 physical cores per node)
   cpus-per-task        = mp * 2  (hyperthreading)
   Effective workers    = 128 * nodes  (all cores busy)
 
-Empirical throughput (loa v3.6.1 production run, --mp=16; see
-loa-3.6.1-benchmarks.txt for the full breakdown):
-  dark targets:   ~4 s/obj/core  (~15 obj/min/core)
-  bright targets: ~8 s/obj/core  (~7.5 obj/min/core)
+Empirical throughput (--mp=16, full node)
+-----------------------------------------
+  Fitting: ~1.7 s/obj/core for both dark and bright targets, measured with eight
+  loa files just before version 4.0.0. Version 3.6.1 took ~4 s (dark) and ~8 s
+  (bright).
+
+  Everything else: ~15-20 s per file, mostly to gather the metadata and read the
+  spectra, when most of the cores are idle.

@@ -7,8 +7,10 @@ General utilities.
 """
 import re
 import datetime
+import fitsio
 import numpy as np
 from numba import jit
+from numpy.lib.recfunctions import repack_fields
 
 from fastspecfit.logger import log
 
@@ -26,6 +28,54 @@ SMOOTH_KNOT_SPACING = 800. # smooth-continuum spline knot spacing [Angstrom]
 TINY = np.nextafter(0, 1, dtype=np.float32)
 SQTINY = np.sqrt(TINY)
 F32MAX = np.finfo(np.float32).max
+
+
+def read_table(filename, ext=None, columns=None, rows=None, upper=False):
+    """Read a FITS binary table, in a way which is fast on the NERSC compute nodes.
+
+    This gives the same result as :func:`fitsio.read` with the same ``columns``
+    and ``rows``, but it reads the whole table and then selects from it in memory.
+    FITS tables are stored by row, so reading even one column goes through nearly
+    the whole table, but in 8 kB pieces. On the compute nodes, every piece is a
+    separate request to the file server, which can take seconds per file.
+
+    Use :func:`fitsio.read` for tables which may not fit in memory.
+
+    Parameters
+    ----------
+    filename : :class:`str`
+        Full path to the FITS file.
+    ext : :class:`str`, :class:`int`, or None, optional
+        Extension to read. Defaults to the first one with data.
+    columns : list of str or None, optional
+        Columns to return, in the order in which they are in the file.
+    rows : array-like or None, optional
+        Indices of the rows to return.
+    upper : :class:`bool`, optional
+        If ``True``, convert the column names to uppercase.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Structured array.
+
+    Raises
+    ------
+    ValueError
+        If any of ``columns`` are not in the table.
+
+    """
+    data = fitsio.read(filename, ext=ext, upper=upper)
+    if rows is not None:
+        data = data[rows]
+    if columns is not None:
+        columns = {col.upper(): col for col in columns} # ignore case, like fitsio
+        keep = [col for col in data.dtype.names if col.upper() in columns]
+        if len(keep) < len(columns):
+            missing = set(columns) - {col.upper() for col in keep}
+            raise ValueError(f"Missing column(s) {', '.join(sorted(missing))} in {filename}.")
+        data = repack_fields(data[keep])
+    return data
 
 
 def fsftime(operation, duration, context=None):

@@ -12,7 +12,7 @@ import fitsio
 from astropy.table import Table
 
 from fastspecfit.logger import log
-from fastspecfit.util import trapz, C_LIGHT, FLUXNORM
+from fastspecfit.util import trapz, read_table, C_LIGHT, FLUXNORM
 
 # Ported from desitarget.io (see https://github.com/desihub/desitarget/issues/893)
 # to avoid desitarget.io's module-level desimodel import.
@@ -1295,7 +1295,7 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         #----------------- ------------------ ------------------ ------ ------ -------
         #39628509856927757 35.333944142134406 31.496490061792002  80611    sv1  bright
 
-        _tractor = fitsio.read(tractorfile, columns=['OBJID', 'BRICK_PRIMARY'], upper=True)
+        _tractor = read_table(tractorfile, upper=True)
         #I = np.where(_tractor['BRICK_PRIMARY'] * np.isin(_tractor['OBJID'], input_cat['BRICK_OBJID']))[0]
         I = np.where(np.isin(_tractor['OBJID'], input_cat['BRICK_OBJID'][idr9]))[0]
 
@@ -1305,7 +1305,7 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         #if len(I) == 0:
         #    return Table()
 
-        tractor_dr9 = Table(fitsio.read(tractorfile, rows=I, upper=True))
+        tractor_dr9 = Table(_tractor[I])
 
         # Sort explicitly in order to ensure order. Several input rows (e.g.,
         # per-exposure spectra) can share one Tractor source, so match on the
@@ -1349,32 +1349,31 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
                             f'no photometry for {len(ipos)} object(s).')
                 return out
 
-        _tractor = fitsio.read(tractorfile, columns=['RA', 'DEC', 'BRICK_PRIMARY'], upper=True)
+        _tractor = read_table(tractorfile, upper=True)
         iprimary = np.where(_tractor['BRICK_PRIMARY'])[0] # only primary targets
         if len(iprimary) == 0:
             log.warning(f'No primary photometric targets on brick {brick}.')
         else:
             _tractor = _tractor[iprimary]
             coord_tractor = SkyCoord(ra=_tractor['RA']*u.deg, dec=_tractor['DEC']*u.deg)
-            # Some targets can appear twice (with different targetids), so
-            # to make sure we do it right, we have to loop. Example:
+            # Find the nearest source to each target. Some targets can appear
+            # twice (with different targetids), so more than one target can
+            # match the same source. Example:
             #
             #     TARGETID    SURVEY PROGRAM     TARGET_RA          TARGET_DEC    OBJID BRICKID RELEASE  SKY  GAIADR    RA     DEC   GROUP BRICKNAME
             #      int64       str7    str6       float64            float64      int64  int64   int64  int64 int64  float64 float64 int64    str8
             # --------------- ------ ------- ------------------ ----------------- ----- ------- ------- ----- ------ ------- ------- ----- ---------
             # 234545047666699    sv1   other 150.31145983340912 2.587887211205909    11  345369      53     0      0     0.0     0.0     0  1503p025
             # 243341140688909    sv1   other 150.31145983340912 2.587887211205909    13  345369      55     0      0     0.0     0.0     0  1503p025
-
-            for indx_cat, (ra, dec, targetid) in enumerate(zip(input_cat[racolumn][ipos],
-                                                               input_cat[deccolumn][ipos],
-                                                               input_cat['TARGETID'][ipos])):
-                coord_cat = SkyCoord(ra=ra*u.deg, dec=dec*u.deg)
-                indx_tractor, d2d, _ = coord_cat.match_to_catalog_sky(coord_tractor)
-                if d2d < rad:
-                    _tractor = Table(fitsio.read(tractorfile, rows=iprimary[indx_tractor], upper=True))
-                    _tractor['LS_ID'] = np.int64(0) # will be filled in at the end
-                    _tractor['TARGETID'] = targetid
-                    _copy_tractor(out, ipos[[indx_cat]], _tractor, tractorfile)
+            coord_cat = SkyCoord(ra=np.asarray(input_cat[racolumn][ipos])*u.deg,
+                                 dec=np.asarray(input_cat[deccolumn][ipos])*u.deg)
+            indx_tractor, d2d, _ = coord_cat.match_to_catalog_sky(coord_tractor)
+            imatch = np.where(d2d < rad)[0]
+            if len(imatch) > 0:
+                _tractor = Table(_tractor[indx_tractor[imatch]])
+                _tractor['LS_ID'] = np.int64(0) # will be filled in at the end
+                _tractor['TARGETID'] = input_cat['TARGETID'][ipos[imatch]]
+                _copy_tractor(out, ipos[imatch], _tractor, tractorfile)
 
     # Add a unique identifier. In DR11, use the official one, which has more bits
     # for OBJID because some bricks have more than 2**16 sources.

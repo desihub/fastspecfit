@@ -18,7 +18,7 @@ from fastspecfit.modes import FitMode, get_mode
 from fastspecfit.singlecopy import sc_data
 from fastspecfit.photometry import Photometry, release_to_photsys, desitarget_resolve_dec, releasedict
 from fastspecfit.cosmo import DEFAULT_COSMOLOGY
-from fastspecfit.util import SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, round_mantissa, _uid
+from fastspecfit.util import SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, read_table, round_mantissa, _uid
 from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
 
 
@@ -815,9 +815,9 @@ class DESISpectra(object):
             # If targetids is *not* given we have to choose "good" objects
             # before subselecting (e.g., we don't want sky spectra).
             if targetids is None:
-                zb = fitsio.read(redrockfile, 'REDSHIFTS', columns=REDSHIFTCOLS)
+                zb = read_table(redrockfile, 'REDSHIFTS', columns=REDSHIFTCOLS)
                 # Are we reading individual exposures or coadds?
-                meta = fitsio.read(specfile, 'FIBERMAP', columns=READFMCOLS)
+                meta = read_table(specfile, 'FIBERMAP', columns=READFMCOLS)
                 # Check for uniqueness.
                 uu, cc = np.unique(meta['TARGETID'], return_counts=True)
                 if np.any(cc > 1):
@@ -849,7 +849,7 @@ class DESISpectra(object):
                     log.critical(errmsg)
                     raise ValueError(errmsg)
 
-                alltargetids = fitsio.read(redrockfile, 'REDSHIFTS', columns='TARGETID')
+                alltargetids = read_table(redrockfile, 'REDSHIFTS')['TARGETID']
                 fitindx = np.where(np.isin(alltargetids, targetids))[0]
 
             if len(fitindx) == 0:
@@ -876,8 +876,8 @@ class DESISpectra(object):
                 zb = Table(zb[fitindx])
                 meta = Table(meta[fitindx])
             else:
-                zb = Table(fitsio.read(redrockfile, 'REDSHIFTS', rows=fitindx, columns=REDSHIFTCOLS))
-                meta = Table(fitsio.read(specfile, 'FIBERMAP', rows=fitindx, columns=READFMCOLS))
+                zb = Table(read_table(redrockfile, 'REDSHIFTS', rows=fitindx, columns=REDSHIFTCOLS))
+                meta = Table(read_table(specfile, 'FIBERMAP', rows=fitindx, columns=READFMCOLS))
                 if input_redshifts is not None:
                     log.info(f'Applying {len(input_redshifts)} input_redshifts.')
                     # fitsio doesn't preserve order, so make sure targetids and
@@ -904,7 +904,7 @@ class DESISpectra(object):
                 meta = meta[keep]
                 fitindx = fitindx[keep]
 
-            tsnr2 = Table(fitsio.read(redrockfile, 'TSNR2', rows=fitindx, columns=TSNR2COLS))
+            tsnr2 = Table(read_table(redrockfile, 'TSNR2', rows=fitindx, columns=TSNR2COLS))
             assert(np.all(zb['TARGETID'] == meta['TARGETID']))
 
             # astropy 5.0 "feature" -- join no longer preserves order, ugh.
@@ -927,7 +927,7 @@ class DESISpectra(object):
                 with fitsio.FITS(specfile) as F:
                     if expext not in F:
                         expext = 'FIBERMAP'
-            expmeta = fitsio.read(specfile, expext, columns=EXPFMCOLS[self.coadd_type])
+            expmeta = read_table(specfile, expext, columns=EXPFMCOLS[self.coadd_type])
             I = np.isin(expmeta['TARGETID'], meta['TARGETID'])
             if not np.any(I):
                 errmsg = 'No matching targets in exposure table.'
@@ -991,8 +991,8 @@ class DESISpectra(object):
         metas = self._gather_photometry(specprod=specprod, alltiles=alltiles)
         self.meta = metas # update
         #log.info(f'Gathered photometric metadata in {time.time()-t1:.2f} seconds.')
-        log.debug(fsftime('gather_metadata', time.time()-t0,
-                          context=f'nfiles={len(redrockfiles)}'))
+        log.info(fsftime('gather_metadata', time.time()-t0,
+                         context=f'nfiles={len(redrockfiles)}'))
 
 
     @staticmethod
@@ -1035,7 +1035,7 @@ class DESISpectra(object):
             else:
                 IWISE_VAR_QSO = np.zeros(len(meta), bool)
         if np.sum(IQSO) > 0 or np.sum(IWISE_VAR_QSO) > 0:
-            qn = Table(fitsio.read(qnfile, 'QN_RR', rows=fitindx, columns=QNCOLS))
+            qn = Table(read_table(qnfile, 'QN_RR', rows=fitindx, columns=QNCOLS))
             assert(np.all(qn['TARGETID'] == meta['TARGETID']))
             log.debug('Updating QSO redshifts using a QN threshold of 0.99.')
             qn['IS_QSO_QN_099'] = np.max(np.array([qn[name] for name in QNLINES]), axis=0) > QNthresh

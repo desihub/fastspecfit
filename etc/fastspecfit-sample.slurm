@@ -9,6 +9,9 @@
 #SBATCH --job-name=fastspec-loa-sample
 #SBATCH --output=fastspec-loa-sample-%j.log
 
+# parse-fast-logs --joblogs uses the first and last lines of the output
+echo "Starting ${SLURM_JOB_NAME} at $(date)"
+
 # Load the DESI software stack and set environment variables.
 # SLURM_SUBMIT_DIR is set by Slurm to the directory from which sbatch was run.
 # Submit this script from the directory that also contains fastspecfit-env.sh
@@ -50,3 +53,10 @@ echo "Warm-up complete."
 
 sh "${SCRIPT_DIR}/fastspecfit-sample.sh" \
     ${N} ${mp} ${specprod} ${samplefile} ${stage} ${input_redshifts}
+
+if [ $? -eq 0 ]; then
+    echo "SUCCESS: ${SLURM_JOB_NAME} done at $(date)"
+else
+    echo "FAILED: ${SLURM_JOB_NAME} done at $(date)"
+    exit 1
+fi

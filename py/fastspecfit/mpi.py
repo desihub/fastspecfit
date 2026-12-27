@@ -17,7 +17,7 @@ from fastspecfit.io import get_qa_filename
 from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
 from fastspecfit.options import add_fitting_options, add_model_options, format_options
-from fastspecfit.util import SMOOTH_KNOT_SPACING, fsftime, spawn_executor
+from fastspecfit.util import SMOOTH_KNOT_SPACING, fsftime, read_table, spawn_executor
 
 # surveys and programs which are merged into a single HDF5 file; see merge_groups
 SV_SURVEYS = ('cmx', 'sv1', 'sv2', 'sv3')
@@ -46,8 +46,8 @@ def get_ntargets_one(specfile, htmldir_root, outdir_root, coadd_type='healpix',
                     ntargets += 1
     else:
         from fastspecfit.util import ZWarningMask
-        zb = fitsio.read(specfile, 'REDSHIFTS', columns=['Z', 'ZWARN'])
-        fm = fitsio.read(specfile, 'FIBERMAP', columns=['TARGETID', 'OBJTYPE'])
+        zb = read_table(specfile, 'REDSHIFTS', columns=['Z', 'ZWARN'])
+        fm = read_table(specfile, 'FIBERMAP', columns=['TARGETID', 'OBJTYPE'])
         J = ((zb['Z'] > 0.001) * (fm['OBJTYPE'] == 'TGT') * (zb['ZWARN'] & ZWarningMask.NODATA == 0))
         ntargets = np.sum(J)
     return ntargets

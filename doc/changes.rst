@@ -8,6 +8,14 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.0.0 (unreleased)
 ------------------
 
+* Prepare for the 4.0.0 production runs [`PR #335`_]:
+
+  * Read whole FITS tables, which makes gathering the metadata ten times faster on
+    the NERSC compute nodes.
+  * ``parse-fast-logs`` writes a full summary of the performance of a production.
+  * Update the walltime estimates in ``generate-fast-slurm``, and fix jobs with
+    overlapping files when using ``--njobs``.
+
 * Update the emission-line lists and constraints [`PR #334`_]:
 
   * Fit SiIV+OIV] 1399 and CIII]+SiIII] 1908 as blends; add [NeIII] 3968,
@@ -86,6 +94,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #331`: https://github.com/desihub/fastspecfit/pull/331
 .. _`PR #333`: https://github.com/desihub/fastspecfit/pull/333
 .. _`PR #334`: https://github.com/desihub/fastspecfit/pull/334
+.. _`PR #335`: https://github.com/desihub/fastspecfit/pull/335
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)

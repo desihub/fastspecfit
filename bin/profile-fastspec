@@ -41,7 +41,7 @@ Usage examples
 Environment variables
 ---------------------
 FTEMPLATES_DIR        Local template checkout, checked before any network
-                      download (e.g. $FTEMPLATES_DIR/3.0.0/ftemplates-chabrier-3.0.0.fits).
+                      download (e.g. $FTEMPLATES_DIR/2.2.0/ftemplates-chabrier-2.2.0.fits).
 FTEMPLATES_CACHE_DIR  Directory where downloaded template files are cached
                       between runs. If set, the template is not deleted
                       after the run.
@@ -59,7 +59,10 @@ from importlib import resources
 from urllib.request import urlretrieve
 
 
-TEMPLATE_VERSION = '3.0.0'
+from fastspecfit.templates import Templates
+
+# use the same default templates as fastspec
+TEMPLATE_VERSION = Templates.DEFAULT_TEMPLATEVERSION
 TEMPLATE_FILENAME = f'ftemplates-chabrier-{TEMPLATE_VERSION}.fits'
 TEMPLATE_URL = (
     f'https://data.desi.lbl.gov/public/external/templates/fastspecfit/'
