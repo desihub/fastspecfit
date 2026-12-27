@@ -85,19 +85,30 @@ _OUTDIR = (os.environ.get('OUTDIR_DATA')
            or _outdir_from_env_script(_ENV_SCRIPT)
            or os.path.expandvars('$PSCRATCH/fastspecfit/data'))
 
-# Maximum wall-clock hours allowed for the chosen QOS (used when --time is not given).
-_MAX_HOURS = {'regular': 12, 'debug': 0.5, 'premium': 24}
+# Maximum wall-clock hours allowed for each QOS (used when --time is not given).
+_MAX_HOURS = {'regular': 48, 'debug': 0.5, 'premium': 48}
 
-# Empirical throughput from the loa v3.6.1 production run (--mp=16), blended
-# across all programs/surveys:
-#   fastspec: ~6 s/obj/core (~10 obj/min/core)   — see loa-3.6.1-benchmarks.txt
-#   fastphot: ~0.56 s/obj/core (~107 obj/min/core) — see
-#             loa-3.6.1-projections-fastphot.txt (rescaled from iron/DR1;
-#             no direct fastphot v3.6.1 benchmark exists yet)
-# makeqa has no throughput benchmark; falls back to the fastspec rate as a
-# conservative default (QA reads fitted output rather than re-fitting, so
-# actual makeqa jobs should finish well inside this estimate).
-_OBJ_PER_MIN_PER_CORE = {'fastspec': 10.0, 'fastphot': 107.0, 'makeqa': 10.0}
+CORES_PER_NODE = 128 # Perlmutter CPU nodes
+
+# Mean fitting time per object, on a full node with --mp=16 [s/obj/core]:
+#   fastspec: 1.57-1.77 for eight main and sv3 files (9,590 objects) in December
+#             2026, before version 4.0.0; dark and bright are the same.
+#   fastphot: projected from version 3.6.1; there is no benchmark.
+#   makeqa:   there is no benchmark, so use a conservative value.
+# To update these numbers, run parse-fast-logs on a recent production.
+_SEC_PER_OBJ = {'fastspec': 1.7, 'fastphot': 0.56, 'makeqa': 6.0}
+
+# Time per file when most of the cores are idle: gathering the metadata (~9 s),
+# reading (~5 s), writing (~1 s), and waiting for the last objects.
+_SEC_PER_FILE = 20.
+
+# Time to load the software, warm up the Numba cache, and plan the job. Planning
+# took up to 14 minutes for loa.
+_STARTUP_MINUTES = 15.
+
+# Warn if the largest files, which could all be on the same node, have more objects
+# than this. Eight files with a total of ~150,000 objects ran out of memory in loa.
+_MAX_OBJ_PER_NODE = 75_000
 
 # ---------------------------------------------------------------------------
 
@@ -224,17 +235,45 @@ def balanced_partition(ntargets, njobs):
     return groups, totals
 
 
-def estimate_walltime(ntargets_total, nodes, mp, qos, stage, padding=1.5):
-    """Rough wall time estimate based on empirical throughput."""
-    n_cores = nodes * 128
-    throughput = n_cores * _OBJ_PER_MIN_PER_CORE[stage]
-    minutes = ntargets_total / throughput * padding
-    hours = max(1, int(np.ceil(minutes / 60)))
-    hours = min(hours, _MAX_HOURS.get(qos, 12))
-    return f'{hours:02d}:00:00'
+def estimate_minutes(ntargets, nodes, mp, stage):
+    """Estimate the run time of a job in minutes, without any padding.
+
+    ntargets is the number of targets in each file.
+    """
+    ntargets = np.asarray(ntargets)
+    fit = _SEC_PER_OBJ[stage] * ntargets
+    # mpi-fastspecfit fits each file on one core if the files are small
+    if mp > 1 and np.mean(ntargets) >= mp:
+        fit = fit / mp
+        nparallel = nodes * CORES_PER_NODE // mp
+    else:
+        nparallel = nodes * CORES_PER_NODE
+    seconds = fit + _SEC_PER_FILE
+    # the job cannot be shorter than its longest file
+    return _STARTUP_MINUTES + max(np.sum(seconds) / nparallel, np.max(seconds)) / 60.
 
 
-def generate_slurm(args, groups, group_totals, healpix_ids, ntargets):
+def estimate_walltime(ntargets, nodes, mp, qos, stage, padding=1.5):
+    """Padded run time, rounded up to 30 minutes, as HH:MM:SS."""
+    halfhours = int(np.ceil(estimate_minutes(ntargets, nodes, mp, stage) * padding / 30.))
+    maxhalfhours = int(2 * _MAX_HOURS.get(qos, 48))
+    if halfhours > maxhalfhours:
+        print(f'  WARNING: the estimated walltime ({halfhours/2:.1f} hours) is more than the {maxhalfhours/2:.1f}-hour '
+              f'limit of the {qos} QOS; use more nodes or jobs.')
+        halfhours = maxhalfhours
+    return f'{halfhours//2:02d}:{30*(halfhours%2):02d}:00'
+
+
+def check_memory(ntargets, mp):
+    """Warn if the largest files may not fit in memory on the same node."""
+    nranks = max(CORES_PER_NODE // mp, 1)
+    nobj = np.sum(np.sort(ntargets)[::-1][:nranks])
+    if nobj > _MAX_OBJ_PER_NODE:
+        print(f'  WARNING: the {nranks} largest files have {nobj:,d} targets and could run out of memory if '
+              f'they are on the same node.\n  Consider a separate job with --mp 64, and --distribution cyclic.')
+
+
+def generate_slurm(args, groups, group_totals, healpix_ids, walltimes):
     os.makedirs(args.outdir_scripts, exist_ok=True)
 
     if args.stage == 'fastphot':
@@ -271,7 +310,7 @@ def generate_slurm(args, groups, group_totals, healpix_ids, ntargets):
         pixels_csv = ','.join(str(p) for p in sorted(group_pixels))
         pixel_flag = '--uniqpix' if args.coadd_type == 'uniqpix' else '--healpix'
 
-        walltime = args.time or estimate_walltime(int(total), args.nodes, args.mp, args.qos, args.stage)
+        walltime = walltimes[i]
         job_name = f'{prefix}-{args.specprod}-job{job_index:0{idx_width}d}'
 
         slurm_file = os.path.join(args.outdir_scripts, f'{job_name}.slurm')
@@ -406,15 +445,19 @@ def main():
     idx_width = max(2, len(str(njobs)))
     print(f'\nPartition across {njobs} job(s)  '
           f'[imbalance: {max(totals)/max(min(totals), 1):.2f}x]:')
+    walltimes = [] # njobs <= n_files, so there are no empty groups
     for i, (g, t) in enumerate(nonempty, 1):
-        est = args.time or estimate_walltime(int(t), args.nodes, args.mp, args.qos, args.stage)
+        est = args.time or estimate_walltime(ntargets[g], args.nodes, args.mp, args.qos, args.stage)
+        walltimes.append(est)
         print(f'  Job {i:0{idx_width}d}: {len(g):5,d} pixels  {int(t):9,d} targets  est. walltime {est}')
+        if args.stage == 'fastspec':
+            check_memory(ntargets[g], args.mp)
 
     if args.plan:
         return
 
     print(f'\nWriting {njobs} .slurm file(s) to {args.outdir_scripts}/ ...')
-    slurm_files = generate_slurm(args, groups, group_totals, healpix_ids, ntargets)
+    slurm_files = generate_slurm(args, groups, group_totals, healpix_ids, walltimes)
 
     if args.submit:
         import subprocess
