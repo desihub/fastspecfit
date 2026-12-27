@@ -30,8 +30,23 @@ downstream ``fastspec``/``fastqa`` runs against the mini tree should pass
 ``--specprod {output-specprod}`` explicitly so that file is found under the
 renamed directory.
 
+With ``--select``, the script instead chooses the healpix pixels of a validation
+sample, for comparing different versions of FastSpecFit, and writes them to a
+small table; nothing is copied. The sample has three parts (see
+``select_validation_pixels``):
+
+    sv3    one well-filled pixel in each SV3 rosette, and the same pixel in main,
+           which gives repeat observations of the same targets
+    main   one pixel in each combination of low, middle, and high declination,
+           E(B-V), and number of dark tiles, so that the sample represents the
+           full survey (based on select_test_tiles in desihub/rrevaluator)
+    sv1    the sv1-dark pixels with the most targets, for more QSOs
+
 Examples
 --------
+# Choose the pixels of a validation sample (see etc/validation-sample-loa.ecsv):
+build-mini-specprod --select validation-sample-loa.ecsv --specprod loa
+
 # Healpix/uniqpix sample (samplefile has SURVEY, PROGRAM, TARGETID, HEALPIX or UNIQPIX):
 build-mini-specprod --samplefile sample.fits --specprod loa --output-specprod loa-mini \\
     --outdir $SCRATCH/mini-specprod
@@ -50,6 +65,8 @@ import fitsio
 from astropy.table import Table, vstack
 
 from desispec.io import read_spectra, write_spectra
+
+from fastspecfit.util import ZWarningMask, read_table
 
 
 def _skip(path):
@@ -307,15 +324,184 @@ def build_photometry(dr9dir, outdir, fibermaps):
         fitsio.write(outfile, B.as_array(), header=hdr, clobber=True)
 
 
+def _targets_per_pixel(redshiftfile):
+    """Count the targets which would be fit in each pixel of a zcatalog file.
+
+    Returns a dict {healpix: number of targets}.
+    """
+    cat = read_table(redshiftfile, 'ZCATALOG', columns=['HEALPIX', 'Z', 'ZWARN', 'OBJTYPE'])
+    # same criteria as fastspecfit.mpi.get_ntargets_one
+    good = (cat['Z'] > 0.001) & (cat['OBJTYPE'] == 'TGT') & (cat['ZWARN'] & ZWarningMask.NODATA == 0)
+    return dict(zip(*(arr.tolist() for arr in np.unique(cat['HEALPIX'][good], return_counts=True))))
+
+
+def group_positions(ra, dec, radius=1.):
+    """Group positions (e.g., tile centers) which are within radius degrees of
+    the first member of each group. Returns the group number of each one."""
+    ra, dec = np.radians(ra), np.radians(dec)
+    xyz = np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)]).T
+    group = np.full(len(xyz), -1)
+    ngroup = 0
+    while np.any(group < 0):
+        first = np.flatnonzero(group < 0)[0]
+        group[(xyz @ xyz[first] > np.cos(np.radians(radius))) & (group < 0)] = ngroup
+        ngroup += 1
+    return group
+
+
+def stratify(values, nbin=3):
+    """Divide a sample into cells, using nbin quantiles of each of the values.
+
+    Returns a list with the indices of the members of each cell. Cells can be
+    empty, since the values can be correlated or have repeated values.
+    """
+    cell = np.zeros(len(values[0]), dtype=int)
+    for value in values:
+        edges = np.percentile(value, np.linspace(0, 100, nbin + 1)[1:-1])
+        cell = cell * nbin + np.digitize(value, edges)
+    return [np.flatnonzero(cell == icell) for icell in range(nbin**len(values))]
+
+
+def select_validation_pixels(reduxdir, specprod, mintargets=500, nsv1=20, seed=1):
+    """Choose the healpix pixels of a validation sample.
+
+    Parameters
+    ----------
+    reduxdir : :class:`str`
+        Full path to the spectroscopic production.
+    specprod : :class:`str`
+        Name of the spectroscopic production.
+    mintargets : :class:`int`, optional
+        Minimum number of main-dark targets in a pixel, and also of sv3-dark
+        targets in the sv3 pixels.
+    nsv1 : :class:`int`, optional
+        Number of sv1-dark pixels.
+    seed : :class:`int`, optional
+        Random seed.
+
+    Returns
+    -------
+    :class:`astropy.table.Table`
+        One row per file, with the reason it was chosen in ``SUBSET``.
+
+    """
+    import healpy as hp
+    from desiutil.dust import SFDMap
+    from fastspecfit.mpi import get_ntargets_one
+
+    rng = np.random.default_rng(seed)
+
+    tilepix = Table(read_table(os.path.join(reduxdir, 'healpix', 'tilepix.fits')))
+    tiles = Table(read_table(os.path.join(reduxdir, f'tiles-{specprod}.fits')))
+    for tab in (tilepix, tiles):
+        for col in ('SURVEY', 'PROGRAM'):
+            tab[col] = np.char.strip(np.asarray(tab[col]).astype(str))
+
+    def tiles_per_pixel(survey, program):
+        these = (tilepix['SURVEY'] == survey) & (tilepix['PROGRAM'] == program)
+        pairs = np.unique(np.array([tilepix['HEALPIX'][these], tilepix['TILEID'][these]]), axis=1)
+        return dict(zip(*(arr.tolist() for arr in np.unique(pairs[0], return_counts=True))))
+
+    def redrockfile(survey, program, pixel):
+        return os.path.join(reduxdir, 'healpix', survey, program, str(pixel // 100), str(pixel),
+                            f'redrock-{survey}-{program}-{pixel}.fits')
+
+    ntiles = {key: tiles_per_pixel(*key) for key in
+              (('main', 'dark'), ('main', 'bright'), ('sv3', 'dark'), ('sv3', 'bright'), ('sv1', 'dark'))}
+    ntargets = {(survey, program): _targets_per_pixel(
+        os.path.join(reduxdir, 'zcatalog', 'v1', f'zpix-{survey}-{program}.fits'))
+        for survey, program in (('sv3', 'dark'), ('sv3', 'bright'), ('sv1', 'dark'))}
+    # the main catalogs are very large, so count the targets in the files as needed
+    ntargets['main', 'dark'], ntargets['main', 'bright'] = {}, {}
+
+    def use_main(pixel):
+        """Is this pixel in main dark and bright, with enough dark targets?"""
+        for program in ('dark', 'bright'):
+            infile = redrockfile('main', program, pixel)
+            if not os.path.isfile(infile):
+                return False
+            ntargets['main', program][pixel] = int(get_ntargets_one(infile, None, None))
+        return ntargets['main', 'dark'][pixel] >= mintargets and ntargets['main', 'bright'][pixel] > 0
+
+    def first_usable(pixels):
+        for pixel in rng.permutation(pixels).tolist():
+            if use_main(pixel):
+                return pixel
+        return None
+
+    rows = []
+    in_main = set(ntiles['main', 'dark']) & set(ntiles['main', 'bright'])
+    in_sv3 = set(ntargets['sv3', 'dark']) & set(ntargets['sv3', 'bright'])
+
+    # sv3: use the closest rosette to each pixel
+    sv3tiles = tiles[tiles['SURVEY'] == 'sv3']
+    rosette = group_positions(sv3tiles['TILERA'], sv3tiles['TILEDEC'])
+    centers = np.array([hp.ang2vec(sv3tiles['TILERA'][rosette == ii][0], sv3tiles['TILEDEC'][rosette == ii][0], lonlat=True)
+                        for ii in range(max(rosette) + 1)])
+    pixels = np.array(sorted(pixel for pixel in in_sv3 & in_main if ntargets['sv3', 'dark'][pixel] >= mintargets))
+    nearest = np.argmax(np.array(hp.pix2vec(64, pixels, nest=True)).T @ centers.T, axis=1)
+    for ii in range(len(centers)):
+        # prefer the well-filled pixels
+        these = pixels[nearest == ii]
+        these = these[np.argsort([-ntargets['sv3', 'dark'][pixel] for pixel in these.tolist()], kind='stable')]
+        nhalf = (len(these) + 1) // 2
+        pixel = first_usable(these[:nhalf])
+        if pixel is None:
+            pixel = first_usable(these[nhalf:])
+        if pixel is None:
+            print(f'No usable pixels in the sv3 rosette at RA, Dec = {sv3tiles["TILERA"][rosette == ii][0]:.1f}, '
+                  f'{sv3tiles["TILEDEC"][rosette == ii][0]:.1f}')
+            continue
+        rows += [('sv3', survey, program, pixel) for survey in ('sv3', 'main') for program in ('dark', 'bright')]
+
+    # main: exclude every sv3 pixel, so that the sv3 and main files can be fit with
+    # one list of pixels
+    pixels = np.array(sorted(in_main - set(ntiles['sv3', 'dark']) - set(ntiles['sv3', 'bright'])))
+    ra, dec = hp.pix2ang(64, pixels, nest=True, lonlat=True)
+    dustmap = SFDMap(mapdir=os.path.join(os.environ['DUST_DIR'], 'maps'))
+    depth = np.array([ntiles['main', 'dark'][pixel] for pixel in pixels.tolist()])
+    for icell, cell in enumerate(stratify([dec, dustmap.ebv(ra, dec), depth])):
+        pixel = first_usable(pixels[cell])
+        if pixel is None:
+            print(f'No usable pixels in main cell {icell} ({len(cell)} pixels).')
+            continue
+        rows += [('main', 'main', program, pixel) for program in ('dark', 'bright')]
+
+    # sv1
+    counts = ntargets['sv1', 'dark']
+    rows += [('sv1', 'sv1', 'dark', pixel) for pixel in sorted(counts, key=lambda pix: (-counts[pix], pix))[:nsv1]]
+
+    sample = Table(rows=rows, names=('SUBSET', 'SURVEY', 'PROGRAM', 'HEALPIX'))
+    ra, dec = hp.pix2ang(64, sample['HEALPIX'], nest=True, lonlat=True)
+    sample['RA'], sample['DEC'], sample['EBV'] = ra.round(3), dec.round(3), dustmap.ebv(ra, dec).astype(float).round(4)
+    for col, table in (('NTILE', ntiles), ('NTARGETS', ntargets)):
+        sample[col] = [table[survey, program][pixel] for survey, program, pixel in sample['SURVEY', 'PROGRAM', 'HEALPIX']]
+
+    sample.meta['comments'] = [
+        f'Healpix pixels (nside=64, nested) of the FastSpecFit validation sample, from {specprod}.',
+        f'Written by build-mini-specprod --select with seed={seed} and mintargets={mintargets}.',
+        'SUBSET is the reason each pixel was chosen:',
+        '  sv3: one pixel per SV3 rosette, in both sv3 and main (repeat observations)',
+        '  main: one pixel per cell of declination, E(B-V), and number of dark tiles',
+        f'  sv1: the {nsv1} sv1-dark pixels with the most targets',
+        'NTILE is the number of tiles, and NTARGETS is the number of targets to fit.',
+    ]
+    return sample
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--samplefile', required=True, type=str,
+    task = parser.add_mutually_exclusive_group(required=True)
+    task.add_argument('--select', metavar='OUTFILE', type=str,
+                      help='Choose the pixels of a validation sample, write them to this ECSV file, and exit.')
+    task.add_argument('--samplefile', type=str,
                         help='FITS samplefile with SURVEY, PROGRAM, TARGETID, and either '
                              'HEALPIX/UNIQPIX (healpix mode) or TILEID (cumulative mode).')
     parser.add_argument('--specprod', default='loa', type=str, help='Input spectroscopic production to read from.')
     parser.add_argument('--output-specprod', default=None, type=str,
                         help='Output specprod name (top-level directory); defaults to "{specprod}-mini".')
     parser.add_argument('--outdir', default='.', type=str, help='Root output directory.')
+    parser.add_argument('--seed', default=1, type=int, help='Random seed (only used with --select).')
     parser.add_argument('--no-photometry', default=False, action='store_true',
                         help='Do not gather Tractor photometry.')
     args = parser.parse_args()
@@ -324,6 +510,16 @@ def main():
 
     desi_root = os.environ['DESI_ROOT']
     reduxdir = os.path.join(desi_root, 'spectro', 'redux', args.specprod)
+
+    if args.select:
+        sample = select_validation_pixels(reduxdir, args.specprod, seed=args.seed)
+        for subset in ('sv3', 'main', 'sv1'):
+            these = sample[sample['SUBSET'] == subset]
+            print(f'{subset}: {len(set(these["HEALPIX"]))} pixels, {len(these)} files, {np.sum(these["NTARGETS"]):,d} targets')
+        print(f'Writing {args.select}')
+        sample.write(args.select, format='ascii.ecsv', overwrite=True)
+        return
+
     dr9dir   = os.path.join(desi_root, 'external', 'legacysurvey', 'dr9')
 
     out_specprod_dir = os.path.join(args.outdir, 'spectro', 'redux', output_specprod)
