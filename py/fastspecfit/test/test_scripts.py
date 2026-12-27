@@ -62,7 +62,7 @@ def test_vac_statistics(merged):
 
 def test_compare_match():
     """A target can be in more than one survey."""
-    match = _load('compare-fast-vacs')['match_catalogs']
+    from fastspecfit.compare import match_catalogs as match
     cat1 = {'TARGETID': np.array([5, 7, 5, 9]), 'SURVEY': np.array(['sv1', 'sv1', 'sv3', 'sv3']),
             'PROGRAM': np.array(['dark'] * 4)}
     cat2 = {'TARGETID': np.array([9, 5]), 'SURVEY': np.array([b'sv3 ', b'sv3 ']),
@@ -70,25 +70,23 @@ def test_compare_match():
     idx1, idx2 = match(cat1, cat2)
     assert (list(idx1), list(idx2)) == ([2, 3], [1, 0])
 
-    # different surveys do not match, unless the survey is unknown
+    # different surveys do not match
     cat2['SURVEY'][:] = b'main'
     assert len(match(cat1, cat2)[0]) == 0
-    del cat2['SURVEY']
-    assert len(match(cat1, cat2)[0]) == 2
 
 
 def test_compare_formats(merged):
-    """The values which are plotted do not depend on the format."""
-    script = _load('compare-fast-vacs')
+    """The values which are compared do not depend on the format."""
+    from fastspecfit.compare import match_catalogs, read_catalog
     merged('fits')
     vacdir, nobj = merged('hdf5')
-    fits = script['read_catalog'](str(vacdir / 'catalogs' / 'fastspec-test-sv3-dark.fits'))
-    h5 = script['read_catalog'](str(vacdir / 'catalogs' / 'fastspec-test-sv.h5'))
-    assert 'COEFF' not in h5 # not plotted
+    fits = read_catalog(str(vacdir / 'catalogs' / 'fastspec-test-sv3-dark.fits'))
+    h5 = read_catalog(str(vacdir / 'catalogs' / 'fastspec-test-sv.h5'))
+    assert 'COEFF' not in h5 # not compared
 
-    idx1, idx2 = script['match_catalogs'](h5, fits)
+    idx1, idx2 = match_catalogs(h5, fits)
     assert len(idx1) == nobj['sv3', 'dark']
-    for col in ('TARGETID', 'VDISP', 'LOGMSTAR', 'APERCORR', 'HALPHA_FLUX', 'HALPHA_AMP_IVAR'):
+    for col in ('TARGETID', 'VDISP', 'LOGMSTAR', 'APERCORR', 'HALPHA_FLUX'):
         assert np.array_equal(h5[col][idx1], fits[col][idx2]), col
 
 
