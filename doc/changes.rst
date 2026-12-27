@@ -11,8 +11,8 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 * Update the emission-line lists and constraints [`PR #334`_]:
 
   * Fit SiIV+OIV] 1399 and CIII]+SiIII] 1908 as blends; add [NeIII] 3968,
-    [OI] 6364, HeI 6678, HeI 7065, and [ArIII] 7751; remove OI 1304; and fit
-    HeII 4686 as a narrow line.
+    [OI] 6364, HeI 6678, HeI 7065, and [ArIII] 7751; and fit HeII 4686 as a
+    narrow line.
   * Fix the MgII ratio, and define every ``*_DOUBLET_RATIO`` column the same way,
     which inverts the [OIII], [NII], and [OII] 7320,30 ratios.
   * Allow doublets to shift as pairs in the final line-fitting pass, and update the

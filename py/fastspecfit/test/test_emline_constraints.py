@@ -331,9 +331,9 @@ def test_hii_lines(ec):
     assert len(table) > len(ec.line_roles)
     assert 'pa9' in table['name'] and 'civ_1549' not in table['name']
     # every known line is used by at least one of the lists, except the
-    # individual lines of the blends and OI 1304
+    # individual lines of the blends
     assert set(master['name']) - set(ec.line_roles) - set(hii.line_roles) == {
-        'siliv_1396', 'siliii_1892', 'ciii_1908', 'oi_1304'}
+        'siliv_1396', 'siliii_1892', 'ciii_1908'}
 
 
 # ── Group 3: line_bounds ──────────────────────────────────────────────────────

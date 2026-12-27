@@ -552,11 +552,11 @@ Notes
 Emission Lines
 --------------
 
-The default line list has 49 lines, including two blends (``SILIV_OIV_1399`` and
+The default line list has 50 lines, including two blends (``SILIV_OIV_1399`` and
 ``CIII_SILIII_1908``) which are each fitted as a single line:
 
-* **Broad UV lines:** LYALPHA, NV_1240, SILIV_OIV_1399, CIV_1549, HEII_1640,
-  ALIII_1857, CIII_SILIII_1908, MGII_2796, and MGII_2803.
+* **Broad UV lines:** LYALPHA, NV_1240, OI_1304, SILIV_OIV_1399, CIV_1549,
+  HEII_1640, ALIII_1857, CIII_SILIII_1908, MGII_2796, and MGII_2803.
 * **Narrow lines:** NEV_3346, NEV_3426, OII_3726, OII_3729, NEIII_3869, H8,
   NEIII_3968, HEPSILON, HDELTA, HGAMMA, OIII_4363, HEI_4471, HEII_4686, HBETA,
   OIII_4959, OIII_5007, NII_5755, HEI_5876, OI_6300, SIII_6312, OI_6364, NII_6548,
@@ -697,7 +697,7 @@ Differences from Earlier Versions
 
 Before version 4.0.0:
 
-* The line list had OI_1304, SILIV_1396, SILIII_1892, and CIII_1908, and did not have
+* The line list had SILIV_1396, SILIII_1892, and CIII_1908, and did not have
   SILIV_OIV_1399, CIII_SILIII_1908, NEIII_3968, OI_6364, HEI_6678, HEI_7065, or
   ARIII_7751. HEII_4686 was fitted as a broad line.
 * OIII_DOUBLET_RATIO, NII_DOUBLET_RATIO, and OIIRED_DOUBLET_RATIO were the inverse of
