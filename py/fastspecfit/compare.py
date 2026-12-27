@@ -370,7 +370,7 @@ def compare_quantities(new, ref, snrmin=5., nmin=10):
             else:
                 stats += [np.median(pull[these]), percentile_sigma(pull[these]), np.mean(np.abs(pull[these]) > 3.)]
             out.append((name, quantity[0], quantity[2], np.sum(these), *stats))
-    return Table(rows=out, names=('CLASS', 'QUANTITY', 'FRAC', 'N', 'DELTA', 'DELTA_SCATTER', 'PULL', 'PULL_SCATTER', 'FOUTLIER'),
+    return Table(rows=out or None, names=('CLASS', 'QUANTITY', 'FRAC', 'N', 'DELTA', 'DELTA_SCATTER', 'PULL', 'PULL_SCATTER', 'FOUTLIER'),
                  dtype=(str, str, bool, int, float, float, float, float, float))
 
 
@@ -409,7 +409,7 @@ def compare_detections(new, ref, snrmin=5., snrlost=3.):
         for name, members in classes.items():
             out.append((name, line, *[np.sum(these & members) for these in (
                 snr1 > snrmin, snr2 > snrmin, gained, gained & (boxsnr > snrmin), lost, lost & (boxsnr > snrmin))]))
-    return Table(rows=out, names=('CLASS', 'LINE', 'NNEW', 'NREF', 'NGAINED', 'NGAINED_BOX', 'NLOST', 'NLOST_BOX'),
+    return Table(rows=out or None, names=('CLASS', 'LINE', 'NNEW', 'NREF', 'NGAINED', 'NGAINED_BOX', 'NLOST', 'NLOST_BOX'),
                  dtype=(str, str) + (int,) * 6)
 
 
@@ -441,5 +441,5 @@ def find_outliers(new, ref, snrmin=5., pullmin=3., nmax=5):
                 row = rows[ii]
                 out.append((quantity[0], *[new[col][row] for col in ID_COLUMNS + ('HEALPIX', 'Z', 'SPECTYPE')],
                             new[quantity[0]][row], ref[quantity[0]][row], pull[ii]))
-    return Table(rows=out, names=('QUANTITY',) + ID_COLUMNS + ('HEALPIX', 'Z', 'SPECTYPE', 'NEW', 'REF', 'PULL'),
+    return Table(rows=out or None, names=('QUANTITY',) + ID_COLUMNS + ('HEALPIX', 'Z', 'SPECTYPE', 'NEW', 'REF', 'PULL'),
                  dtype=(str, str, str, int, int, float, str, float, float, float))
