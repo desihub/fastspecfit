@@ -1,3 +1,5 @@
+.. _changes:
+
 ==========
 Change Log
 ==========
@@ -7,6 +9,16 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 
 4.0.0 (unreleased)
 ------------------
+
+* Add tools for validating new versions; see :ref:`validation` [`PR #336`_]:
+
+  * Define a sample of 173,000 DR2/Loa targets, and add scripts to fit it.
+  * New script ``check-fast-catalog``, which looks for unreliable emission lines and
+    suspicious values.
+  * Rewrite ``compare-fast-vacs``, which now counts the lines gained and lost and
+    lists the largest differences; its command-line options have changed.
+  * Add a ``--version`` option to all the main scripts.
+  * Document additional known issues in the DR2/v2.0 and DR1/v4.0 catalogs.
 
 * Prepare for the 4.0.0 production runs [`PR #335`_]:
 
@@ -95,6 +107,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #333`: https://github.com/desihub/fastspecfit/pull/333
 .. _`PR #334`: https://github.com/desihub/fastspecfit/pull/334
 .. _`PR #335`: https://github.com/desihub/fastspecfit/pull/335
+.. _`PR #336`: https://github.com/desihub/fastspecfit/pull/336
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)

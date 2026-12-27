@@ -28,6 +28,7 @@ other instruments and surveys are more than welcome.
    data.rst
    tutorials.rst
    algorithms.rst
+   validation.rst
    api.rst
    changes.rst
 

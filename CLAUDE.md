@@ -57,9 +57,10 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 - `mpi-fastspecfit` (bin script) — MPI parallel execution across many files
 - `generate-fast-slurm` (bin script) — generate load-balanced Slurm job scripts
 - `parse-fast-logs` (bin script) — summarize the performance of a production from its log files
-- `compare-fast-vacs` (bin script) — compare two FastSpecFit VACs
+- `check-fast-catalog` (bin script) — count the detections, troughs, and parameters at a limit of each emission line, and find suspicious values, in one catalog
+- `compare-fast-vacs` (bin script) — compare two catalogs or production directories
 - `profile-fastspec` (bin script) — profiling tool for fastspec performance
-- `build-mini-specprod` (bin script) — subset Redrock/coadd/afterburner/Tractor files for a sample of TARGETIDs into a mini `$DESI_ROOT`-like tree, for testing off-NERSC
+- `build-mini-specprod` (bin script) — subset Redrock/coadd/afterburner/Tractor files for a sample of TARGETIDs into a mini `$DESI_ROOT`-like tree, for testing off-NERSC; `--select` chooses the pixels of a validation sample
 - `vac-statistics` (bin script) — print summary statistics for a FastSpecFit VAC
 - `validate-fast-vac` (bin script) — run fitsverify, HDF5 checksum, and NaN checks across a VAC directory, or write per-directory SHA-256 checksums
 - `build-templates` (bin script) — build the SPS template files; requires `python-fsps`
@@ -110,6 +111,8 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | `mpi.py` | MPI/multiprocessing utilities for large-scale production runs |
 | `qa.py` | Quality assurance figure generation |
 | `linemasker.py` | Masking of spectral regions around emission lines |
+| `validation.py` | Checks of one catalog (`check-fast-catalog`); the thresholds for suspicious values are at the top |
+| `compare.py` | Comparison of two catalogs (`compare-fast-vacs`); converts older catalogs to the current definitions, so update `update_definitions` if a column is renamed or redefined |
 | `stacking.py` | Stacks DESI spectra into the format read by `stackfit` |
 
 ### Parallelism
@@ -117,6 +120,10 @@ This pattern avoids re-reading large files in multiprocessing workers.
 - **Multiprocessing**: `--mp N` flag launches N worker processes per MPI rank via `MPPool` in `util.py`
 - **MPI**: `mpi-fastspecfit` script (wraps `mpi.py`) distributes work across MPI ranks; requires `mpi4py`
 - Workers are initialized with `sc_data` shared state via pool initializers
+
+### Validating a Version
+
+`etc/fastspecfit-validation.sh` clones the latest commit into a run directory, and `etc/fastspecfit-validation.slurm` fits the validation sample (`etc/validation-sample-loa.ecsv`). See `doc/validation.rst`.
 
 ### Bundled Data Files (`py/fastspecfit/data/`)
 
