@@ -320,7 +320,8 @@ v4.0 (latest release)
   * **Warning**: A small number of measurements have unphysically large values,
     particularly the line moments (e.g., ``CIV_1549_MOMENT2``) of faint lines,
     ``LINENAME_EW`` where the continuum is close to zero, ``DN4000_OBS``, and
-    ``APERCORR``. This is not yet fixed.
+    ``APERCORR``. This is not yet fixed (see `issue/#329`_ for the moments and
+    equivalent widths).
   * **Warning**: Compared with other QSO spectral-fitting codes, the Mg II
     2796,2803 line widths (e.g., ``MGII_2796_SIGMA``) are systematically larger
     and have more scatter, with a redshift-dependent feature near z~1.6, and the
@@ -495,6 +496,7 @@ v1.0
 .. _`issue/#301`: https://github.com/desihub/fastspecfit/issues/301
 .. _`issue/#303`: https://github.com/desihub/fastspecfit/issues/303
 .. _`issue/#327`: https://github.com/desihub/fastspecfit/issues/327
+.. _`issue/#329`: https://github.com/desihub/fastspecfit/issues/329
 .. _`PR/#120`: https://github.com/desihub/fastspecfit/pull/120
 .. _`PR/#132`: https://github.com/desihub/fastspecfit/pull/132
 .. _`PR/#135`: https://github.com/desihub/fastspecfit/pull/135
