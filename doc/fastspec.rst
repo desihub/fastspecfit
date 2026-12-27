@@ -552,11 +552,11 @@ Notes
 Emission Lines
 --------------
 
-The default line list has 50 lines, including two blends (``SILIV_OIV_1399`` and
+The default line list has 48 lines, including two blends (``SILIV_OIV_1399`` and
 ``CIII_SILIII_1908``) which are each fitted as a single line:
 
-* **Broad UV lines:** LYALPHA, NV_1240, OI_1304, SILIV_OIV_1399, CIV_1549,
-  HEII_1640, ALIII_1857, CIII_SILIII_1908, MGII_2796, and MGII_2803.
+* **Broad UV lines:** LYALPHA, NV_1240, SILIV_OIV_1399, CIV_1549, ALIII_1857,
+  CIII_SILIII_1908, MGII_2796, and MGII_2803.
 * **Narrow lines:** NEV_3346, NEV_3426, OII_3726, OII_3729, NEIII_3869, H8,
   NEIII_3968, HEPSILON, HDELTA, HGAMMA, OIII_4363, HEI_4471, HEII_4686, HBETA,
   OIII_4959, OIII_5007, NII_5755, HEI_5876, OI_6300, SIII_6312, OI_6364, NII_6548,
@@ -590,6 +590,25 @@ significantly negative line usually indicates absorption or a problem with the
 continuum model, and can affect nearby blended lines (e.g., the broad UV lines of
 QSOs). To require non-negative amplitudes, set ``allow_negative: false`` in the
 constraints file.
+
+**Lya and NV 1240.** NV 1240 is on the red wing of Lya, so the two lines share the
+same velocity shift and width. Their fluxes are correlated, and depend on the shape
+of the Lya line, which is modeled as a single Gaussian.
+
+**Equivalent widths.** ``LINENAME_EW`` has the same sign as the flux, and is only
+measured where the continuum (``LINENAME_CONT``) is positive with a signal-to-noise
+ratio of at least one; otherwise, it and its inverse variance are zero. Select
+measurements with ``LINENAME_EW_IVAR > 0``. The lines which are missing tend to have
+the largest equivalent widths (e.g., 8% of the well-detected [OII] 3729 lines in a
+test sample), so use the flux and continuum to define samples of faint emission-line
+galaxies.
+
+**Line moments.** The moments are non-parametric measurements of the line shape, not
+corrected for the instrumental resolution, and are divided by the net flux within 5
+sigma of the line center. Only use them for well-detected lines, because they diverge
+when the net flux is close to zero, where their inverse variances are also not
+reliable. The second moment can be negative due to noise, even for lines with a flux
+signal-to-noise ratio of 10.
 
 .. _doublet ratio notes:
 

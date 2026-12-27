@@ -1116,7 +1116,7 @@ class EMFitTools(object):
                          specflux_nolines, redshift, resolution_matrices, camerapix,
                          results_monte=None, nminpix=7, nsigma=3., moment_nsigma=5.,
                          limitsigma_narrow_default=75., limitsigma_broad_default=1200.,
-                         min_profile_frac=0.25):
+                         min_profile_frac=0.25, minsnr_cont_ew=1.):
         """Populate the output table with per-line flux measurements and uncertainties.
 
         If more than 30% of the pixels within ``nsigma`` of a line are masked,
@@ -1124,6 +1124,10 @@ class EMFitTools(object):
         quantities are only reported if its parameters are all tied to other
         lines or if at least ``min_profile_frac`` of its (intrinsic) profile
         falls on unmasked pixels; otherwise, the line is dropped.
+
+        Equivalent widths are only reported if the continuum is positive and its
+        signal-to-noise ratio is at least ``minsnr_cont_ew``, because they diverge
+        when the continuum is close to zero.
 
         """
         from math import erf
@@ -1460,7 +1464,7 @@ class EMFitTools(object):
                 if cont_ivar < F32MAX:
                     fastfit[f'{linename}_CONT_IVAR'] = cont_ivar
 
-            if cont != 0. and cont_ivar > 0.:
+            if cont_ivar > 0. and cont * np.sqrt(cont_ivar) >= minsnr_cont_ew:
                 if flux != 0. and flux_ivar > 0.:
                     # add the uncertainties in the flux and continuum in quadrature
                     ew = flux / cont / (1. + redshift) # rest frame [A]

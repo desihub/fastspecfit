@@ -8,7 +8,7 @@ and the build_coadded_models module-level function.
 Methods requiring real spectra, resolution matrices, or templates
 (optimize, bestfit, emline_specfit, etc.) are covered indirectly by the
 integration tests in test_fastspecfit.py; populate_emtable is only tested
-here for its handling of masked pixels.
+here for its handling of masked pixels and equivalent widths.
 """
 import numpy as np
 import pytest
@@ -305,16 +305,21 @@ class TestBuildCoaddedModels:
         assert np.allclose(cont_out, 2., atol=1e-4)
 
 
-# ── populate_emtable: masked pixels ───────────────────────────────────────────
+# ── populate_emtable ──────────────────────────────────────────────────────────
 
-class TestPopulateEmtableMasking:
-    """Regression tests for https://github.com/desihub/fastspecfit/issues/283."""
+class TestPopulateEmtable:
+    """Regression tests for https://github.com/desihub/fastspecfit/issues/283
+    (masked pixels) and https://github.com/desihub/fastspecfit/issues/329
+    (equivalent widths).
+
+    """
 
     HALPHA_AMP, NII_AMP, SIGMA = 20., 9., 120.
 
-    def _populate(self, maskline=None, masklimits=None):
+    def _populate(self, maskline=None, masklimits=None, cont=1., conterr=0.05, sign=1.):
         """Populate the table for noiseless narrow H-alpha+[NII], masking pixels
-        within `masklimits` (in units of the line-width) of `maskline`.
+        within `masklimits` (in units of the line-width) of `maskline`. The lines
+        are in absorption if `sign` is negative.
 
         """
         from fastspecfit.emlines import ParamType
@@ -348,7 +353,7 @@ class TestPopulateEmtableMasking:
                 values, wave, redshift, restwave, resolution_matrices, camerapix)
             return values, obsamps, line_fluxes
 
-        values, obsamps, line_fluxes = get_values(1.)
+        values, obsamps, line_fluxes = get_values(sign)
         linemodel['value'] = values
         linemodel.meta['obsamps'] = obsamps
         linemodel.meta['line_fluxes'] = line_fluxes
@@ -365,15 +370,16 @@ class TestPopulateEmtableMasking:
             flux[masked] += 10.
 
         # Monte Carlo realizations with a 5% scatter in the amplitudes
-        scales = 1. + 0.05 * np.array([-1., 1., -1., 1.])
-        monte = [np.array(arr) for arr in zip(*[get_values(scale) for scale in scales])]
+        signs = np.array([-1., 1., -1., 1.])
+        scales = 1. + 0.05 * signs
+        monte = [np.array(arr) for arr in zip(*[get_values(sign * scale) for scale in scales])]
         flux_monte = np.tile(model, (len(scales), 1))
-        nolines_monte = np.ones_like(flux_monte) * scales[:, np.newaxis] # continuum
+        nolines_monte = np.ones_like(flux_monte) * (cont + conterr * signs)[:, np.newaxis] # continuum
         results_monte = (*monte, flux_monte, nolines_monte)
 
         fastfit = {}
         emfit.populate_emtable(
-            fastfit, linemodel, model, wave, flux, ivar, np.ones(npix),
+            fastfit, linemodel, model, wave, flux, ivar, np.full(npix, cont),
             redshift, resolution_matrices, camerapix, results_monte=results_monte)
 
         return fastfit
@@ -426,6 +432,27 @@ class TestPopulateEmtableMasking:
         fastfit = self._populate('halpha', (0., 1.))
         assert fastfit['HALPHA_NPIX'] < reference['HALPHA_NPIX']
         assert np.isclose(fastfit['HALPHA_CHI2'], 0.)
+
+    @pytest.mark.parametrize('cont,measured', [
+        (1.0, True), (0.51, True), (0.49, False), (1e-4, False), (-0.1, False), (-1., False)])
+    def test_ew_minimum_continuum(self, cont, measured):
+        """The equivalent width needs a positive continuum with S/N > 1."""
+        fastfit = self._populate(cont=cont, conterr=0.5)
+        # the flux and continuum are always measured
+        assert fastfit['HALPHA_FLUX'] > 0. and fastfit['HALPHA_FLUX_IVAR'] > 0.
+        assert np.isclose(fastfit['HALPHA_CONT'], cont)
+        assert np.isclose(fastfit['HALPHA_CONT_IVAR'], 1. / 0.5**2)
+        assert ('HALPHA_EW' in fastfit) == ('HALPHA_EW_IVAR' in fastfit) == measured
+        if measured:
+            assert np.isclose(fastfit['HALPHA_EW'], fastfit['HALPHA_FLUX'] / cont)
+
+    def test_negative_ew(self):
+        """The equivalent width has the same sign as the flux."""
+        reference = self._populate()
+        fastfit = self._populate(sign=-1.)
+        assert fastfit['HALPHA_FLUX'] < 0.
+        assert np.isclose(fastfit['HALPHA_EW'], -reference['HALPHA_EW'])
+        assert np.isclose(fastfit['HALPHA_EW_IVAR'], reference['HALPHA_EW_IVAR'])
 
 
 # ── interpolate_masked_flux ───────────────────────────────────────────────────
