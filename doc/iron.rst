@@ -307,6 +307,20 @@ v4.0 (latest release)
     line amplitudes cannot be negative; ``LINENAME_BOXFLUX_IVAR`` is
     unaffected. This applies to this version and since v3.0 of this VAC and is
     not yet fixed (see `issue/#296`_).
+  * **Bug**: Some inverse variances are unphysically large (up to ~1e38),
+    because the Monte Carlo realizations are nearly identical, usually when a
+    parameter is at a limit of the fit. In our tests, this mostly affects
+    undetected lines; for example, the uncertainty in ``LINENAME_VSHIFT`` is
+    less than 0.1 km/s for about 30% of the undetected broad (UV and He II 4686)
+    lines but 2% of the detected ones. It also affects ``MGII_DOUBLET_RATIO_IVAR``
+    (17% of objects), and ``AGE_IVAR`` and ``TAUV_IVAR`` (5-6%). Do not select
+    objects or lines using these inverse variances alone; to test whether a line
+    is detected, use ``LINENAME_BOXFLUX`` and ``LINENAME_BOXFLUX_IVAR`` (fixed in
+    ``4.0.0``; see `issue/#327`_).
+  * **Warning**: A small number of measurements have unphysically large values,
+    particularly the line moments (e.g., ``CIV_1549_MOMENT2``) of faint lines,
+    ``LINENAME_EW`` where the continuum is close to zero, ``DN4000_OBS``, and
+    ``APERCORR``. This is not yet fixed.
   * **Warning**: Compared with other QSO spectral-fitting codes, the Mg II
     2796,2803 line widths (e.g., ``MGII_2796_SIGMA``) are systematically larger
     and have more scatter, with a redshift-dependent feature near z~1.6, and the
