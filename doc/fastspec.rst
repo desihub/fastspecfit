@@ -334,17 +334,17 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
        KCORR01_OBSBAND_SDSS_I      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_I.
        KCORR01_OBSBAND_SDSS_Z      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_SDSS_Z.
            KCORR01_OBSBAND_W1      int16                                 Like KCORR00_OBSBAND_U but for ABSMAG01_W1.
-                  LOGLNU_1500      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 1500 A in the rest frame.
+                  LOGLNU_1500      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 1500 A in the rest frame (h=1.0).
              LOGLNU_1500_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance of LOGLNU_1500.
-                  LOGLNU_2800      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 2800 A in the rest frame.
+                  LOGLNU_2800      float32            1e-28 erg / (Hz s) Monochromatic luminosity at 2800 A in the rest frame (h=1.0).
              LOGLNU_2800_IVAR      float32           1e+56 Hz2 s2 / erg2 Inverse variance of LOGLNU_2800.
-                    LOGL_1450      float32                     1e10 Lsun Integrated luminosity at 1450 A in the rest frame.
+                    LOGL_1450      float32                     1e10 Lsun Integrated luminosity at 1450 A in the rest frame (h=1.0).
                LOGL_1450_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_1450.
-                    LOGL_1700      float32                     1e10 Lsun Integrated luminosity at 1700 A in the rest frame.
+                    LOGL_1700      float32                     1e10 Lsun Integrated luminosity at 1700 A in the rest frame (h=1.0).
                LOGL_1700_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_1700.
-                    LOGL_3000      float32                     1e10 Lsun Integrated luminosity at 3000 A in the rest frame.
+                    LOGL_3000      float32                     1e10 Lsun Integrated luminosity at 3000 A in the rest frame (h=1.0).
                LOGL_3000_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_3000.
-                    LOGL_5100      float32                     1e10 Lsun Integrated luminosity at 5100 A in the rest frame.
+                    LOGL_5100      float32                     1e10 Lsun Integrated luminosity at 5100 A in the rest frame (h=1.0).
                LOGL_5100_IVAR      float32                 1e-20 / Lsun2 Inverse variance of LOGL_5100.
                FLYA_1215_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 1215.67 A in the rest frame.
           FLYA_1215_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FLYA_1215_CONT.
