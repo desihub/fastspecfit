@@ -12,7 +12,7 @@ from astropy.table import Table
 
 from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
-from fastspecfit.options import add_fitting_options, check_fitting_options
+from fastspecfit.options import add_fitting_options, add_version_option, check_fitting_options
 from fastspecfit.singlecopy import sc_data, _initialize_sc_data
 from fastspecfit.util import BoxedScalar, MPPool, NMONTE_DEFAULT, SMOOTH_KNOT_SPACING, fsftime
 from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
@@ -72,6 +72,7 @@ def parse(options=None, rank=0):
     import argparse, sys
 
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    add_version_option(parser)
 
     io_group = parser.add_argument_group('I/O and parallelism')
     io_group.add_argument('redrockfiles', nargs='+', help='Full path to input redrock file(s).')
@@ -102,10 +103,10 @@ def parse(options=None, rank=0):
     if options is None:
         options = sys.argv[1:]
 
+    args = parser.parse_args(options)
+
     if rank == 0:
         log.info(f'fastspec {" ".join(options)}')
-
-    args = parser.parse_args(options)
 
     check_fitting_options(args)
 

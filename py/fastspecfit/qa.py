@@ -8,7 +8,7 @@ import numpy as np
 
 from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
-from fastspecfit.options import add_model_options, infer_model_options
+from fastspecfit.options import add_model_options, add_version_option, infer_model_options
 from fastspecfit.singlecopy import sc_data
 from fastspecfit.util import MPPool, SMOOTH_KNOT_SPACING
 from fastspecfit.cosmo import build_cosmology
@@ -2023,6 +2023,7 @@ def parse(options=None):
     import argparse
 
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    add_version_option(parser)
 
     io_group = parser.add_argument_group('Positional arguments and output')
     io_group.add_argument('fastfitfile', nargs=1, help='Full path to fastspec or fastphot fitting results.')

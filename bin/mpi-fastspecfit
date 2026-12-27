@@ -10,7 +10,7 @@ from astropy.table import Table
 from fastspecfit.util import fsftime
 from fastspecfit.logger import log
 from fastspecfit.modes import PRODUCTION_MODES, get_mode
-from fastspecfit.options import add_fitting_options, check_fitting_options
+from fastspecfit.options import add_fitting_options, add_version_option, check_fitting_options
 
 
 def run_fastspecfit(args, comm=None, mode='fastspec', specprod_dir=None, makeqa=False,
@@ -222,6 +222,7 @@ def main():
     from fastspecfit.mpi import plan
 
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    add_version_option(parser)
 
     data_group = parser.add_argument_group('Data selection')
     data_group.add_argument('--coadd-type', type=str, default='healpix', choices=['healpix', 'uniqpix', 'cumulative', 'pernight', 'perexp'],
