@@ -267,6 +267,33 @@ INFO:mpi-fastspecfit:76:run_fastspecfit: fsftime 2.00 min for plan at 2026-08-08
         assert np.isclose(job['nodehours'], 2 * elapsed / 3600.)
 
 
+def test_parse_joblog_steps(tmp_path):
+    """A job which fits two sets of files, one after the other, and merges them."""
+    fit = 'srun --nodes=2 --ntasks=16 --cpus-per-task=32 mpi-fastspecfit --mp=16'
+    joblog = tmp_path / 'fastspec-validation-7654321.log'
+    joblog.write_text(f"""\
+Starting fastspec-validation at Sat Aug  8 12:31:06 PM PDT 2026
+INFO:mpi.py:400:plan: Found 1/1 redrockfiles left.
+INFO:mpi.py:453:plan: Number of targets left: 2,004.
+INFO:mpi-fastspecfit:65:run_fastspecfit: fsftime 9.00 sec for plan at 2026-08-08T12:32:15.304
+{fit} --survey=sv3,main --program=dark,bright
+INFO:mpi.py:400:plan: Found 110/114 redrockfiles left.
+INFO:mpi.py:453:plan: Number of targets left: 157,037.
+INFO:mpi-fastspecfit:65:run_fastspecfit: fsftime 3.00 sec for plan at 2026-08-08T12:33:15.304
+{fit} --survey=sv1 --program=dark
+INFO:mpi.py:400:plan: Found 20/20 redrockfiles left.
+INFO:mpi.py:453:plan: Number of targets left: 16,168.
+INFO:mpi-fastspecfit:65:run_fastspecfit: fsftime 12.00 sec for plan at 2026-08-08T12:53:15.304
+srun --nodes=1 --ntasks=1 mpi-fastspecfit --survey=special --program=dark --mp=32 --nompi --merge --overwrite
+INFO:mpi-fastspecfit:65:run_fastspecfit: fsftime 5.00 sec for plan at 2026-08-08T12:58:15.304
+SUCCESS: fastspec-validation done at Sat Aug  8 01:01:06 PM PDT 2026
+""")
+    job = _load('parse-fast-logs')['parse_joblog'](str(joblog))
+    assert job['scope'] == 'sv3,main/dark,bright; sv1/dark'
+    assert (job['nodes'], job['ntasks'], job['mp'], job['nfiles'], job['ntargets']) == (2, 16, 16, 130, 173205)
+    assert (job['plan'], job['outcome'], job['nodehours']) == (15., 'SUCCESS', 1.)
+
+
 def test_parse_fast_logs(tmp_path, capsys):
     """Write the summary of a small production."""
     script = _load('parse-fast-logs')
