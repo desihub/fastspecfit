@@ -1,139 +1,404 @@
 #!/usr/bin/env python
-"""
-Parse fastspecfit log files and report timing statistics.
+"""Summarize the performance of a FastSpecFit production using its log files.
+
+Print the timing statistics of all the log files below one or more directories:
+
+  parse-fast-logs $OUTDIR_DATA/loa/healpix
+
+Also include the Slurm logs, and write the summary to a file:
+
+  parse-fast-logs $OUTDIR_DATA/loa/healpix --joblogs 'fastspec-loa-job*.log' \\
+    --outfile loa-v2.0-fastspec-results.txt
 
 """
+import os
 import re
 import sys
 import argparse
+import datetime
 import numpy as np
-from pathlib import Path
+from fnmatch import fnmatch
+from glob import glob
+from concurrent.futures import ThreadPoolExecutor
+
+CORES_PER_NODE = 128 # Perlmutter CPU nodes
+
+_SURVEY_ORDER = {'main': 0, 'special': 1, 'sv1': 2, 'sv2': 3, 'sv3': 4, 'cmx': 5}
+_PROGRAM_ORDER = {'dark': 0, 'bright': 1, 'backup': 2, 'other': 3}
+
+# offsets from UTC [hours] of the time zones used in the job logs
+_TIMEZONES = {'PST': -8, 'PDT': -7, 'UTC': 0}
+
+_fit_re = re.compile(r'nobj=(\d+),([\d.]+)s/obj/core')
+_scope_re = re.compile(r'gather_metadata: .*survey=(\w+), program=(\w+)')
+_mp_re = re.compile(r'--mp[= ](\d+)')
+
+# options which are different for every file
+_FILE_OPTIONS = ('-o', '--outfile', '--ntargets', '--firsttarget', '--targetids', '--input-redshifts',
+                 '--input-seeds', '--mp')
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description='Parse fastspecfit log files and report timing statistics.')
+def find_logfiles(logdir, pattern='*.log', nthreads=32):
+    """Find all the files below a directory which match a pattern.
+
+    Productions have one directory per healpixel, so scan them in parallel.
+    """
+    def scan(dirname):
+        with os.scandir(dirname) as entries:
+            entries = list(entries)
+        return ([entry.path for entry in entries if entry.is_dir(follow_symlinks=False)],
+                [entry.path for entry in entries if fnmatch(entry.name, pattern) and entry.is_file()])
+
+    dirs, logfiles = [logdir], []
+    with ThreadPoolExecutor(nthreads) as pool:
+        while dirs:
+            results = list(pool.map(scan, dirs))
+            dirs = [dirname for subdirs, _ in results for dirname in subdirs]
+            logfiles += [logfile for _, files in results for logfile in files]
+    return logfiles
+
+
+def parse_logfile(logfile):
+    """Get the timing information from the log file of one redrock file.
+
+    Returns a dictionary, which does not have 'fit' if the fitting did not finish.
+    """
+    from fastspecfit.util import parse_fsftime
+
+    rec = {'file': str(logfile), 'scope': ('', ''), 'mp': 1}
+    stamps = {}
+    with open(logfile, errors='replace') as F:
+        for line in F:
+            if 'fsftime' in line:
+                if 'for fastspec_one' in line:
+                    continue
+                parsed = parse_fsftime(line)
+                if parsed is None:
+                    continue
+                operation, duration = parsed['operation'], parsed['duration_sec']
+                stamps[operation] = datetime.datetime.fromisoformat(parsed['timestamp'])
+                if operation == 'fit_all':
+                    m = _fit_re.search(parsed['context'] or '')
+                    if m:
+                        rec['fit'], rec['nobj'], rec['rate'] = duration, int(m[1]), float(m[2])
+                elif operation == 'gather_metadata':
+                    rec['gather'] = duration
+                elif operation == 'read_spectra':
+                    rec['read'] = duration
+                elif operation == 'write_fastspecfit':
+                    rec['write'] = duration
+            elif 'parse: ' in line:
+                rec['command'] = line.split('parse: ', 1)[1].strip()
+                m = _mp_re.search(line)
+                if m:
+                    rec['mp'] = int(m[1])
+            elif 'gather_metadata: ' in line:
+                m = _scope_re.search(line)
+                if m:
+                    rec['scope'] = (m[1], m[2])
+
+    # Before version 4.0.0 this time was not in the log, but nothing else happens
+    # between the initialization and reading the spectra.
+    if 'gather' not in rec and 'read' in rec and 'sc_data_init' in stamps:
+        elapsed = (stamps['read_spectra'] - stamps['sc_data_init']).total_seconds()
+        rec['gather'] = max(elapsed - rec['read'], 0.)
+
+    return rec
+
+
+def _parse_logfile(logfile):
+    try:
+        return parse_logfile(logfile)
+    except (OSError, ValueError) as e:
+        print(f'Warning: could not read {logfile}: {e}', file=sys.stderr)
+        return {'file': str(logfile), 'scope': ('', ''), 'mp': 1}
+
+
+def parse_date(date):
+    """Convert the output of the date command to UTC, or None."""
+    m = re.match(r'\w+ (\w+) +(\d+) (\d+:\d+:\d+)( [AP]M)? (\w+) (\d{4})', date.strip())
+    if m is None or m[5] not in _TIMEZONES:
+        return None
+    fmt = '%b %d %Y %I:%M:%S %p' if m[4] else '%b %d %Y %H:%M:%S'
+    local = datetime.datetime.strptime(f'{m[1]} {m[2]} {m[6]} {m[3]}{m[4] or ""}', fmt)
+    return local - datetime.timedelta(hours=_TIMEZONES[m[5]])
+
+
+def parse_joblog(joblog):
+    """Get the layout, run time, and outcome of a Slurm job from its log file."""
+    from fastspecfit.util import parse_fsftime
+
+    m = re.search(r'-(\d+)\.\w+$', os.path.basename(joblog))
+    job = {'jobid': m[1] if m else os.path.basename(joblog), 'scope': '', 'outcome': 'UNFINISHED'}
+    start, end, oom, timelimit, cancelled, launched = None, None, False, False, False, False
+    with open(joblog, errors='replace') as F:
+        for line in F:
+            if line.startswith('Starting ') and ' at ' in line:
+                start = parse_date(line.rsplit(' at ', 1)[1])
+            elif line.startswith('Pixels: '):
+                m = re.match(r'Pixels: (\d+) \| Targets: ([\d,]+)', line)
+                if m:
+                    job['nfiles'], job['ntargets'] = int(m[1]), int(m[2].replace(',', ''))
+            elif line.startswith('time srun '):
+                launched = True
+                for key in ('nodes', 'ntasks', 'cpus-per-task', 'mp'):
+                    m = re.search(rf'--{key}=(\d+)', line)
+                    if m:
+                        job[key] = int(m[1])
+                job['scope'] = '/'.join(m[1] for m in (re.search(rf'--{key}=(\S+)', line)
+                                                       for key in ('survey', 'program')) if m)
+            elif launched and 'for plan' in line: # not from the warm-up
+                parsed = parse_fsftime(line)
+                if parsed:
+                    job['plan'] = parsed['duration_sec']
+            elif 'oom_kill' in line or 'Out Of Memory' in line:
+                oom = True
+            elif 'CANCELLED AT' in line and '*** JOB' in line:
+                cancelled = True
+                timelimit = 'TIME LIMIT' in line
+                end = datetime.datetime.fromisoformat(re.search(r'CANCELLED AT (\S+)', line)[1]) # UTC
+            elif line.startswith(('SUCCESS: ', 'FAILED: ')) and ' done at ' in line:
+                job['outcome'] = line.split(':')[0]
+                end = parse_date(line.rsplit(' done at ', 1)[1])
+
+    if cancelled:
+        job['outcome'] = 'CANCELLED (time limit)' if timelimit else 'CANCELLED'
+    elif oom and job['outcome'] != 'SUCCESS':
+        job['outcome'] = 'FAILED (out of memory)'
+    if start and end:
+        job['elapsed'] = (end - start).total_seconds()
+        if 'nodes' in job:
+            job['nodehours'] = job['nodes'] * job['elapsed'] / 3600.
+    return job
+
+
+def fmt_time(sec):
+    return f'{sec/60:.2f} min' if sec >= 60 else f'{sec:.2f} s'
+
+
+def fmt_count(count):
+    return f'{count:,.0f}'
+
+
+def fmt_elapsed(sec):
+    return str(datetime.timedelta(seconds=round(sec)))
+
+
+def format_table(headers, rows, nleft=1):
+    """Return the lines of a table, with the first nleft columns left-aligned."""
+    widths = [max(len(row[icol]) for row in [headers] + rows) for icol in range(len(headers))]
+    lines = ['  '.join(val.ljust(width) if icol < nleft else val.rjust(width)
+                       for icol, (val, width) in enumerate(zip(row, widths))).rstrip()
+             for row in [headers] + rows]
+    return ['  ' + line for line in [lines[0], '-' * (sum(widths) + 2*(len(widths)-1))] + lines[1:]]
+
+
+def timing_table(records):
+    """Return the lines of a table with the timing statistics of a set of files."""
+    rows = []
+    for label, key, fmt in (('nobj (per file)', 'nobj', fmt_count),
+                            ('gather_metadata', 'gather', fmt_time),
+                            ('read_spectra', 'read', fmt_time),
+                            ('fit_all', 'fit', fmt_time),
+                            ('write_fastspecfit', 'write', fmt_time),
+                            ('s/obj/core', 'rate', fmt_time)):
+        vals = np.array([rec[key] for rec in records if key in rec], dtype=float)
+        if len(vals) > 0:
+            stats = [np.mean(vals), *np.percentile(vals, [50, 10, 90]), np.min(vals), np.max(vals)]
+            rows.append([label, fmt_count(len(vals))] + [fmt(stat) for stat in stats])
+    return format_table(['Operation', 'N', 'Mean', 'Median', 'P10', 'P90', 'Min', 'Max'], rows)
+
+
+def throughput(records):
+    """Return the mean core-seconds per object, fitting only and in total.
+
+    The total includes the time to gather the metadata and to read and write each
+    file, when most of the cores are idle, but not the time to plan the job.
+    """
+    nobj = sum(rec['nobj'] for rec in records)
+    fit = sum(rec['fit'] * rec['mp'] for rec in records) / nobj
+    total = sum(sum(rec.get(key, 0.) for key in ('gather', 'read', 'fit', 'write')) * rec['mp']
+                for rec in records) / nobj
+    return fit, total
+
+
+def fitting_options(command):
+    """Return the command-line options which are the same for all the files."""
+    options = re.split(r' (?=-)', command)[1:]
+    return ' '.join(option for option in options if re.split('[= ]', option)[0] not in _FILE_OPTIONS)
+
+
+def provenance(records):
+    """Return the versions, templates, and options used to fit these files.
+
+    To save time, only read the header of one catalog for each survey and program.
+    """
+    import fitsio
+    from desiutil.depend import Dependencies
+
+    found = {'fastspecfit': set(), 'Specprod': set(), 'Templates': set()}
+    for scope in set(rec['scope'] for rec in records):
+        logfile = next(rec['file'] for rec in records if rec['scope'] == scope)
+        for ext in ('.fits.gz', '.fits'):
+            fitsfile = os.path.splitext(logfile)[0] + ext
+            if os.path.isfile(fitsfile):
+                hdr = fitsio.read_header(fitsfile)
+                deps = dict(Dependencies(hdr).items())
+                if 'SPECPROD' in hdr:
+                    found['Specprod'].add(f"{hdr['SPECPROD']} ({hdr.get('COADDTYP', 'unknown')} coadds)")
+                for label, key in (('fastspecfit', 'fastspecfit'), ('Templates', 'FTEMPLATES_FILE')):
+                    if key in deps:
+                        found[label].add(os.path.basename(str(deps[key])))
+                break
+
+    found['Options'] = set(fitting_options(rec['command']) for rec in records if 'command' in rec)
+    return [(label, val) for label, vals in found.items() for val in sorted(vals) if val]
+
+
+def _scope_order(scope):
+    return (_SURVEY_ORDER.get(scope[0], 99), _PROGRAM_ORDER.get(scope[1], 99), scope)
+
+
+def build_report(records, incomplete, jobs, logdirs, nslowest=10):
+    """Return the lines of the report."""
+    nobj = sum(rec['nobj'] for rec in records)
+    title = 'FastSpecFit performance summary'
+    lines = [title, '=' * len(title), f'Generated: {datetime.date.today().isoformat()}', '']
+    lines += [f'{label}: {val}' for label, val in provenance(records)]
+    lines += [f'Log files: {logdir}' for logdir in logdirs]
+    lines += ['', f'Total: {len(records):,d} files, {nobj:,d} objects']
+    if incomplete:
+        lines += [f'Not finished or no objects to fit: {len(incomplete):,d} files (see below)']
+
+    nsection = 0
+    def section(name):
+        nonlocal nsection
+        nsection += 1
+        header = f'{nsection}. {name}'
+        lines.extend(['', '', header, '-' * len(header), ''])
+
+    section('All files')
+    lines += timing_table(records)
+
+    byscope = {}
+    for rec in records:
+        byscope.setdefault(rec['scope'], []).append(rec)
+    scopes = sorted(byscope, key=_scope_order)
+
+    if len(scopes) > 1:
+        section('By survey and program')
+        for iscope, scope in enumerate(scopes):
+            recs = byscope[scope]
+            lines += [''] * (iscope > 0)
+            lines += [f"{'/'.join(scope).strip('/') or 'unknown'}: {len(recs):,d} files, "
+                      f"{sum(rec['nobj'] for rec in recs):,d} objects"]
+            lines += timing_table(recs)
+
+    section('Throughput')
+    rows = []
+    for label, recs in [('All', records)] + [('/'.join(scope).strip('/') or 'unknown', byscope[scope])
+                                             for scope in scopes if len(scopes) > 1]:
+        fit, total = throughput(recs)
+        n = sum(rec['nobj'] for rec in recs)
+        rows.append([label, f'{n:,d}', f'{fit:.2f}', f'{total:.2f}', f'{CORES_PER_NODE*60/total:,.0f}',
+                     f'{n*total/CORES_PER_NODE/3600:,.1f}'])
+    lines += format_table(['Sample', 'Objects', 'Fit [s/obj/core]', 'Total [s/obj/core]',
+                           'Objects/node/min', 'Node-hours'], rows)
+    lines += ['', '  Averaged over objects, not files. The total includes gathering the metadata,',
+              '  reading, and writing, but not planning or idle nodes at the end of a job.']
+
+    if jobs:
+        section('Jobs')
+        opt = lambda job, key, fmt=str: fmt(job[key]) if key in job else '-'
+        rows = [[job['jobid'], job['scope'], job['outcome'], opt(job, 'nodes'), opt(job, 'ntasks'), opt(job, 'mp'),
+                 opt(job, 'nfiles', fmt_count), opt(job, 'ntargets', fmt_count), opt(job, 'plan', fmt_time),
+                 opt(job, 'elapsed', fmt_elapsed), opt(job, 'nodehours', '{:,.1f}'.format)] for job in jobs]
+        lines += format_table(['Job', 'Survey/program', 'Outcome', 'Nodes', 'Tasks', 'mp', 'Files', 'Targets',
+                               'Plan', 'Elapsed', 'Node-hours'], rows, nleft=3)
+        good = sum(job.get('nodehours', 0.) for job in jobs if job['outcome'] == 'SUCCESS')
+        total = sum(job.get('nodehours', 0.) for job in jobs)
+        lines += ['', f'  Total: {total:,.1f} node-hours, of which {good:,.1f} were in successful jobs',
+                  '  (before any discounts).']
+
+    section('Slowest files')
+    elapsed = lambda rec: sum(rec.get(key, 0.) for key in ('gather', 'read', 'fit', 'write'))
+    lines += format_table(['File', 'Objects', 'mp', 'Total', 's/obj/core'],
+                          [[os.path.basename(rec['file']), f"{rec['nobj']:,d}", str(rec['mp']),
+                            fmt_time(elapsed(rec)), f"{rec['rate']:.2f}"]
+                           for rec in sorted(records, key=elapsed, reverse=True)[:nslowest]])
+
+    if incomplete:
+        section('Not finished or no objects to fit')
+        lines += [f"  {rec['file']}" for rec in incomplete[:50]]
+        if len(incomplete) > 50:
+            lines += [f'  ... and {len(incomplete)-50:,d} more']
+
+    return lines
+
+
+def main(args=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('logdir', nargs='+',
-                        help='One or more top-level directories to search recursively '
-                             'for log files (e.g., for shell brace expansion).')
+                        help='One or more top-level directories to search recursively for log files.')
     parser.add_argument('--pattern', default='*.log', metavar='GLOB',
-                        help='Glob pattern for log files (default: %(default)s).')
-    args = parser.parse_args()
+                        help='Glob pattern for the log files (default: %(default)s).')
+    parser.add_argument('--joblogs', nargs='+', default=[], metavar='GLOB',
+                        help='Slurm log files, or patterns, to include a table of the jobs.')
+    parser.add_argument('--outfile', default=None, help='Write the summary to this file instead of the screen.')
+    parser.add_argument('--overwrite', action='store_true', help='Overwrite an existing output file.')
+    parser.add_argument('--mp', type=int, default=8, help='Number of processes used to read the log files '
+                        '(default: %(default)s).')
+    args = parser.parse_args(args)
+
+    if args.outfile and os.path.exists(args.outfile) and not args.overwrite:
+        print(f'Error: {args.outfile} exists; use --overwrite.', file=sys.stderr)
+        return 1
 
     logdirs = []
-    for d in args.logdir:
-        logdir = Path(d)
-        if logdir.is_dir():
+    for logdir in args.logdir:
+        if os.path.isdir(logdir):
             logdirs.append(logdir)
         else:
             print(f'Skipping {logdir}: not a directory.', file=sys.stderr)
 
-    if not logdirs:
-        print('Error: none of the given paths are directories.', file=sys.stderr)
-        sys.exit(1)
+    joblogs = sorted(set(joblog for pattern in args.joblogs for joblog in glob(pattern)))
+    if args.joblogs and not joblogs:
+        print('Error: no job logs found.', file=sys.stderr)
+        return 1
 
-    logfiles = sorted(set().union(*(logdir.rglob(args.pattern) for logdir in logdirs)))
+    # the job logs could be in one of the directories
+    exclude = set(os.path.basename(joblog) for joblog in joblogs)
+    logfiles = sorted(set(logfile for logdir in logdirs for logfile in find_logfiles(logdir, args.pattern)
+                          if os.path.basename(logfile) not in exclude))
     if not logfiles:
-        dirlist = ', '.join(str(d) for d in logdirs)
-        print(f'No files matching "{args.pattern}" found under {dirlist}.', file=sys.stderr)
-        sys.exit(1)
+        print(f'Error: no files matching "{args.pattern}" found.', file=sys.stderr)
+        return 1
 
-    from fastspecfit.util import parse_fsftime
-
-    _nobj_re = re.compile(r'nobj=(\d+)')
-    _per_obj_re = re.compile(r'([\d.]+)s/obj/core')
-
-    records = []
-    n_skipped = 0
-
-    for logfile in logfiles:
-        rec = {}
-        try:
-            with open(logfile) as f:
-                for line in f:
-                    parsed = parse_fsftime(line)
-                    if parsed is None:
-                        continue
-                    op = parsed['operation']
-                    dur = parsed['duration_sec']
-                    ctx = parsed['context'] or ''
-
-                    if op == 'fit_all':
-                        rec['fit_all_sec'] = dur
-                        m = _nobj_re.search(ctx)
-                        if m:
-                            rec['nobj'] = int(m.group(1))
-                        m = _per_obj_re.search(ctx)
-                        if m:
-                            rec['per_obj_sec'] = float(m.group(1))
-                    elif op == 'read_spectra':
-                        rec['read_sec'] = dur
-                    elif op == 'write_fastspecfit':
-                        rec['write_sec'] = dur
-
-        except Exception as e:
-            print(f'Warning: could not read {logfile}: {e}', file=sys.stderr)
-            n_skipped += 1
-            continue
-
-        if 'fit_all_sec' in rec:
-            records.append(rec)
-        else:
-            n_skipped += 1
-
-    if not records:
-        print('No fsftime fit_all entries found.', file=sys.stderr)
-        sys.exit(1)
-
-    n = len(records)
-    total_obj = sum(r.get('nobj', 0) for r in records)
-
-    def _stats(vals):
-        a = np.array([v for v in vals if v is not None], dtype=float)
-        if len(a) == 0:
-            return None
-        return dict(n=len(a), mean=np.mean(a), median=np.median(a),
-                    p10=np.percentile(a, 10), p90=np.percentile(a, 90),
-                    mn=np.min(a), mx=np.max(a))
-
-    def _fmt_time(v):
-        return f'{v/60:.2f} min' if v >= 60 else f'{v:.2f} s'
-
-    def _fmt_rate(v):
-        return f'{v:.2f} s'
-
-    def _fmt_count(v):
-        return f'{v:,.0f}'
-
-    rows = [
-        ('nobj (per file)',    _stats([r.get('nobj')        for r in records]), _fmt_count),
-        ('fit_all',           _stats([r.get('fit_all_sec') for r in records]),  _fmt_time),
-        ('s/obj/core',        _stats([r.get('per_obj_sec') for r in records]),  _fmt_rate),
-        ('read_spectra',      _stats([r.get('read_sec')    for r in records]),  _fmt_time),
-        ('write_fastspecfit', _stats([r.get('write_sec')   for r in records]),  _fmt_time),
-    ]
-
-    skip_msg = f', {n_skipped} skipped' if n_skipped else ''
-    if len(logdirs) == 1:
-        where = f'under {logdirs[0]}'
+    if args.mp > 1 and len(logfiles) > 100:
+        import multiprocessing
+        with multiprocessing.Pool(args.mp) as P:
+            allrecords = P.map(_parse_logfile, logfiles, chunksize=50)
     else:
-        where = f'under {len(logdirs)} directories:\n  ' + '\n  '.join(str(d) for d in logdirs)
-    print(f'\nParsed {n} log files{skip_msg} {where}')
-    print(f'Total objects: {total_obj:,}')
-    print()
+        allrecords = [_parse_logfile(logfile) for logfile in logfiles]
 
-    hdr = f'{"Operation":<22}  {"N":>5}  {"Mean":>10}  {"Median":>10}  {"P10":>10}  {"P90":>10}  {"Min":>10}  {"Max":>10}'
-    print(hdr)
-    print('-' * len(hdr))
+    records = [rec for rec in allrecords if 'fit' in rec]
+    incomplete = [rec for rec in allrecords if 'fit' not in rec]
+    if not records:
+        print('Error: no completed fits found.', file=sys.stderr)
+        return 1
 
-    for label, stats, fmt_fn in rows:
-        if stats is None:
-            continue
-        cols = [fmt_fn(stats[k]) for k in ('mean', 'median', 'p10', 'p90', 'mn', 'mx')]
-        print(f'{label:<22}  {stats["n"]:>5}  {cols[0]:>10}  {cols[1]:>10}  {cols[2]:>10}  {cols[3]:>10}  {cols[4]:>10}  {cols[5]:>10}')
+    jobs = [parse_joblog(joblog) for joblog in joblogs]
 
-    print()
+    report = '\n'.join(build_report(records, incomplete, jobs, logdirs)) + '\n'
+    if args.outfile:
+        with open(args.outfile, 'w') as F:
+            F.write(report)
+        print(f'Wrote {args.outfile}')
+    else:
+        print(report)
+
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

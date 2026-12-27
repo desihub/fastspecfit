@@ -991,8 +991,8 @@ class DESISpectra(object):
         metas = self._gather_photometry(specprod=specprod, alltiles=alltiles)
         self.meta = metas # update
         #log.info(f'Gathered photometric metadata in {time.time()-t1:.2f} seconds.')
-        log.debug(fsftime('gather_metadata', time.time()-t0,
-                          context=f'nfiles={len(redrockfiles)}'))
+        log.info(fsftime('gather_metadata', time.time()-t0,
+                         context=f'nfiles={len(redrockfiles)}'))
 
 
     @staticmethod
