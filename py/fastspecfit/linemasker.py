@@ -195,7 +195,6 @@ class LineMasker(object):
                 else:
                     errmsg = f'Unable to measure the continuum pixels for line {linename}'
                     log.critical(errmsg)
-                    import pdb ; pdb.set_trace()
                     raise ValueError(errmsg)
 
         else:
