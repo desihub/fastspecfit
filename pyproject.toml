@@ -81,6 +81,7 @@ script-files = [
     "bin/get-cutouts",
     "bin/mpi-fastspecfit",
     "bin/parse-fast-logs",
+    "bin/check-fast-catalog",
     "bin/compare-fast-vacs",
     "bin/profile-fastspec",
     "bin/vac-statistics",

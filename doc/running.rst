@@ -782,5 +782,8 @@ To check the catalogs and per-healpix files, and to print a summary, use::
   validate-fast-vac --vacdir ./iron
   vac-statistics --specprod iron --vacdir ./iron
 
+To check the measurements themselves, or to compare them with another version, see
+:ref:`validation`.
+
 .. _`Redrock`: https://github.com/desihub/redrock
 .. _`tutorial-fastspecfit.ipynb`: https://github.com/desihub/fastspecfit/blob/main/doc/nb/tutorial-fastspecfit.ipynb

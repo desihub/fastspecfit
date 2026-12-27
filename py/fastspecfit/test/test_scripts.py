@@ -62,7 +62,7 @@ def test_vac_statistics(merged):
 
 def test_compare_match():
     """A target can be in more than one survey."""
-    match = _load('compare-fast-vacs')['match_catalogs']
+    from fastspecfit.compare import match_catalogs as match
     cat1 = {'TARGETID': np.array([5, 7, 5, 9]), 'SURVEY': np.array(['sv1', 'sv1', 'sv3', 'sv3']),
             'PROGRAM': np.array(['dark'] * 4)}
     cat2 = {'TARGETID': np.array([9, 5]), 'SURVEY': np.array([b'sv3 ', b'sv3 ']),
@@ -70,25 +70,23 @@ def test_compare_match():
     idx1, idx2 = match(cat1, cat2)
     assert (list(idx1), list(idx2)) == ([2, 3], [1, 0])
 
-    # different surveys do not match, unless the survey is unknown
+    # different surveys do not match
     cat2['SURVEY'][:] = b'main'
     assert len(match(cat1, cat2)[0]) == 0
-    del cat2['SURVEY']
-    assert len(match(cat1, cat2)[0]) == 2
 
 
 def test_compare_formats(merged):
-    """The values which are plotted do not depend on the format."""
-    script = _load('compare-fast-vacs')
+    """The values which are compared do not depend on the format."""
+    from fastspecfit.compare import match_catalogs, read_catalog
     merged('fits')
     vacdir, nobj = merged('hdf5')
-    fits = script['read_catalog'](str(vacdir / 'catalogs' / 'fastspec-test-sv3-dark.fits'))
-    h5 = script['read_catalog'](str(vacdir / 'catalogs' / 'fastspec-test-sv.h5'))
-    assert 'COEFF' not in h5 # not plotted
+    fits = read_catalog(str(vacdir / 'catalogs' / 'fastspec-test-sv3-dark.fits'))
+    h5 = read_catalog(str(vacdir / 'catalogs' / 'fastspec-test-sv.h5'))
+    assert 'COEFF' not in h5 # not compared
 
-    idx1, idx2 = script['match_catalogs'](h5, fits)
+    idx1, idx2 = match_catalogs(h5, fits)
     assert len(idx1) == nobj['sv3', 'dark']
-    for col in ('TARGETID', 'VDISP', 'LOGMSTAR', 'APERCORR', 'HALPHA_FLUX', 'HALPHA_AMP_IVAR'):
+    for col in ('TARGETID', 'VDISP', 'LOGMSTAR', 'APERCORR', 'HALPHA_FLUX'):
         assert np.array_equal(h5[col][idx1], fits[col][idx2]), col
 
 
@@ -269,6 +267,33 @@ INFO:mpi-fastspecfit:76:run_fastspecfit: fsftime 2.00 min for plan at 2026-08-08
         assert np.isclose(job['nodehours'], 2 * elapsed / 3600.)
 
 
+def test_parse_joblog_steps(tmp_path):
+    """A job which fits two sets of files, one after the other, and merges them."""
+    fit = 'srun --nodes=2 --ntasks=16 --cpus-per-task=32 mpi-fastspecfit --mp=16'
+    joblog = tmp_path / 'fastspec-validation-7654321.log'
+    joblog.write_text(f"""\
+Starting fastspec-validation at Sat Aug  8 12:31:06 PM PDT 2026
+INFO:mpi.py:400:plan: Found 1/1 redrockfiles left.
+INFO:mpi.py:453:plan: Number of targets left: 2,004.
+INFO:mpi-fastspecfit:65:run_fastspecfit: fsftime 9.00 sec for plan at 2026-08-08T12:32:15.304
+{fit} --survey=sv3,main --program=dark,bright
+INFO:mpi.py:400:plan: Found 110/114 redrockfiles left.
+INFO:mpi.py:453:plan: Number of targets left: 157,037.
+INFO:mpi-fastspecfit:65:run_fastspecfit: fsftime 3.00 sec for plan at 2026-08-08T12:33:15.304
+{fit} --survey=sv1 --program=dark
+INFO:mpi.py:400:plan: Found 20/20 redrockfiles left.
+INFO:mpi.py:453:plan: Number of targets left: 16,168.
+INFO:mpi-fastspecfit:65:run_fastspecfit: fsftime 12.00 sec for plan at 2026-08-08T12:53:15.304
+srun --nodes=1 --ntasks=1 mpi-fastspecfit --survey=special --program=dark --mp=32 --nompi --merge --overwrite
+INFO:mpi-fastspecfit:65:run_fastspecfit: fsftime 5.00 sec for plan at 2026-08-08T12:58:15.304
+SUCCESS: fastspec-validation done at Sat Aug  8 01:01:06 PM PDT 2026
+""")
+    job = _load('parse-fast-logs')['parse_joblog'](str(joblog))
+    assert job['scope'] == 'sv3,main/dark,bright; sv1/dark'
+    assert (job['nodes'], job['ntasks'], job['mp'], job['nfiles'], job['ntargets']) == (2, 16, 16, 130, 173205)
+    assert (job['plan'], job['outcome'], job['nodehours']) == (15., 'SUCCESS', 1.)
+
+
 def test_parse_fast_logs(tmp_path, capsys):
     """Write the summary of a small production."""
     script = _load('parse-fast-logs')
@@ -302,3 +327,204 @@ def test_parse_fast_logs(tmp_path, capsys):
     (tmp_path / 'empty').mkdir()
     assert main([str(tmp_path / 'empty')]) == 1
     assert 'no files matching' in capsys.readouterr().err
+
+
+@pytest.fixture
+def line_catalogs(make_catalog, tmp_path):
+    """Two small catalogs of the same objects with all the emission lines."""
+    from fastspecfit.emlines import EmlineConstraints
+    from fastspecfit.io import write_fastspecfit
+    from fastspecfit.linetable import LineTable
+
+    line_table = LineTable().table
+    constraints = EmlineConstraints(None, line_table)
+    line_table = constraints.select_lines(line_table)
+
+    filenames = []
+    for name in ('new', 'ref'):
+        meta, specphot, fastfit = make_catalog(20, survey='sv3')
+        meta['SPECTYPE'] = ['QSO'] * 5 + ['GALAXY'] * 15
+        meta['SV3_DESI_TARGET'] = np.array([1 << 2] * 5 + [1 << 60] * 15)
+        for line in line_table['name']:
+            for col, value in (('FLUX', 10.), ('BOXFLUX', 10.), ('EW', 10.), ('CONT', 5.), ('SIGMA', 100.), ('VSHIFT', 0.)):
+                fastfit[f'{line.upper()}_{col}'] = np.full(20, value, 'f4')
+                fastfit[f'{line.upper()}_{col}_IVAR'] = np.ones(20, 'f4')
+        for col in constraints.ratio_columns(line_table):
+            fastfit[col] = np.full(20, 0.7, 'f4')
+        if name == 'new':
+            fastfit['HALPHA_FLUX'][:2] = -10. # two of the quasars
+            fastfit['HBETA_EW'][10] = 1e6
+        filenames.append(str(tmp_path / f'{name}.fits'))
+        write_fastspecfit(meta, specphot, fastfit, outfile=filenames[-1], specprod='test', coadd_type='healpix')
+    return filenames
+
+
+def test_check_catalog(line_catalogs, tmp_path, monkeypatch, capsys):
+    from astropy.table import Table
+
+    main = _load('check-fast-catalog')['main']
+    outfile = str(tmp_path / 'lines.ecsv')
+
+    def run(*options):
+        monkeypatch.setattr('sys.argv', ['check-fast-catalog', line_catalogs[0], '--outfile', outfile, *options])
+        main()
+        stats = Table.read(outfile)
+        row = stats[stats['LINE'] == 'HALPHA'][0]
+        return (row['NOBJ'], row['NDET'], row['NTROUGH']), capsys.readouterr().out
+
+    counts, out = run()
+    assert counts == (20, 18, 2)
+    assert 'Objects: 20' in out
+    problems = [line.split() for line in out.split('REASON\n')[1].splitlines()]
+    assert ['HBETA_EW', '1', '1e+06', 'larger', 'than', '1e4', 'A'] in problems
+
+    counts, out = run('--spectype', 'QSO')
+    assert counts == (5, 3, 2)
+    assert 'HBETA_EW' not in out # not a quasar
+
+    assert run('--survey', 'sv3', '--lines-only')[0] == (20, 18, 2)
+
+
+def test_compare_script(line_catalogs, tmp_path, monkeypatch, capsys):
+    from astropy.table import Table
+
+    from fastspecfit.compare import line_names, read_pair
+
+    def is_line(col, data):
+        return any(col.startswith(f'{line}_') for line in line_names(data))
+
+    script = _load('compare-fast-vacs')
+    prefix = str(tmp_path / 'compare')
+    monkeypatch.setattr('sys.argv', ['compare-fast-vacs', *line_catalogs, '--outprefix', prefix, '--no-figures'])
+    script['main']()
+    assert 'Objects: 20 new, 20 reference, 20 in both' in capsys.readouterr().out
+
+    detections = Table.read(f'{prefix}-detections.ecsv')
+    row = detections[(detections['CLASS'] == 'QSO') & (detections['LINE'] == 'HALPHA')][0]
+    assert (row['NNEW'], row['NREF'], row['NLOST'], row['NLOST_BOX']) == (3, 5, 2, 2)
+    outliers = Table.read(f'{prefix}-outliers.ecsv')
+    assert list(outliers['QUANTITY']) == ['HBETA_EW'] and outliers['TARGETID'][0] == 10
+    assert len(Table.read(f'{prefix}-quantities.ecsv')) > 0
+
+    # only plot one line, which is much faster
+    new, ref, _, _ = read_pair(*line_catalogs)
+    new, ref = [{col: values for col, values in data.items() if col.startswith('HALPHA_') or not is_line(col, data)}
+                for data in (new, ref)]
+    script['write_figures'](f'{prefix}.pdf', new, ref, ('new', 'ref'), 5.)
+    assert (tmp_path / 'compare.pdf').stat().st_size > 0
+
+
+def test_group_and_stratify():
+    script = _load('build-mini-specprod')
+
+    # RA wraps at 0, and is compressed at high declination
+    group = script['group_positions'](np.array([359.8, 0.2, 10., 10., 14.]), np.array([0., 0., 0., 80., 80.]))
+    assert group.tolist() == [0, 0, 1, 2, 2]
+
+    xx, yy = [arr.ravel() for arr in np.meshgrid(np.arange(9), np.arange(9))]
+    cells = script['stratify']([xx, yy])
+    assert len(cells) == 9 and all(len(cell) == 9 for cell in cells)
+    assert sorted(np.concatenate(cells).tolist()) == list(range(81))
+    # empty cells are included
+    cells = script['stratify']([xx, xx])
+    assert [len(cell) for cell in cells] == [27, 0, 0, 0, 27, 0, 0, 0, 27]
+
+
+def test_select_pixels(tmp_path, monkeypatch):
+    """Choose the validation sample from a small production."""
+    import healpy as hp
+    from astropy.table import Table
+    from fastspecfit.util import ZWarningMask
+
+    def ang2pix(ra, dec):
+        return int(hp.ang2pix(64, ra, dec, nest=True, lonlat=True))
+
+    # two sv3 rosettes with two pixels each, and a grid of main pixels
+    rosettes = {1: (150., 2.), 2: (210., 5.)}
+    sv3 = {tileid: [ang2pix(ra, dec), ang2pix(ra + 1., dec)] for tileid, (ra, dec) in rosettes.items()}
+    in_sv3 = sorted(sv3[1] + sv3[2])
+    grid = sorted({ang2pix(ra, dec) for ra in np.arange(0., 100., 3.) for dec in np.arange(-15., 60., 5.)} - set(in_sv3))
+    sv1 = grid[:4]
+    empty = sv3[1][0] # not enough main targets, so the other pixel must be chosen
+
+    rows = [('sv3', program, pixel, tileid) for tileid in sv3 for pixel in sv3[tileid] for program in ('dark', 'bright')]
+    rows += [('main', program, pixel, 1000 + itile) for ii, pixel in enumerate(grid + in_sv3)
+             for itile in range(1 + ii % 7) for program in ('dark', 'bright')]
+    rows += [('sv1', 'dark', pixel, 500) for pixel in sv1]
+    healpixdir, zcatdir = tmp_path / 'healpix', tmp_path / 'zcatalog' / 'v1'
+    healpixdir.mkdir()
+    zcatdir.mkdir(parents=True)
+    Table(rows=rows, names=('SURVEY', 'PROGRAM', 'HEALPIX', 'TILEID')).write(healpixdir / 'tilepix.fits')
+    Table({'SURVEY': ['sv3', 'sv3', 'main'], 'PROGRAM': ['dark'] * 3, 'TILEID': [1, 2, 1000],
+           'TILERA': [150., 210., 50.], 'TILEDEC': [2., 5., 20.]}).write(tmp_path / 'tiles-test.fits')
+    for survey, program, pixels in (('sv3', 'dark', in_sv3), ('sv3', 'bright', in_sv3), ('sv1', 'dark', sv1)):
+        # the number of targets increases along the list
+        healpix = np.repeat(pixels, 10 + np.arange(len(pixels)))
+        zcat = Table({'HEALPIX': healpix, 'Z': np.ones(len(healpix)), 'ZWARN': np.zeros(len(healpix), 'i8'),
+                      'OBJTYPE': np.full(len(healpix), 'TGT')})
+        # sky fibers, stars, and fibers without data are not counted
+        for col, value in (('OBJTYPE', 'SKY'), ('Z', 0.), ('ZWARN', ZWarningMask.NODATA)):
+            for _ in range(5):
+                zcat.add_row(dict(zip(zcat.colnames, zcat[0])) | {col: value})
+        zcat.meta['EXTNAME'] = 'ZCATALOG'
+        zcat.write(zcatdir / f'zpix-{survey}-{program}.fits')
+    for pixel in grid + in_sv3:
+        for program in ('dark', 'bright'):
+            pixdir = healpixdir / 'main' / program / str(pixel // 100) / str(pixel)
+            pixdir.mkdir(parents=True)
+            (pixdir / f'redrock-main-{program}-{pixel}.fits').touch()
+
+    class SFDMap:
+        def __init__(self, mapdir=None):
+            pass
+        def ebv(self, ra, dec):
+            return 0.1 + 0.001 * np.asarray(ra)
+
+    monkeypatch.setenv('DUST_DIR', str(tmp_path))
+    monkeypatch.setattr('desiutil.dust.SFDMap', SFDMap)
+    monkeypatch.setattr('fastspecfit.mpi.get_ntargets_one', lambda infile, *args: 3 if f'-{empty}.' in infile else 30)
+
+    select = _load('build-mini-specprod')['select_validation_pixels']
+    sample = select(str(tmp_path), 'test', mintargets=10, nsv1=2)
+    pixels = {subset: sample['HEALPIX'][sample['SUBSET'] == subset].tolist() for subset in ('sv3', 'main', 'sv1')}
+
+    # one pixel per rosette, in all four combinations of survey and program
+    assert len(pixels['sv3']) == 8
+    assert sv3[1][1] in pixels['sv3'] and empty not in sample['HEALPIX']
+    assert len(set(pixels['sv3']) & set(sv3[2])) == 1
+    # one pixel per cell, dark and bright, and none from sv3
+    assert len(set(pixels['main'])) == 27 and len(pixels['main']) == 54
+    assert not set(pixels['main']) & set(in_sv3)
+    # the ones with the most targets
+    assert pixels['sv1'] == sv1[:1:-1]
+    assert sample['NTARGETS'][sample['SUBSET'] == 'sv1'].tolist() == [13, 12]
+    assert np.all(sample['NTARGETS'] >= 10) and np.all(sample['NTILE'] > 0)
+
+    # reproducible, but not for another seed
+    assert np.array_equal(select(str(tmp_path), 'test', mintargets=10, nsv1=2)['HEALPIX'], sample['HEALPIX'])
+    assert not np.array_equal(select(str(tmp_path), 'test', mintargets=10, nsv1=2, seed=2)['HEALPIX'], sample['HEALPIX'])
+
+    # cells are skipped, not filled with sv3 pixels, if there are no usable pixels
+    monkeypatch.setattr('fastspecfit.mpi.get_ntargets_one',
+                        lambda infile, *args: 30 if any(f'-{pixel}.' in infile for pixel in in_sv3) else 3)
+    sample = select(str(tmp_path), 'test', mintargets=10, nsv1=2)
+    assert set(sample['SUBSET']) == {'sv3', 'sv1'}
+
+
+def test_validation_sample():
+    """The table in the repository can be used with two lists of pixels."""
+    from astropy.table import Table
+
+    samplefile = files('fastspecfit').joinpath('../../etc/validation-sample-loa.ecsv').resolve()
+    if not samplefile.is_file():
+        pytest.skip('requires a source checkout')
+    sample = Table.read(str(samplefile))
+    keys = {tuple(row) for row in sample['SURVEY', 'PROGRAM', 'HEALPIX']}
+    assert len(keys) == len(sample) == 134
+    pixels = {subset: set(sample['HEALPIX'][sample['SUBSET'] == subset]) for subset in ('sv3', 'main', 'sv1')}
+    assert [len(pixels[subset]) for subset in ('sv3', 'main', 'sv1')] == [15, 27, 20]
+    assert not pixels['sv3'] & pixels['main']
+    for survey, subsets in (('sv3', ('sv3',)), ('main', ('sv3', 'main'))):
+        for program in ('dark', 'bright'):
+            these = (sample['SURVEY'] == survey) & (sample['PROGRAM'] == program)
+            assert set(sample['HEALPIX'][these]) == set.union(*[pixels[subset] for subset in subsets])

@@ -31,6 +31,7 @@ _TIMEZONES = {'PST': -8, 'PDT': -7, 'UTC': 0}
 
 _fit_re = re.compile(r'nobj=(\d+),([\d.]+)s/obj/core')
 _scope_re = re.compile(r'gather_metadata: .*survey=(\w+), program=(\w+)')
+_planned_re = re.compile(r'plan: (?:Found ([\d,]+)/[\d,]+ redrockfiles left|Number of targets left: ([\d,]+))')
 _mp_re = re.compile(r'--mp[= ](\d+)')
 
 # options which are different for every file
@@ -125,12 +126,19 @@ def parse_date(date):
 
 
 def parse_joblog(joblog):
-    """Get the layout, run time, and outcome of a Slurm job from its log file."""
+    """Get the layout, run time, and outcome of a Slurm job from its log file.
+
+    A job can fit more than one set of files, one after the other, in which case
+    the scopes are combined and the numbers of files, targets, and planning times
+    are added. Commands which only merge catalogs or warm up the cache are ignored.
+
+    """
     from fastspecfit.util import parse_fsftime
 
     m = re.search(r'-(\d+)\.\w+$', os.path.basename(joblog))
     job = {'jobid': m[1] if m else os.path.basename(joblog), 'scope': '', 'outcome': 'UNFINISHED'}
-    start, end, oom, timelimit, cancelled, launched = None, None, False, False, False, False
+    start, end, oom, timelimit, cancelled, fitting = None, None, False, False, False, False
+    scopes, planned = [], {} # planned = totals from the log messages of mpi-fastspecfit
     with open(joblog, errors='replace') as F:
         for line in F:
             if line.startswith('Starting ') and ' at ' in line:
@@ -139,18 +147,25 @@ def parse_joblog(joblog):
                 m = re.match(r'\w+: (\d+) \| Targets: ([\d,]+)', line)
                 if m:
                     job['nfiles'], job['ntargets'] = int(m[1]), int(m[2].replace(',', ''))
-            elif line.startswith('time srun '):
-                launched = True
-                for key in ('nodes', 'ntasks', 'cpus-per-task', 'mp'):
-                    m = re.search(rf'--{key}=(\d+)', line)
+            elif line.startswith(('srun --', 'time srun --')):
+                fitting = not re.search(r' --(merge|makeqa)\b|fastspecfit-warmup', line)
+                if not fitting:
+                    continue
+                for key in ('nodes', 'ntasks', 'mp'):
+                    m = re.search(rf' --{key}=(\d+)', line)
                     if m:
-                        job[key] = int(m[1])
-                job['scope'] = '/'.join(m[1] for m in (re.search(rf'--{key}=(\S+)', line)
-                                                       for key in ('survey', 'program')) if m)
-            elif launched and 'for plan' in line: # not from the warm-up
+                        job[key] = max(int(m[1]), job.get(key, 0))
+                scope = '/'.join(m[1] for m in (re.search(rf' --{key}=(\S+)', line)
+                                                for key in ('survey', 'program')) if m)
+                if scope and scope not in scopes:
+                    scopes.append(scope)
+            elif fitting and (m := _planned_re.search(line)):
+                key = 'nfiles' if m[1] else 'ntargets'
+                planned[key] = planned.get(key, 0) + int((m[1] or m[2]).replace(',', ''))
+            elif fitting and 'for plan' in line:
                 parsed = parse_fsftime(line)
                 if parsed:
-                    job['plan'] = parsed['duration_sec']
+                    job['plan'] = job.get('plan', 0.) + parsed['duration_sec']
             elif 'oom_kill' in line or 'Out Of Memory' in line:
                 oom = True
             elif 'CANCELLED AT' in line and '*** JOB' in line:
@@ -160,6 +175,9 @@ def parse_joblog(joblog):
             elif line.startswith(('SUCCESS: ', 'FAILED: ')) and ' done at ' in line:
                 job['outcome'] = line.split(':')[0]
                 end = parse_date(line.rsplit(' done at ', 1)[1])
+
+    job['scope'] = '; '.join(scopes)
+    job = planned | job # prefer the numbers at the top of the log
 
     if cancelled:
         job['outcome'] = 'CANCELLED (time limit)' if timelimit else 'CANCELLED'
@@ -301,7 +319,7 @@ def build_report(records, incomplete, jobs, logdirs, nslowest=10):
         fit, total = throughput(recs)
         n = sum(rec['nobj'] for rec in recs)
         rows.append([label, f'{n:,d}', f'{fit:.2f}', f'{total:.2f}', f'{CORES_PER_NODE*60/total:,.0f}',
-                     f'{n*total/CORES_PER_NODE/3600:,.1f}'])
+                     f'{n*total/CORES_PER_NODE/3600:,.2f}'])
     lines += format_table(['Sample', 'Objects', 'Fit [s/obj/core]', 'Total [s/obj/core]',
                            'Objects/node/min', 'Node-hours'], rows)
     lines += ['', '  Averaged over objects, not files. The total includes gathering the metadata,',
@@ -312,12 +330,12 @@ def build_report(records, incomplete, jobs, logdirs, nslowest=10):
         opt = lambda job, key, fmt=str: fmt(job[key]) if key in job else '-'
         rows = [[job['jobid'], job['scope'], job['outcome'], opt(job, 'nodes'), opt(job, 'ntasks'), opt(job, 'mp'),
                  opt(job, 'nfiles', fmt_count), opt(job, 'ntargets', fmt_count), opt(job, 'plan', fmt_time),
-                 opt(job, 'elapsed', fmt_elapsed), opt(job, 'nodehours', '{:,.1f}'.format)] for job in jobs]
+                 opt(job, 'elapsed', fmt_elapsed), opt(job, 'nodehours', '{:,.2f}'.format)] for job in jobs]
         lines += format_table(['Job', 'Survey/program', 'Outcome', 'Nodes', 'Tasks', 'mp', 'Files', 'Targets',
                                'Plan', 'Elapsed', 'Node-hours'], rows, nleft=3)
         good = sum(job.get('nodehours', 0.) for job in jobs if job['outcome'] == 'SUCCESS')
         total = sum(job.get('nodehours', 0.) for job in jobs)
-        lines += ['', f'  Total: {total:,.1f} node-hours, of which {good:,.1f} were in successful jobs',
+        lines += ['', f'  Total: {total:,.2f} node-hours, of which {good:,.2f} were in successful jobs',
                   '  (before any discounts).']
 
     section('Slowest files')

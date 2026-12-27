@@ -13,10 +13,27 @@ import argparse
 import os
 import re
 
+from fastspecfit import __version__
 from fastspecfit.cosmo import COSMOLOGY_MODELS, DEFAULT_COSMOLOGY, DEFAULT_OMEGA_M
 from fastspecfit.logger import log
 from fastspecfit.templates import Templates, VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.util import NMONTE_DEFAULT, SMOOTH_KNOT_SPACING
+
+
+def add_version_option(parser):
+    """Add ``--version``, which prints the version of FastSpecFit and exits.
+
+    This is separate from the other options because it is not forwarded by
+    ``mpi-fastspecfit``.
+
+    Parameters
+    ----------
+    parser : :class:`argparse.ArgumentParser`
+        Parser to update.
+
+    """
+    parser.add_argument('--version', action='version', version=f'fastspecfit {__version__}',
+                        help='Print the version of FastSpecFit and exit.')
 
 
 def add_model_options(parser):

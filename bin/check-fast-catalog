@@ -1,0 +1,111 @@
+#!/usr/bin/env python
+"""Check the measurements in one or more FastSpecFit catalogs.
+
+1. Emission lines. For each line, count the detections, significant troughs (negative fluxes), and
+how often the detected lines have a velocity shift, width, or doublet ratio which
+is at one of the limits in the constraints file. A line which is rarely detected,
+often negative, or often at a limit may not be worth fitting.
+
+2. Suspicious values, in every column: values which are not finite or are too
+large, and uncertainties which are too small (i.e., very large inverse variances);
+see fastspecfit.validation.find_suspicious. This reads the full catalogs, so use
+--lines-only for very large ones.
+
+Any version since 3.0.0 can be used, in either format (for HDF5, use the main
+file), but all the catalogs must have been fit with the same lines.
+
+Examples
+--------
+# All the lines, in all the objects:
+check-fast-catalog fastspec-loa-main-dark.h5 fastspec-loa-sv1-dark.h5
+
+# Only the quasars, and write the statistics to a file:
+check-fast-catalog fastspec-loa-*-dark.h5 --spectype QSO --outfile qso-lines.ecsv
+
+"""
+import argparse
+
+import numpy as np
+
+from fastspecfit.io import read_fastspecfit
+from fastspecfit.validation import find_suspicious, line_statistics, ratio_statistics, read_constraints, read_lines
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('catalogs', nargs='+', help='One or more catalogs.')
+    parser.add_argument('--survey', nargs='+', help='Only use these surveys.')
+    parser.add_argument('--program', nargs='+', help='Only use these programs.')
+    parser.add_argument('--spectype', nargs='+', help='Only use these spectral types, e.g., QSO.')
+    parser.add_argument('--snrmin', type=float, default=5., help='Minimum S/N of a detected line (default 5).')
+    parser.add_argument('--snrtrough', type=float, default=-3., help='Maximum S/N of a significant trough (default -3).')
+    parser.add_argument('--constraintsfile', help='Constraints file, if not the one in the header.')
+    parser.add_argument('--lines-only', action='store_true', help='Do not look for suspicious values.')
+    parser.add_argument('--outfile', help='Write the statistics of the lines to this ECSV file.')
+    args = parser.parse_args()
+
+    # ignore the companion files, so that wildcards can be used
+    catalogs = [name for name in args.catalogs if not name.endswith(('-lines.h5', '-extra.h5'))]
+
+    constraints, line_table = read_constraints(catalogs[0], args.constraintsfile)
+    data = read_lines(catalogs, constraints, line_table, survey=args.survey, program=args.program,
+                      spectype=args.spectype)
+    lines = line_statistics(data, constraints, line_table, snrmin=args.snrmin, snrtrough=args.snrtrough)
+    ratios = ratio_statistics(data, constraints, line_table, snrmin=args.snrmin)
+
+    print(f'Catalogs: {" ".join(catalogs)}')
+    print(f'Constraints: {constraints.file}')
+    if constraints.file.endswith('emline-constraints-v3.yaml'):
+        print('NOTE: these are not always the limits which were used to fit catalogs from before version 4.0.0,\n'
+              '      e.g., for the MgII doublet ratio.')
+    print(f'Objects: {len(next(iter(data.values()))):,d}')
+    print(f'\nDetected (NDET) is S/N > {args.snrmin:g}, and a trough (NTROUGH) is S/N < {args.snrtrough:g}.')
+    print('Percentage of the detections at a limit: velocity shift (VSHIFT), and minimum and maximum width.\n')
+
+    def percent(value):
+        return '-' if np.isnan(value) else f'{100*value:.1f}'
+
+    print(f'{"LINE":<18s}{"ROLE":<13s}{"NOBJ":>8s}{"NOIVAR":>8s}{"NDET":>8s}{"NTROUGH":>9s}'
+          f'{"VSHIFT":>8s}{"SIGMIN":>8s}{"SIGMAX":>8s}')
+    for row in lines:
+        print(f'{row["LINE"]:<18s}{row["ROLE"]:<13s}{row["NOBJ"]:>8d}{row["NOIVAR"]:>8d}{row["NDET"]:>8d}{row["NTROUGH"]:>9d}'
+              f'{percent(row["FVSHIFT"]):>8s}{percent(row["FSIGMIN"]):>8s}{percent(row["FSIGMAX"]):>8s}')
+
+    if len(ratios) > 0:
+        print(f'\n{"RATIO":<24s}{"LIMITS":>12s}{"NDET":>8s}{"MEDIAN":>8s}{"%MIN":>8s}{"%MAX":>8s}')
+        for row in ratios:
+            limits = f'{row["MIN"]:g}-{row["MAX"]:g}'
+            print(f'{row["RATIO"]:<24s}{limits:>12s}{row["NDET"]:>8d}{row["MEDIAN"]:>8.3f}'
+                  f'{percent(row["FMIN"]):>8s}{percent(row["FMAX"]):>8s}')
+
+    if args.outfile:
+        lines.meta['comments'] = [f'Catalogs: {" ".join(catalogs)}', f'Constraints: {constraints.file}',
+                                  f'SNRMIN={args.snrmin:g}, SNRTROUGH={args.snrtrough:g}']
+        lines.write(args.outfile, format='ascii.ecsv', overwrite=True)
+        print(f'\nWrote {args.outfile}')
+
+    if args.lines_only:
+        return
+
+    print('\nSuspicious values (LARGEST is the largest absolute value in the column):\n')
+    counts = {}
+    for catalog in catalogs:
+        cat = read_fastspecfit(catalog, survey=args.survey, program=args.program)
+        keep = np.ones(len(cat.meta), bool)
+        if args.spectype:
+            keep = np.isin(np.char.strip(np.asarray(cat.meta['SPECTYPE']).astype(str)), args.spectype)
+        for table in (cat.specphot[keep], cat.fastfit[keep]):
+            for (column, reason), rows in find_suspicious(table).items():
+                values = np.asarray(table[column])
+                count, largest = counts.get((column, reason), (0, 0.))
+                counts[column, reason] = (count + len(rows), np.fmax(largest, np.nanmax(np.abs(values))))
+    if not counts:
+        print('None')
+        return
+    print(f'{"COLUMN":<32s}{"N":>9s}{"LARGEST":>11s}  REASON')
+    for (column, reason), (count, largest) in sorted(counts.items(), key=lambda item: -item[1][0]):
+        print(f'{column:<32s}{count:>9d}{largest:>11.2g}  {reason}')
+
+
+if __name__ == '__main__':
+    main()
