@@ -10,6 +10,10 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.0.0 (unreleased)
 ------------------
 
+* Only measure equivalent widths where the continuum is well-detected,
+  drop OI 1304 and HeII 1640 from the default line list, and tie the
+  kinematics of NV 1240 to Lya [`PR #337`_].
+
 * Add tools for validating new versions; see :ref:`validation` [`PR #336`_]:
 
   * Define a sample of 173,000 DR2/Loa targets, and add scripts to fit it.
@@ -108,6 +112,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #334`: https://github.com/desihub/fastspecfit/pull/334
 .. _`PR #335`: https://github.com/desihub/fastspecfit/pull/335
 .. _`PR #336`: https://github.com/desihub/fastspecfit/pull/336
+.. _`PR #337`: https://github.com/desihub/fastspecfit/pull/337
 .. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
 
 3.8.0 (2026-12-22)
