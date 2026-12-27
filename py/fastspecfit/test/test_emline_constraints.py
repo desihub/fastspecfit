@@ -95,6 +95,8 @@ class TestLoading:
         # global groups stay fully tied
         assert gfp['global.heii_4686']['free_vshift'] is False
         assert gfp['global.mgii_pair']['free_vshift']  is False
+        assert gfp['global.lya_nv']['free_vshift'] is False
+        assert gfp['global.lya_nv']['free_sigma']  is False
 
         # delta bounds: narrow groups use 100/100, broad groups use 500/1000
         assert gfp['global.heii_4686']['delta_sigma_max'] == 100.0
@@ -331,9 +333,9 @@ def test_hii_lines(ec):
     assert len(table) > len(ec.line_roles)
     assert 'pa9' in table['name'] and 'civ_1549' not in table['name']
     # every known line is used by at least one of the lists, except the
-    # individual lines of the blends
+    # individual lines of the blends and the poorly constrained UV lines
     assert set(master['name']) - set(ec.line_roles) - set(hii.line_roles) == {
-        'siliv_1396', 'siliii_1892', 'ciii_1908'}
+        'siliv_1396', 'siliii_1892', 'ciii_1908', 'oi_1304', 'heii_1640'}
 
 
 # ── Group 3: line_bounds ──────────────────────────────────────────────────────
@@ -358,12 +360,14 @@ class TestLineBounds:
         assert vshift_max >= 2000.
 
     def test_uv_free_line(self, ec):
-        # lyalpha is in global.free_lines and gets global default bounds.
-        sigma_min, sigma_max, vshift_max = ec.line_bounds('lyalpha')
+        # civ_1549 is in global.free_lines and gets global default bounds.
+        sigma_min, sigma_max, vshift_max = ec.line_bounds('civ_1549')
         assert sigma_max > 1000.
         assert vshift_max >= 2000.
 
     def test_global_micro_group_line(self, ec):
+        # nv_1240 is tied to lyalpha, with the same bounds as the free UV lines.
+        assert ec.line_bounds('nv_1240') == ec.line_bounds('lyalpha') == ec.line_bounds('civ_1549')
         # mgii_2796 is a member of the global mgii_pair kinematic pair.
         sigma_min, sigma_max, vshift_max = ec.line_bounds('mgii_2796')
         assert sigma_max > 1000.
@@ -523,8 +527,8 @@ class TestAmplitudeConstraints:
         _, vshift, sigma = emfit.line_table['params'][emfit.line_map['civ_1549']]
         assert linemodel['prior_sigma'][sigma] == 900.
         assert prior_mean[sigma] == 2000.
-        # the MgII doublet has its own prior center
-        others = np.array([gname not in ('', 'global.mgii_pair') for gname in linemodel['group_name']])
+        # the MgII doublet and Lya+NV have their own prior centers
+        others = np.array([gname not in ('', 'global.lya_nv', 'global.mgii_pair') for gname in linemodel['group_name']])
         assert np.array_equal(prior_mean[others], initials[others])
         assert prior_mean[vshift] == initials[vshift]
 

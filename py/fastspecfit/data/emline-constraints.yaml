@@ -130,14 +130,11 @@ global:
 
   # Lines with fully independent kinematics in every profile.
   # These are UV AGN/QSO-type lines, including two blends: SiIV+OIV] 1399 and
-  # CIII]+SiIII] 1908.
+  # CIII]+SiIII] 1908. OI 1304 and HeII 1640 are not fit, because their kinematics
+  # are poorly constrained; Lya and NV are in the lya_nv group, below.
   free_lines:
-    - lyalpha
-    - nv_1240
-    - oi_1304
     - siliv_oiv_1399
     - civ_1549
-    - heii_1640
     - aliii_1857
     - ciii_siliii_1908
 
@@ -154,6 +151,19 @@ global:
       members: []
       prior: {vshift: 100.0, sigma: 100.0}
       final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
+
+    - name: lya_nv
+      role: broad
+      # NV 1240 is on the red wing of Lya, so its own kinematics are poorly
+      # constrained; without it, Lya absorbs its flux.
+      anchor: lyalpha
+      bounds:
+        sigma:  {min: 1.0,     max: 10000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members:
+        - nv_1240
+      prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
     - name: mgii_pair
       role: broad
