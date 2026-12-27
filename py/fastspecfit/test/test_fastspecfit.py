@@ -178,7 +178,7 @@ def test_fastspec(fastspec_output):
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_fastspec_hii_morelines(fastspec_hii_output):
-    """The HII-region maximal line list (86 lines) exceeds the FITS 999-column
+    """The HII-region maximal line list (81 lines) exceeds the FITS 999-column
     limit, triggering the FASTSPEC/MORELINES HDU split (see issue #236)."""
     import fitsio
     from fastspecfit.io import read_fastspecfit, MAX_FASTSPEC_COLUMNS, MORELINES_IDCOLS

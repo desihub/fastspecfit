@@ -213,9 +213,12 @@ profiles:
   # ---------------------------------------------------------------------------
   narrow_only:
   # ---------------------------------------------------------------------------
-  # Preferred when no significant broad Balmer component is detected.
+  # Always used, since the broad Balmer lines are not fit by default. To fit them
+  # (e.g., in low-mass AGN), copy this file, and copy the fixed_lines of
+  # narrow_only and the broad_balmer group of narrow_broad from
+  # emline-constraints.yaml.
   # Two kinematic groups: all forbidden lines share [OIII] 5007; all narrow
-  # Balmer + HeI share Halpha. Broad Balmer amplitudes are fixed to zero.
+  # Balmer + HeI share Halpha.
 
     kinematic_groups:
 
@@ -318,13 +321,7 @@ profiles:
 
     free_lines: []
 
-    # Broad Balmer components are not fitted in this model.
-    fixed_lines:
-      - halpha_broad
-      - hbeta_broad
-      - hgamma_broad
-      - hdelta_broad
-      - hepsilon_broad
+    fixed_lines: []
 
     # Fitting strategy for this profile: what to relax is specified per group above.
     final_pass:
@@ -336,10 +333,9 @@ profiles:
   # ---------------------------------------------------------------------------
   narrow_broad:
   # ---------------------------------------------------------------------------
-  # Preferred when a significant broad Balmer component is detected.
-  # Three kinematic groups: all narrow lines (Balmer + HeI + forbidden) share
-  # Halpha; [OIII] 4959,5007 have separate kinematics; broad Balmer lines
-  # share Halpha_broad. The [OIII] doublet is kept separate because it
+  # Only used if broad Balmer lines are added (see narrow_only), but it must
+  # still place every line. Two kinematic groups: all narrow lines (Balmer + HeI +
+  # forbidden) share Halpha; [OIII] 4959,5007 have separate kinematics, because it
   # frequently shows an outflow component distinct from the other forbidden lines.
 
     kinematic_groups:
@@ -444,22 +440,6 @@ profiles:
         # Keep the doublet fully tied at all times.
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
-
-      - name: broad_balmer
-        role: broad_balmer
-        anchor: halpha_broad
-        bounds:
-          sigma:  {min: 1.0,     max: 10000.0}
-          vshift: {min: -2500.0, max: 2500.0}
-        members:
-          - hbeta_broad
-          - hgamma_broad
-          - hdelta_broad
-          - hepsilon_broad
-        # Keep broad Balmer lines fully tied: faint higher-order members need
-        # the constraint provided by the bright halpha_broad anchor.
-        prior: {vshift: 500.0, sigma: 1000.0}
-        final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
     free_lines:  []
     fixed_lines: []

@@ -336,6 +336,8 @@ def test_hii_lines(ec):
     # individual lines of the blends and the poorly constrained UV lines
     assert set(master['name']) - set(ec.line_roles) - set(hii.line_roles) == {
         'siliv_1396', 'siliii_1892', 'ciii_1908', 'oi_1304', 'heii_1640'}
+    # broad Balmer lines are not fit in HII regions
+    assert 'broad_balmer' not in hii.line_roles.values()
 
 
 # ── Group 3: line_bounds ──────────────────────────────────────────────────────
