@@ -7,8 +7,11 @@ Change Log
 Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 <versioning policy>` at the bottom of this page.
 
-4.0.0 (unreleased)
+4.0.0 (2026-12-27)
 ------------------
+
+* Remove the ``INIT_BALMER_BROAD`` column, and do not fit broad Balmer lines
+  in the HII-region line list.
 
 * Only measure equivalent widths where the continuum signal-to-noise
   ratio is at least 1.0, drop OI 1304 and HeII 1640 from the default
@@ -708,9 +711,13 @@ Versioning Policy
 -----------------
 
 ``FastSpecFit`` follows `semantic versioning`_ (MAJOR.MINOR.PATCH). The public
-interface includes the command-line interface, the documented Python API, and
-the output data model, by which we mean the HDUs, columns, and header keywords
-and the meaning and units of each column.
+interface includes the command-line interface, the public Python API, and the
+output data model, by which we mean the HDUs, columns, and header keywords and
+the meaning and units of each column. The public Python API is
+``fastspecfit.io.read_fastspecfit``, ``fastspecfit.models.build_models``,
+``fastspecfit.emlines.line_flux_error``, and the ``fastspecfit.stacking`` module;
+everything else in the :ref:`API documentation <api>` is for developers and can
+change in a minor release.
 
 * A patch release (e.g., 3.7.1) fixes bugs so that the code behaves as
   documented, without adding, removing, renaming, or redefining any
