@@ -428,7 +428,6 @@ Name                        Type         Units                         Descripti
              INIT_VSHIFT_UV      float32                        km / s Initial velocity shift for the UV emission lines.
          INIT_VSHIFT_NARROW      float32                        km / s Like INIT_VSHIFT_UV but for the narrow (forbidden and Balmer) emission lines.
          INIT_VSHIFT_BALMER      float32                        km / s Like INIT_VSHIFT_UV but for the broad Balmer emission lines.
-          INIT_BALMER_BROAD         bool                               A broad Balmer line was initially identified in the spectral range.
              DELTA_LINECHI2      float32                               Decrease in chi-squared from adding broad Balmer lines.
              DELTA_LINENDOF        int32                               Number of additional free parameters with broad Balmer lines.
              DELTA_KINECHI2      float32                               Decrease in chi-squared from relaxing the kinematic constraints.

@@ -2282,7 +2282,6 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         fastfit['INIT_VSHIFT_UV'] = data['linevshift_broad']
         fastfit['INIT_VSHIFT_NARROW'] = data['linevshift_narrow']
         fastfit['INIT_VSHIFT_BALMER'] = data['linevshift_balmer_broad']
-        fastfit['INIT_BALMER_BROAD'] = data['balmerbroad']
 
         fastfit['APERCORR'] = median_apercorr
         for iband, band in enumerate(phot.synth_bands):

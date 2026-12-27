@@ -2453,7 +2453,6 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             add_field('INIT_VSHIFT_UV', dtype='f4', unit=u.kilometer / u.second)
             add_field('INIT_VSHIFT_NARROW', dtype='f4', unit=u.kilometer / u.second)
             add_field('INIT_VSHIFT_BALMER', dtype='f4', unit=u.kilometer / u.second)
-            add_field('INIT_BALMER_BROAD', dtype=bool)
 
         if mode.fit_spectra:
             # Add chi2 metrics
