@@ -10,9 +10,9 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.0.0 (unreleased)
 ------------------
 
-* Only measure equivalent widths where the continuum is well-detected,
-  drop OI 1304 and HeII 1640 from the default line list, and tie the
-  kinematics of NV 1240 to Lya [`PR #337`_].
+* Only measure equivalent widths where the continuum signal-to-noise
+  ratio is at least 1.0, drop OI 1304 and HeII 1640 from the default
+  line list, and tie the kinematics of NV 1240 to Lya [`PR #337`_].
 
 * Add tools for validating new versions; see :ref:`validation` [`PR #336`_]:
 
