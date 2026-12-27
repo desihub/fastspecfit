@@ -310,6 +310,28 @@ def test_gather_tractorphot_positional_match(legacysurveydir):
     assert out['FLUX_R'][0] == OBJ_B['FLUX_R']
 
 
+def test_gather_tractorphot_positional_match_many(tmp_path):
+    """Match several targets on one brick by position."""
+    from fastspecfit.photometry import gather_tractorphot
+
+    sources = [OBJ_A, OBJ_B, dict(OBJ_A, OBJID=300, RA=150.02, DEC=2.02, FLUX_R=30.),
+               dict(OBJ_A, OBJID=400, RA=150.03, DEC=2.03, FLUX_R=40., BRICK_PRIMARY=False)]
+    legacysurveydir = tmp_path / 'dr9'
+    _write_fake_tractor_brick(str(legacysurveydir / 'south' / 'tractor' / BRICK[:3] / f'tractor-{BRICK}.fits'),
+                              sources)
+
+    # in a different order from the file, with two targets on one source, a
+    # target which is not near any source, and one near a source which is not primary
+    offset = 0.3 / 3600.
+    cat = Table({'TARGETID': np.arange(1, 6),
+                 'TARGET_RA': [150.02, 150.00, 150.02 + offset, 150.05, 150.03],
+                 'TARGET_DEC': [2.02, 2.00, 2.02, 2.05, 2.03]})
+    out = gather_tractorphot(cat, legacysurveydir=str(legacysurveydir))
+    assert list(out['TARGETID']) == list(cat['TARGETID'])
+    assert list(out['OBJID']) == [300, 100, 300, 0, 0]
+    assert list(out['FLUX_R']) == [30., 10., 30., 0., 0.]
+
+
 def test_gather_tractorphot_repair_path(legacysurveydir):
     """Regression test: a RELEASE mismatch must trigger a positional
     re-match whose result is merged back into the output (out[bug] = bugout).

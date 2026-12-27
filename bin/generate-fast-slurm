@@ -125,7 +125,7 @@ _SLURM_TEMPLATE = """\
 #SBATCH --output={job_name}-%j.log
 
 echo "Starting {job_name} (job {job_index}/{njobs}) at $(date)"
-echo "Pixels: {npixels} | Targets: {ntargets_total:,d}"
+echo "Files: {nfiles} | Targets: {ntargets_total:,d}"
 
 source {env_script}
 
@@ -235,6 +235,22 @@ def balanced_partition(ntargets, njobs):
     return groups, totals
 
 
+def partition_by_pixel(healpix_ids, ntargets, njobs):
+    """Partition files into at most njobs groups, without splitting any pixels.
+
+    A pixel can have files from several surveys and programs, but a job selects
+    its files by pixel. So if two jobs had the same pixel, they would both fit
+    all of its files.
+    """
+    pixels, ipixel = np.unique(healpix_ids, return_inverse=True)
+    pixel_totals = np.zeros(len(pixels), dtype=np.int64)
+    np.add.at(pixel_totals, ipixel, ntargets)
+
+    pixel_groups, totals = balanced_partition(pixel_totals, min(njobs, len(pixels)))
+    groups = [np.where(np.isin(ipixel, group))[0] for group in pixel_groups]
+    return groups, totals
+
+
 def estimate_minutes(ntargets, nodes, mp, stage):
     """Estimate the run time of a job in minutes, without any padding.
 
@@ -283,7 +299,7 @@ def generate_slurm(args, groups, group_totals, healpix_ids, walltimes):
     else:
         prefix = 'fastspec'
 
-    njobs = sum(1 for g in groups if g)
+    njobs = len(groups)
     idx_width = max(2, len(str(njobs)))
 
     stage_flag = ''
@@ -300,17 +316,10 @@ def generate_slurm(args, groups, group_totals, healpix_ids, walltimes):
     distribution_flag = f' --distribution={args.distribution}' if args.distribution else ''
 
     slurm_files = []
-    job_index = 0
-    for i, (group, total) in enumerate(zip(groups, group_totals)):
-        if not group:
-            continue
-        job_index += 1
-
-        group_pixels = healpix_ids[group]
-        pixels_csv = ','.join(str(p) for p in sorted(group_pixels))
+    for job_index, (group, total, walltime) in enumerate(zip(groups, group_totals, walltimes), 1):
+        pixels_csv = ','.join(str(p) for p in np.unique(healpix_ids[group]))
         pixel_flag = '--uniqpix' if args.coadd_type == 'uniqpix' else '--healpix'
 
-        walltime = walltimes[i]
         job_name = f'{prefix}-{args.specprod}-job{job_index:0{idx_width}d}'
 
         slurm_file = os.path.join(args.outdir_scripts, f'{job_name}.slurm')
@@ -327,7 +336,7 @@ def generate_slurm(args, groups, group_totals, healpix_ids, walltimes):
             job_name=job_name,
             job_index=job_index,
             njobs=njobs,
-            npixels=len(group),
+            nfiles=len(group),
             ntargets_total=int(total),
             env_script=env_script,
             mp=args.mp,
@@ -345,7 +354,7 @@ def generate_slurm(args, groups, group_totals, healpix_ids, walltimes):
 
         with open(slurm_file, 'w') as fh:
             fh.write(content)
-        print(f'  {slurm_file}  ({len(group)} pixels, {int(total):,d} targets, walltime={walltime})')
+        print(f'  {slurm_file}  ({len(group)} files, {int(total):,d} targets, walltime={walltime})')
         slurm_files.append(slurm_file)
 
     return slurm_files
@@ -433,23 +442,20 @@ def main():
         print('Nothing to do.')
         return
 
-    njobs = min(args.njobs, n_files)
+    groups, group_totals = partition_by_pixel(healpix_ids, ntargets, args.njobs)
+    njobs = len(groups)
     if njobs < args.njobs:
-        print(f'Warning: reduced njobs from {args.njobs} to {njobs} (fewer files than jobs).')
-
-    groups, group_totals = balanced_partition(ntargets, njobs)
+        print(f'Warning: reduced njobs from {args.njobs} to {njobs} (fewer pixels than jobs).')
 
     # Print balance summary
-    nonempty = [(g, t) for g, t in zip(groups, group_totals) if g]
-    totals = [t for _, t in nonempty]
     idx_width = max(2, len(str(njobs)))
     print(f'\nPartition across {njobs} job(s)  '
-          f'[imbalance: {max(totals)/max(min(totals), 1):.2f}x]:')
-    walltimes = [] # njobs <= n_files, so there are no empty groups
-    for i, (g, t) in enumerate(nonempty, 1):
+          f'[imbalance: {max(group_totals)/max(min(group_totals), 1):.2f}x]:')
+    walltimes = []
+    for i, (g, t) in enumerate(zip(groups, group_totals), 1):
         est = args.time or estimate_walltime(ntargets[g], args.nodes, args.mp, args.qos, args.stage)
         walltimes.append(est)
-        print(f'  Job {i:0{idx_width}d}: {len(g):5,d} pixels  {int(t):9,d} targets  est. walltime {est}')
+        print(f'  Job {i:0{idx_width}d}: {len(g):5,d} files  {int(t):9,d} targets  est. walltime {est}')
         if args.stage == 'fastspec':
             check_memory(ntargets[g], args.mp)
 

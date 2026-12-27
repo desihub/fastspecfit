@@ -135,8 +135,8 @@ def parse_joblog(joblog):
         for line in F:
             if line.startswith('Starting ') and ' at ' in line:
                 start = parse_date(line.rsplit(' at ', 1)[1])
-            elif line.startswith('Pixels: '):
-                m = re.match(r'Pixels: (\d+) \| Targets: ([\d,]+)', line)
+            elif line.startswith(('Files: ', 'Pixels: ')): # Pixels before version 4.0.0
+                m = re.match(r'\w+: (\d+) \| Targets: ([\d,]+)', line)
                 if m:
                     job['nfiles'], job['ntargets'] = int(m[1]), int(m[2].replace(',', ''))
             elif line.startswith('time srun '):

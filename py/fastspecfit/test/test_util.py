@@ -292,3 +292,36 @@ def test_round_mantissa_special():
     assert np.array_equal(round_mantissa(values, 23), values)
     assert np.array_equal(round_mantissa(np.array([2**30 + 1]), 8), [2**30 + 1])
     assert round_mantissa(values.reshape(2, 1), 8).shape == (2, 1)
+
+
+def test_read_table(tmp_path):
+    """read_table gives the same result as fitsio.read."""
+    import fitsio
+    from fastspecfit.util import read_table
+
+    data = np.zeros(20, dtype=[('ID', 'i8'), ('flux', 'f4', 3), ('NAME', 'U5'), ('Z', 'f8')])
+    data['ID'] = np.arange(20)
+    data['flux'] = np.arange(60).reshape(20, 3)
+    data['NAME'] = [f'n{ii}' for ii in range(20)]
+    data['Z'] = np.linspace(0., 1., 20)
+    filename = str(tmp_path / 'table.fits')
+    fitsio.write(filename, data[:2], extname='FIRST')
+    fitsio.write(filename, data, extname='SECOND')
+
+    rows = np.array([3, 4, 11])
+    for ext, kwargs in ((None, {}), ('SECOND', {}), ('SECOND', {'rows': rows}),
+                        # not in the same order or case as in the file
+                        ('SECOND', {'columns': ['Z', 'FLUX', 'ID']}),
+                        ('SECOND', {'columns': ('NAME', 'ID'), 'rows': rows})):
+        expected = fitsio.read(filename, ext=ext, **kwargs)
+        result = read_table(filename, ext, **kwargs)
+        assert result.dtype == expected.dtype
+        assert np.array_equal(result, expected)
+
+    assert read_table(filename, 'SECOND', upper=True).dtype.names == ('ID', 'FLUX', 'NAME', 'Z')
+
+    # rows do not have to be sorted
+    assert list(read_table(filename, 'SECOND', rows=[7, 2, 7])['ID']) == [7, 2, 7]
+
+    with pytest.raises(ValueError, match='NOTACOLUMN'):
+        read_table(filename, 'SECOND', columns=['ID', 'NOTACOLUMN'])
