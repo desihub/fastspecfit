@@ -583,6 +583,12 @@ For a line which was not fitted (e.g., a broad Balmer line in an object without
 broad lines), or to assume a different width, use
 :func:`fastspecfit.emlines.line_flux_error`.
 
+**Uncertainties.** The inverse variances include the noise in the spectrum, but not
+errors in the continuum model. For most undetected lines, these errors increase the
+scatter in the flux by only about 10%. The exception is HEII_4686, whose
+uncertainties are too small by about 50%. In galaxies, it has more significantly
+negative measurements than positive ones, so inspect the spectra of any detections.
+
 **Negative lines.** Amplitudes, fluxes, and equivalent widths can be negative, so
 the measurements of undetected lines scatter around zero and can be averaged
 without bias. Apply a signal-to-noise ratio cut before taking a logarithm. A
