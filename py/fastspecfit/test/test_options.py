@@ -8,6 +8,8 @@ Tests for the shared command-line options.
 import argparse
 import pytest
 
+from fastspecfit.templates import Templates
+
 # a non-default value for every option which affects the fitting results
 NONDEFAULT = {
     'templates': 'templates.fits', 'templateversion': '9.9.9', 'imf': 'salpeter',
@@ -103,7 +105,8 @@ def _header(**kwargs):
 
 @pytest.fixture
 def fake_templates(tmp_path, monkeypatch):
-    for version, imf in (('2.2.0', 'chabrier'), ('9.9.9', 'chabrier'), ('9.9.9', 'salpeter')):
+    default = Templates.DEFAULT_TEMPLATEVERSION
+    for version, imf in ((default, 'chabrier'), ('9.9.9', 'chabrier'), ('9.9.9', 'salpeter')):
         (tmp_path / version).mkdir(exist_ok=True)
         (tmp_path / version / f'ftemplates-{imf}-{version}.fits').touch()
     monkeypatch.setenv('FTEMPLATES_DIR', str(tmp_path))
@@ -116,11 +119,11 @@ def test_infer_templates(fake_templates, monkeypatch):
     assert _infer(header).templates == str(fake_templates / '9.9.9/ftemplates-salpeter-9.9.9.fits')
     assert _infer(header, imf='chabrier').templates.endswith('9.9.9/ftemplates-chabrier-9.9.9.fits')
     assert _infer(header, templates='mine.fits').templates == 'mine.fits'
-    assert _infer(_header()).templates.endswith('ftemplates-chabrier-2.2.0.fits')
+    assert _infer(_header()).templates.endswith(f'ftemplates-chabrier-{Templates.DEFAULT_TEMPLATEVERSION}.fits')
 
     # never silently use different templates
     with pytest.raises(FileNotFoundError, match='--templates'):
-        _infer(header, templateversion='2.2.0') # no salpeter
+        _infer(header, templateversion=Templates.DEFAULT_TEMPLATEVERSION) # no salpeter
     with pytest.raises(FileNotFoundError, match='--templates'):
         _infer(_header(FTEMPLATES_FILE='custom.fits'))
     monkeypatch.delenv('FTEMPLATES_DIR')

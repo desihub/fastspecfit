@@ -2,7 +2,7 @@
 fastspecfit.test.test_scripts
 =============================
 
-Tests of the scripts which use the merged catalogs.
+Tests of the scripts, most of which use the merged catalogs.
 
 """
 import runpy
@@ -528,3 +528,50 @@ def test_validation_sample():
         for program in ('dark', 'bright'):
             these = (sample['SURVEY'] == survey) & (sample['PROGRAM'] == program)
             assert set(sample['HEALPIX'][these]) == set.union(*[pixels[subset] for subset in subsets])
+
+
+def test_update_dust(tmp_path):
+    """The columns of the dust files alternate between the diffuse and PDR
+    spectra of each Umin (#349), and only the dust spectrum is replaced."""
+    from astropy.io import fits
+    from astropy.table import Table
+    from fastspecfit.util import trapz
+    script = _load('build-templates')
+
+    # In F_lambda, the diffuse dust only emits blueward of 100 microns, in
+    # proportion to Umin, and the PDRs only emit redward.
+    umin = np.array([0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7, 0.8, 1., 1.2, 1.5, 2., 2.5,
+                     3., 4., 5., 7., 8., 12., 15., 20., 25.])
+    wave = np.linspace(1., 1000., 1001) # [micron]
+    blue = wave < 100.
+    columns = [wave]
+    for U in umin:
+        columns += [U * blue * wave**2, 10. * ~blue * wave**2]
+    for model in range(0, 70, 10):
+        np.savetxt(tmp_path / f'DL07_MW3.1_{model:02d}.dat', np.transpose(columns), header='\n')
+
+    infile = tmp_path / 'ftemplates-chabrier-1.0.fits'
+    primary = fits.PrimaryHDU(np.random.default_rng(1).random((1001, 5)))
+    primary.header['EXTNAME'] = 'FLUX'
+    primary.header['VERSION'] = '1.0'
+    metadata = fits.table_to_hdu(Table({'age': np.arange(5.)}))
+    metadata.header['EXTNAME'] = 'METADATA'
+    metadata.header['IMF'] = 'chabrier'
+    fits.HDUList([primary, fits.ImageHDU(np.ones(1001), name='DUSTFLUX'),
+                  fits.ImageHDU(wave * 1e4, name='WAVE'), metadata]).writeto(infile)
+
+    args = (str(infile), '1.1', str(tmp_path), str(tmp_path))
+    outfile = script['update_dust'](*args, umin=2., gamma=0.1)
+    assert outfile == str(tmp_path / '1.1/ftemplates-chabrier-1.1.fits')
+    with fits.open(infile) as old, fits.open(outfile) as new:
+        dust = new['DUSTFLUX'].data.astype('f8') # native byte order
+        np.testing.assert_allclose(dust[~blue].mean() / dust[blue].mean(), 0.1 * 10. / (0.9 * 2.))
+        assert trapz(dust, x=wave * 1e4) == pytest.approx(1.)
+        assert (new['DUSTFLUX'].header['UMIN'], new['DUSTFLUX'].header['GAMMA']) == (2., 0.1)
+        assert (new[0].header['VERSION'], new[0].header['BASEVER']) == ('1.1', '1.0')
+        for name in ('FLUX', 'WAVE', 'METADATA'):
+            np.testing.assert_array_equal(old[name].data, new[name].data)
+
+    # never overwrite an existing file
+    with pytest.raises(IOError, match='exists'):
+        script['update_dust'](*args)

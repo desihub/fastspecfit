@@ -200,6 +200,14 @@ v2.0 (latest release)
     ``TAUV=2``. The other measurements are based on the correct value. This only
     applies to this version of this VAC (fixed in ``4.0.0``; see
     `issue/#327`_).
+  * **Bug**: The dust emission spectrum in the templates has the wrong
+    parameters, so the models are too faint in W3 and W4. In our tests,
+    correcting it makes ``FLUX_SYNTH_PHOTMODEL_W3`` brighter by about 0.03 mag
+    and ``FLUX_SYNTH_PHOTMODEL_W4`` by 0.1-0.3 mag. The effect on the physical
+    properties is negligible: for example, ``TAUV``, ``AGE``, and ``LOGMSTAR``
+    each change by more than one sigma for less than 1% of galaxies. This
+    applies to this and previous versions of this VAC (fixed in ``4.1.0``,
+    using version ``2.3.0`` of the templates; see `issue/#349`_).
 
 v1.0
 ~~~~
@@ -235,6 +243,7 @@ v1.0
 .. _`issue/#263`: https://github.com/desihub/fastspecfit/issues/263
 .. _`issue/#284`: https://github.com/desihub/fastspecfit/issues/284
 .. _`issue/#327`: https://github.com/desihub/fastspecfit/issues/327
+.. _`issue/#349`: https://github.com/desihub/fastspecfit/issues/349
 .. _`PR/#249`: https://github.com/desihub/fastspecfit/pull/249
 .. _`PR/#264`: https://github.com/desihub/fastspecfit/pull/264
 .. _`PR/#309`: https://github.com/desihub/fastspecfit/pull/309
