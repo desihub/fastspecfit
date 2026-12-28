@@ -492,6 +492,147 @@ residual vector stacks spectral and photometric terms.  After convergence,
 the best-fit model without nebular emission is built separately (with no
 dust emission) to measure Dn(4000) and rest-frame continuum fluxes.
 
+\subsection{Correlated flux-calibration uncertainty}
+\label{ssec:fluxcal}
+
+\emph{This section describes a proposed change which is not yet implemented.}
+
+The spectral uncertainties $\sigma_i$ in equation~\eqref{eq:chi2}, including
+the 1\% minimum uncertainty, are independent from pixel to pixel, so they
+average down over the thousands of pixels in a spectrum.  Errors in the flux
+calibration do not: they are correlated over large scales, and if they are
+neglected the broadband shape of the spectrum has far too much weight relative
+to the photometry.
+
+\paragraph{Normalization.}
+A wavelength-independent (gray) calibration error needs no additional term,
+because it is degenerate with the aperture correction.  If the observed
+spectrum is too bright by a factor $1+g$, so is the initial model, and
+equation~\eqref{eq:apercorr} gives
+\begin{equation}
+  \bar{\eta} \;\to\; \frac{\bar{\eta}}{1+g},
+  \qquad\text{so that}\qquad
+  \bar{\eta}\,\flam \;\to\; \frac{\bar{\eta}}{1+g}\,(1+g)\,\flam
+  \;=\; \bar{\eta}\,\flam .
+  \label{eq:gray}
+\end{equation}
+The scaled spectrum, and therefore the final fit, does not change; the reported
+aperture correction does, and should be interpreted as the product of the
+aperture and gray calibration corrections.
+
+\paragraph{Linear tilt.}
+The leading term which $\bar{\eta}$ cannot absorb is a tilt.  Let $d_i$ be the
+aperture-corrected spectrum, $\sigma_i$ its per-pixel uncertainty, and $m_i$ the
+model.  We assume
+\begin{equation}
+  d_i \;=\; m_i\,(1 + a\,x_i) + n_i, \qquad
+  n_i \sim \mathcal{N}(0,\sigma_i^2), \qquad
+  a \sim \mathcal{N}(0,\sigma_{\mathrm{cal}}^2),
+  \label{eq:tilt}
+\end{equation}
+\begin{equation}
+  x_i \;=\; \frac{2\ln(\lambda_i/\lambda_0)}{\ln(\lambda_2/\lambda_1)},
+  \qquad \lambda_0 = \sqrt{\lambda_1\lambda_2},
+  \label{eq:tiltx}
+\end{equation}
+where $\lambda_1=3600$\,\AA\ and $\lambda_2=9800$\,\AA, so that
+$\sigma_{\mathrm{cal}}$ is the fractional uncertainty at either end of the
+spectrum and there is no error at $\lambda_0\approx5940$\,\AA.  The tilt is
+centered near the $r$~band because $\bar{\eta}$, the median over $g$, $r$, and
+$z$, is usually set by the $r$~band if the calibration error is monotonic.
+
+In the calibration term only, we replace $m_i$ with a fixed reference model
+$\hat{m}_i$, namely $\bar{\eta}$ times the initial fit to the spectrum
+(Section~\ref{ssec:vdispfit}).  This keeps the problem linear in $\cc$.  Using
+the model instead of the data also avoids the well-known bias from scaling a
+multiplicative uncertainty by noisy data.  With $u_i = x_i\,\hat{m}_i$ and
+$\mathbf{D}=\mathrm{diag}(\sigma_i^2)$, marginalizing over $a$ gives the
+covariance matrix of the spectrum,
+\begin{equation}
+  \mathbf{C} \;=\; \mathbf{D}
+  + \sigma_{\mathrm{cal}}^2\,\mathbf{u}\,\mathbf{u}^T .
+  \label{eq:calcov}
+\end{equation}
+Since $\mathbf{C}$ does not depend on $\tauv$ or $\cc$, its determinant is a
+constant and can be ignored.
+
+\paragraph{Implementation.}
+Let $\mathbf{r}=\mathbf{D}^{-1/2}(\mathbf{d}-\mathbf{m})$ be the usual weighted
+residuals, $\mathbf{v}=\sigma_{\mathrm{cal}}\mathbf{D}^{-1/2}\mathbf{u}$, and
+$s=\mathbf{v}^T\mathbf{v}$.  The Sherman--Morrison formula gives
+\begin{equation}
+  \chi^2_{\mathrm{spec}}
+  \;=\; (\mathbf{d}-\mathbf{m})^T\,\mathbf{C}^{-1}\,(\mathbf{d}-\mathbf{m})
+  \;=\; \mathbf{r}^T\mathbf{r}
+  - \frac{(\mathbf{v}^T\mathbf{r})^2}{1+s},
+  \label{eq:calchi2}
+\end{equation}
+i.e., the calibration term reduces $\chi^2$ only for residuals which look like a
+tilt.  To use the same least-squares solver, we multiply the spectroscopic rows
+of $\Psi$ and $\mathbf{b}$ by the symmetric whitening matrix
+\begin{equation}
+  \boxed{
+  \mathbf{W} \;=\; (\mathbf{I}+\mathbf{v}\mathbf{v}^T)^{-1/2}
+  \;=\; \mathbf{I} - \gamma\,\mathbf{v}\mathbf{v}^T,
+  \qquad
+  \gamma \;=\; \frac{1}{s}\left(1-\frac{1}{\sqrt{1+s}}\right),
+  }
+  \label{eq:whiten}
+\end{equation}
+so that $\|\mathbf{W}\mathbf{r}\|^2=\chi^2_{\mathrm{spec}}$.  This is never
+formed explicitly: $\mathbf{W}\Psi=\Psi-\gamma\,\mathbf{v}\,(\mathbf{v}^T\Psi)$
+requires one inner product and one subtraction per template.  The photometric
+rows, and equation~\eqref{eq:nnls}, are unchanged.  The current algorithm is
+recovered for $\sigma_{\mathrm{cal}}=0$.
+
+\paragraph{Implied tilt.}
+Equation~\eqref{eq:calchi2} is identical to minimizing
+$\sum_i(d_i-m_i-a\,u_i)^2/\sigma_i^2 + a^2/\sigma_{\mathrm{cal}}^2$ over $a$, so
+this is equivalent to fitting for a tilt with a Gaussian prior.  Its value and
+uncertainty at fixed $\cc$ and $\tauv$ are
+\begin{equation}
+  \hat{a} \;=\; \sigma_{\mathrm{cal}}\,\frac{\mathbf{v}^T\mathbf{r}}{1+s},
+  \qquad
+  \sigma_{\hat{a}} \;=\; \frac{\sigma_{\mathrm{cal}}}{\sqrt{1+s}} .
+  \label{eq:ahat}
+\end{equation}
+The tilt is a diagnostic, not a parameter of the model: over a large sample, a
+mean which differs from zero, or a value which depends on which photometric
+bands are fit, would show that it is absorbing errors in the templates.
+
+\paragraph{Why only linear.}
+At $z=0.2$, a term which is linear in $\ln\lambda$ can absorb about 91\% (rms)
+of the effect of dust attenuation on the spectrum, and a quadratic term
+99.5\%.  A linear term is also exactly degenerate with the slope of a power
+law.  The width of the prior is therefore important, and higher orders would
+remove nearly all of the information on $\tauv$.
+
+\paragraph{Value of $\sigma_{\mathrm{cal}}$.}
+Guy et al.\ (2023) compare DESI spectra of white dwarfs to models and find
+systematic errors of about 2\% over most of the wavelength range, increasing to
+about 6\% below 3700\,\AA.  With $\sigma_{\mathrm{cal}}=0.02$, the uncertainty
+in the $g-z$ color of the spectrum is about 0.03\,mag, comparable to that of the
+photometry with its minimum uncertainties, whereas the per-pixel uncertainties
+alone give 0.008\,mag at a typical signal-to-noise ratio of 3.3 per pixel.
+The 2\% is measured from the \emph{average} residual of many spectra, so the
+error of an individual spectrum may be larger.
+
+This term does not include errors in the Galactic reddening, which are typically
+about 0.01\,mag in $E(B-V)$ (Zhou et al.\ 2025), or 0.02\,mag in $g-z$ for the
+photometry.  They may partly cancel in the spectrum, because the standard-star
+models used for the flux calibration are reddened with the same dust map.
+
+\paragraph{Scope.}
+The calibration term is used in the full spectrophotometric fit
+(Section~\ref{ssec:fullfit}).  The velocity dispersion is fit with the
+per-pixel uncertainties, as before.  For consistency, each Monte Carlo
+realization of the spectrum in the full fit also includes a random tilt,
+$d_i^{(m)} = d_i + \sigma_i\,\epsilon_i^{(m)} +
+\sigma_{\mathrm{cal}}\,\zeta^{(m)}\,u_i$, where $\epsilon_i^{(m)}$ and
+$\zeta^{(m)}$ are standard normal deviates.  The tilt is applied to the continuum
+only, and is mostly removed by the smooth continuum
+(Section~\ref{sec:smooth}) before the emission lines are fit.
+
 
 \section{Nonparametric Smooth Continuum}
 \label{sec:smooth}
@@ -660,6 +801,8 @@ van Dokkum (2009) and Conroy \& Gunn (2010); the C3K stellar library and
 MIST isochrones are described in Choi et al.\ (2016) and references therein.
 The Draine \& Li (2007) dust emission templates, the Nenkova et al.\ (2008)
 AGN torus model, the Vestergaard \& Wilkes (2001) Fe template, and the
-Inoue et al.\ (2014) IGM model are used as described in the text.
+Inoue et al.\ (2014) IGM model are used as described in the text.  The DESI
+spectroscopic pipeline is described in Guy et al.\ (2023, AJ, 165, 144).
+The Galactic reddening errors are from Zhou et al.\ (2025, OJAp, 8, 83).
 
 \end{document}
