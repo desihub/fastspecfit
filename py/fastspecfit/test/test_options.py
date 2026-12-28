@@ -19,7 +19,7 @@ NONDEFAULT = {
     'tauv_bounds': [0., 0.], 'vdisp_nbin': 8, 'broadlinefit': False,
     'ignore_photometry': True, 'use_quasarnet': False, 'constrain_age': True,
     'no_smooth_continuum': True, 'smooth_knot_spacing': 300.,
-    'uncertainty_floor': 0., 'minsnr_balmer_broad': 0., 'write_models': True,
+    'uncertainty_floor': 0., 'fluxcal_uncertainty': 0.03, 'minsnr_balmer_broad': 0., 'write_models': True,
 }
 
 
@@ -69,7 +69,7 @@ def test_forward_model_options():
 
 @pytest.mark.parametrize('kwargs', [
     {'tauv_bounds': [1., 0.]}, {'tauv_bounds': [-1., 0.]},
-    {'smooth_knot_spacing': 0.}, {'input_seeds': '1,2', 'targetids': None}])
+    {'smooth_knot_spacing': 0.}, {'fluxcal_uncertainty': -0.1}, {'input_seeds': '1,2', 'targetids': None}])
 def test_check_fitting_options(kwargs):
     from fastspecfit.options import check_fitting_options
     args = _get_args()

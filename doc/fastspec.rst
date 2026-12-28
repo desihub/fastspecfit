@@ -80,6 +80,7 @@ Required Header Keywords
     NOPHOTO  F                bool  No fitting to photometry carried out.
     BRDLFIT  T                bool  Broad Balmer emission-line modeling attempted.
     UFLOOR   0.01             float Spectroscopic fractional uncertainty floor.
+    FLUXCAL  0.05             float Fractional flux-calibration uncertainty; not present before version 4.1.0.
     SNRBBALM 2.5              float Minimum broad Balmer signal-to-noise ratio.
     CHECKSUM ZHWHZHVFZHVFZHVF str   HDU checksum updated 2022-08-02T19:06:22
     DATASUM  0                str   data unit checksum updated 2022-08-02T19:06:22
@@ -597,6 +598,8 @@ errors in the continuum model. For most undetected lines, these errors increase 
 scatter in the flux by only about 10%. The exception is HEII_4686, whose
 uncertainties are too small by about 50%. In galaxies, it has more significantly
 negative measurements than positive ones, so inspect the spectra of any detections.
+They also do not include the :ref:`flux-calibration uncertainty<flux calibration notes>`,
+which is important for the ratios of widely separated lines.
 
 **Negative lines.** Amplitudes, fluxes, and equivalent widths can be negative, so
 the measurements of undetected lines scatter around zero and can be averaged
@@ -773,6 +776,37 @@ in every realization:
 * SFR: :math:`10^{-12}` / yr times the stellar mass
 * DN4000_MODEL: 0.001
 
+.. _flux calibration notes:
+
+Flux-Calibration Uncertainty
+----------------------------
+
+Errors in the flux calibration are correlated over large scales, so they do not average
+down over the thousands of pixels in a spectrum. When fitting the spectrum and photometry
+together, we therefore include an uncertainty in the overall slope of the spectrum: a
+tilt which is linear in log-wavelength, with a one-sigma amplitude of 5% at 3600 and
+9800 Angstroms and zero near 5940 Angstroms. The value is in the FLUXCAL header keyword,
+and can be changed with ``--fluxcal-uncertainty``; it is zero by default in ``stackfit``.
+An error in the normalization is absorbed by APERCORR, which is therefore the product of
+the aperture correction and any wavelength-independent calibration error.
+
+* **Stellar populations.** The photometry has more influence on the overall shape of the
+  model. In a test sample of BGS galaxies, the median age is lower by 0.6 Gyr and the
+  median stellar mass by 0.05 dex than with no calibration uncertainty; the changes are
+  much smaller for LRGs.
+* **Infrared photometry.** The tilt can also absorb disagreements between the models and
+  the WISE photometry, so it should not be interpreted as a measurement of the
+  calibration error.
+* **Missing cameras.** If there is only one camera, the tilt is mostly a change in the
+  normalization of the spectrum, so use the results with care.
+
+**Emission-line ratios.** The inverse variances of the line fluxes do not include this
+uncertainty, because it is shared by all the lines and cancels for lines which are close
+together. The fractional uncertainty to add in quadrature to a flux ratio is
+``2 * FLUXCAL * abs(ln(wave1 / wave2)) / ln(9800 / 3600)``, at any redshift. For a value
+of 5%, this is 3% for H-alpha / H-beta, 3% for [OII] 3727 / [OIII] 5007, and 0.3% for
+[OIII] 5007 / H-beta. Equivalent widths are not affected.
+
 .. _fit statistics notes:
 
 Fit Statistics
@@ -797,7 +831,8 @@ Differences from Earlier Versions
 ---------------------------------
 
 Before version 4.1.0, there were no FRACFLUX or PHOT_FITBITS columns, and all the
-bandpasses with data were fit.
+bandpasses with data were fit. There was also no flux-calibration uncertainty, i.e.,
+FLUXCAL was zero.
 
 Before version 4.0.0:
 

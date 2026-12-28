@@ -534,3 +534,22 @@ def test_smooth_options_invalid_raise(opts):
     from fastspecfit.fastspecfit import parse
     with pytest.raises(ValueError, match='smooth_knot_spacing'):
         parse(options=f'redrock.fits -o out.fits {opts}'.split())
+
+
+def test_whiten_fluxcal():
+    """The whitened residuals give the chi2 of the full covariance matrix."""
+    from fastspecfit.continuum import whiten_fluxcal
+    rng = np.random.default_rng(1)
+    npix, ntemplates = 50, 3
+    sigma = rng.uniform(0.1, 0.3, npix)
+    calerr = 0.5 * np.linspace(-1., 1., npix)
+    data, coeff = rng.normal(size=npix), rng.normal(size=ntemplates)
+    templates = rng.normal(size=(npix, ntemplates))
+
+    b, Psi = data / sigma, templates / sigma[:, np.newaxis]
+    whiten_fluxcal(b, calerr / sigma)
+    whiten_fluxcal(Psi, calerr / sigma)
+
+    resid = data - templates @ coeff
+    cov = np.diag(sigma**2) + np.outer(calerr, calerr)
+    assert np.isclose(np.sum((b - Psi @ coeff)**2), resid @ np.linalg.solve(cov, resid))

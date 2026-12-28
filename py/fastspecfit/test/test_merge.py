@@ -32,6 +32,7 @@ NONDEFAULT_FASTSPEC = {
     'ignore_photometry': ('NOPHOTO', True),
     'broadlinefit': ('BRDLFIT', False),
     'uncertainty_floor': ('UFLOOR', 0.05),
+    'fluxcal_uncertainty': ('FLUXCAL', 0.03),
     'minsnr_balmer_broad': ('SNRBBALM', 3.5),
 }
 

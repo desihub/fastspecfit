@@ -14,7 +14,8 @@ from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
 from fastspecfit.options import add_fitting_options, add_version_option, check_fitting_options
 from fastspecfit.singlecopy import sc_data, _initialize_sc_data
-from fastspecfit.util import BoxedScalar, MPPool, NMONTE_DEFAULT, SMOOTH_KNOT_SPACING, fsftime
+from fastspecfit.util import (
+    BoxedScalar, MPPool, FLUXCAL_UNCERTAINTY, NMONTE_DEFAULT, SMOOTH_KNOT_SPACING, fsftime)
 from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.cosmo import build_cosmology
 
@@ -117,7 +118,8 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
                  mode='fastspec', constrain_age=False,
                  no_smooth_continuum=False, debug_plots=False, uncertainty_floor=0.01,
                  minsnr_balmer_broad=2.5, nmonte=NMONTE_DEFAULT, seed=1, vdisp_nbin=6,
-                 tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
+                 tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+                 fluxcal_uncertainty=FLUXCAL_UNCERTAINTY):
     """Fit the continuum and emission lines for a single DESI object.
 
     Parameters
@@ -163,6 +165,11 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
     smooth_knot_spacing : float, optional
         Approximate knot spacing of the smooth-continuum spline in Angstroms.
         Defaults to :data:`~fastspecfit.util.SMOOTH_KNOT_SPACING`.
+    fluxcal_uncertainty : float, optional
+        Fractional uncertainty of the flux calibration at either end of the
+        spectrum, modeled as a linear tilt (see
+        :func:`~fastspecfit.continuum.continuum_fastspec`).
+        Defaults to :data:`~fastspecfit.util.FLUXCAL_UNCERTAINTY`.
 
     Returns
     -------
@@ -228,7 +235,8 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
                           no_smooth_continuum=no_smooth_continuum, fastphot=not mode.fit_spectra,
                           fitstack=mode.stacked, debug_plots=debug_plots, nmonte=nmonte,
                           seed=seed, vdisp_nbin=vdisp_nbin, tauv_bounds=tauv_bounds,
-                          smooth_knot_spacing=smooth_knot_spacing)
+                          smooth_knot_spacing=smooth_knot_spacing,
+                          fluxcal_uncertainty=fluxcal_uncertainty)
 
     # Optionally fit the emission-line spectrum.
     if mode.fit_spectra:
@@ -292,6 +300,11 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
 
     if mode.stacked:
         args.ignore_photometry = True
+
+    if args.fluxcal_uncertainty is None:
+        # The errors of the individual spectra average down in a stack, and
+        # are at different rest-frame wavelengths.
+        args.fluxcal_uncertainty = 0. if mode.stacked else FLUXCAL_UNCERTAINTY
 
     missing = [infile for infile in args.redrockfiles if not os.path.isfile(infile)]
     if missing:
@@ -444,7 +457,8 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             'seed':                seeds[iobj],
             'vdisp_nbin':          args.vdisp_nbin,
             'tauv_bounds':         tuple(args.tauv_bounds),
-            'smooth_knot_spacing':       args.smooth_knot_spacing,
+            'smooth_knot_spacing': args.smooth_knot_spacing,
+            'fluxcal_uncertainty': args.fluxcal_uncertainty,
         } for iobj in range(nobj)]
 
 
@@ -524,6 +538,7 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             use_quasarnet=args.use_quasarnet,
             no_smooth_continuum=args.no_smooth_continuum,
             smooth_knot_spacing=args.smooth_knot_spacing,
+            fluxcal_uncertainty=args.fluxcal_uncertainty,
             cosmology=args.cosmology, omega_m=args.omega_m)
 
         return 0

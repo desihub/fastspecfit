@@ -42,6 +42,7 @@ def test_stackfit(stackfit_output):
     import fitsio
     assert os.path.exists(stackfit_output)
     fits = fitsio.FITS(stackfit_output)
+    assert fits[0].read_header()['FLUXCAL'] == 0.
     for hdu in fits:
         if hdu.has_data():
             assert(hdu.get_extname() in ['METADATA', 'SPECPHOT', 'FASTSPEC', 'MODELS'])
@@ -171,6 +172,7 @@ def test_fastspec(fastspec_output):
     import fitsio
     assert os.path.exists(fastspec_output)
     fits = fitsio.FITS(fastspec_output)
+    assert fits[0].read_header()['FLUXCAL'] == 0.05
     for hdu in fits:
         if hdu.has_data():
             assert(hdu.get_extname() in ['METADATA', 'SPECPHOT', 'FASTSPEC', 'MODELS'])

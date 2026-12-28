@@ -39,8 +39,8 @@ described in the :ref:`data model<fastspec datamodel>` pages.
                         [--cosmology {flatLCDM}] [--omega-m OMEGA_M] [--mapdir MAPDIR] [--fphotodir FPHOTODIR] [--fphotofile FPHOTOFILE] [--seed SEED]
                         [--input-seeds INPUT_SEEDS] [--nmonte NMONTE] [--zmin ZMIN] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds MIN MAX] [--tauv-bounds MIN MAX]
                         [--vdisp-nbin VDISP_NBIN] [--no-broadlinefit] [--ignore-photometry] [--ignore-quasarnet] [--constrain-age] [--no-smooth-continuum]
-                        [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR] [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--write-models]
-                        [--debug-plots] [--verbose]
+                        [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR] [--fluxcal-uncertainty FLUXCAL_UNCERTAINTY]
+                        [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--write-models] [--debug-plots] [--verbose]
                         redrockfiles [redrockfiles ...]
 
         options:
@@ -120,6 +120,9 @@ described in the :ref:`data model<fastspec datamodel>` pages.
                                 Approximate knot spacing of the smooth-continuum spline in Angstroms. (default: 800.0)
           --uncertainty-floor UNCERTAINTY_FLOOR
                                 Minimum fractional uncertainty to add in quadrature to the formal inverse variance spectrum. (default: 0.01)
+          --fluxcal-uncertainty FLUXCAL_UNCERTAINTY
+                                Fractional uncertainty of the flux calibration at 3600 and 9800 Angstroms, modeled as a linear tilt of the whole spectrum in the joint fit
+                                to the spectrum and photometry; zero for none. If not set, use 0.05, or zero for stacked spectra. (default: None)
           --minsnr-balmer-broad MINSNR_BALMER_BROAD
                                 Minimum broad Balmer S/N to force broad+narrow-line model. (default: 2.5)
 
