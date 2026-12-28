@@ -10,6 +10,12 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.1.0 (unreleased)
 ------------------
 
+* Use one general solver for all the continuum fits, which is about 40%
+  faster and occasionally finds a better solution but otherwise hardly
+  changes the results, and add the ``--fit-dust-slope`` and
+  ``--dust-slope-bounds`` options and ``DUST_SLOPE`` column to fit the slope
+  of the dust attenuation curve, which is fixed by default [`PR #353`_].
+
 * Correct the dust emission spectrum in the new default templates, version
   2.3.0, which makes the models brighter in W3 and W4 but hardly changes
   the other measurements; add ``--update-dust`` to ``build-templates``
@@ -34,6 +40,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #346`: https://github.com/desihub/fastspecfit/pull/346
 .. _`PR #348`: https://github.com/desihub/fastspecfit/pull/348
 .. _`PR #351`: https://github.com/desihub/fastspecfit/pull/351
+.. _`PR #353`: https://github.com/desihub/fastspecfit/pull/353
 
 4.0.0 (2026-12-27)
 ------------------

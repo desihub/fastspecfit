@@ -60,12 +60,14 @@ class ModelSpectra:
 
 def _stellar_continuum(specphot, redshift, tools, fluxnorm):
     from fastspecfit.continuum import build_stellar_continuum
+    from fastspecfit.io import get_dust_slope
 
     templates = tools['templates']
     return build_stellar_continuum(
         np.asarray(specphot['COEFF'], dtype='f8'), specphot['TAUV'], redshift,
         templates, tools['cosmology'], tools['igm'], fluxnorm=fluxnorm,
-        vdisp=templates.vdisp_kernel(specphot['VDISP']), nebular=False)
+        vdisp=templates.vdisp_kernel(specphot['VDISP']), nebular=False,
+        dust_slope=get_dust_slope(specphot))
 
 
 # Functions which build each of the continuum components in FitMode.components

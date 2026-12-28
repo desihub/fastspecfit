@@ -190,14 +190,14 @@ def fastspec_fixedvdisp_output(filenames, templates, outdir):
 @pytest.fixture(scope='session')
 def fastspec_fixedtauv_output(filenames, templates, outdir):
     """fastspec with equal (non-zero) --tauv-bounds: tau(V) is fixed, not
-    fitted."""
+    fitted. The slope of the attenuation curve is free."""
     from fastspecfit.fastspecfit import fastspec, parse
     outfile = os.path.join(outdir, 'fastspec-fixedtauv.fits')
     cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--specprod {filenames["specprod"]} --templates {templates} '
-           f'--tauv-bounds 0.3 0.3')
+           f'--tauv-bounds 0.3 0.3 --fit-dust-slope --write-models')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 

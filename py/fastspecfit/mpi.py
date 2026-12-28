@@ -500,7 +500,7 @@ def _read_header_options(filename):
     primary header of a catalog, except for ``specprod``, ``coadd_type``, and
     ``mode``."""
     from desiutil.depend import getdep, hasdep
-    from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
+    from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
 
     hdr = fitsio.read_header(filename)
 
@@ -527,7 +527,8 @@ def _read_header_options(filename):
             deps[key] = hdr[key]
 
     # bounds are stored as comma-separated strings
-    bounds = {'VDISPBND': VDISP_BOUNDS, 'TAUVBND': TAUV_BOUNDS}
+    bounds = {'VDISPBND': VDISP_BOUNDS, 'TAUVBND': TAUV_BOUNDS,
+              'SLOPEBND': (DUST_SLOPE, DUST_SLOPE)}
     for key in bounds.keys():
         if key in hdr:
             bounds[key] = tuple(float(val) for val in hdr[key].split(','))
@@ -551,6 +552,7 @@ def _read_header_options(filename):
         'minsnr_balmer_broad': deps['SNRBBALM'],
         'vdisp_nominal': deps['VDISPNOM'],
         'vdisp_bounds': bounds['VDISPBND'], 'tauv_bounds': bounds['TAUVBND'],
+        'dust_slope_bounds': bounds['SLOPEBND'],
         'ignore_photometry': deps['NOPHOTO'], 'broadlinefit': deps['BRDLFIT'],
         'constrain_age': deps['CONSAGE'], 'use_quasarnet': deps['USEQNET'],
         'no_smooth_continuum': deps['NOSCORR'], 'smooth_knot_spacing': deps['SMKNOTS'],

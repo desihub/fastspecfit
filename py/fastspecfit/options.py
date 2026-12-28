@@ -16,7 +16,7 @@ import re
 from fastspecfit import __version__
 from fastspecfit.cosmo import COSMOLOGY_MODELS, DEFAULT_COSMOLOGY, DEFAULT_OMEGA_M
 from fastspecfit.logger import log
-from fastspecfit.templates import Templates, VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
+from fastspecfit.templates import Templates, VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE, DUST_SLOPE_BOUNDS
 from fastspecfit.util import FLUXCAL_UNCERTAINTY, NMONTE_DEFAULT, SMOOTH_KNOT_SPACING
 
 
@@ -187,6 +187,12 @@ def add_fitting_options(parser):
     group.add_argument('--tauv-bounds', type=float, default=TAUV_BOUNDS, nargs=2, metavar=('MIN', 'MAX'),
                        help='Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; '
                        'equal values fix tau(V), e.g. --tauv-bounds 0 0.')
+    group.add_argument('--fit-dust-slope', action='store_true',
+                       help=f'Fit for the power-law slope of the dust attenuation curve, which is otherwise fixed at {DUST_SLOPE}.')
+    group.add_argument('--dust-slope-bounds', type=float, default=None, nargs=2, metavar=('MIN', 'MAX'),
+                       help='Minimum and maximum slope of the dust attenuation curve, given as two space-separated values; implies '
+                       '--fit-dust-slope, except that equal values fix the slope, e.g. --dust-slope-bounds -1 -1. If not set, '
+                       f'--fit-dust-slope uses {DUST_SLOPE_BOUNDS[0]} {DUST_SLOPE_BOUNDS[1]}.')
     group.add_argument('--vdisp-nbin', type=int, default=6, help='Number of grid points for the velocity dispersion chi2 scan.')
     group.add_argument('--no-broadlinefit', default=True, action='store_false', dest='broadlinefit',
                        help='Do not model broad Balmer and helium line-emission.')
@@ -206,6 +212,24 @@ def add_fitting_options(parser):
     group.add_argument('--write-models', action='store_true', help='Write the best-fitting model spectra to a MODELS extension.')
 
 
+def get_dust_slope_bounds(args):
+    """Bounds on the slope of the dust attenuation curve; equal if it is fixed.
+
+    Parameters
+    ----------
+    args : :class:`argparse.Namespace`
+        Parsed options.
+
+    Returns
+    -------
+    :class:`tuple`
+
+    """
+    if args.dust_slope_bounds is not None:
+        return tuple(args.dust_slope_bounds)
+    return DUST_SLOPE_BOUNDS if args.fit_dust_slope else (DUST_SLOPE, DUST_SLOPE)
+
+
 def check_fitting_options(args):
     """Raise an exception if any of the fitting options are invalid.
 
@@ -217,8 +241,11 @@ def check_fitting_options(args):
     """
     errmsg = None
     tauv_lo, tauv_hi = args.tauv_bounds
+    slope_lo, slope_hi = get_dust_slope_bounds(args)
     if tauv_lo < 0. or tauv_lo > tauv_hi:
         errmsg = f'tauv_bounds must be (lo, hi) with 0 <= lo <= hi; got {tuple(args.tauv_bounds)}'
+    elif not slope_lo <= slope_hi <= 0.:
+        errmsg = f'dust_slope_bounds must be (lo, hi) with lo <= hi <= 0; got {(slope_lo, slope_hi)}'
     elif args.smooth_knot_spacing <= 0.:
         errmsg = f'smooth_knot_spacing must be positive; got {args.smooth_knot_spacing}'
     elif args.fluxcal_uncertainty is not None and args.fluxcal_uncertainty < 0.:
@@ -259,7 +286,7 @@ def format_options(args, add_options):
             if value != action.default:
                 options.append(name)
         elif action.nargs is not None: # more than one value
-            if tuple(value) != tuple(action.default):
+            if value is not None and (action.default is None or tuple(value) != tuple(action.default)):
                 options.extend([name, *map(str, value)])
         elif value != action.default:
             options.append(f'{name}={value}')

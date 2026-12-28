@@ -31,6 +31,7 @@ CONTINUUM_QUANTITIES = (
     ('SFR', 'SFR_IVAR', True),
     ('AGE', 'AGE_IVAR', True),
     ('TAUV', 'TAUV_IVAR', False),
+    ('DUST_SLOPE', 'DUST_SLOPE_IVAR', False),
     ('VDISP', 'VDISP_IVAR', False),
     ('DN4000', 'DN4000_IVAR', False),
     ('DN4000_OBS', 'DN4000_IVAR', False),

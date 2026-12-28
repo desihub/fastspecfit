@@ -102,7 +102,9 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | `modes.py` | `FitMode` registry of the fitting modes (`fastspec`, `fastphot`, `stackfit`): driver, output HDU and file prefix, the companion file of each column in merged catalogs, and continuum components (which define the `SPECPHOT` columns) |
 | `options.py` | Command-line options shared by all the drivers and `mpi-fastspecfit`, which forwards them automatically; add new fitting options here. `infer_model_options` gets the model options from a catalog header for `fastqa` and `build_models` |
 | `continuum.py` | `ContinuumTools` class — stellar SED fitting against SPS templates with dust attenuation and velocity dispersion |
-| `vdisp.py` | `VdispSolver` class — variable-projection solver for the stellar velocity dispersion and tau(V), shared by all Monte Carlo realizations of a spectrum |
+| `components.py` | Continuum components, i.e., linear combinations of templates which depend on a few nonlinear parameters (`StellarContinuum`) |
+| `varpro.py` | `VarProSolver` class — general variable-projection solver for the nonlinear parameters (up to about three) and non-negative coefficients of all the continuum fits, shared by all Monte Carlo realizations of an object; used by `ContinuumSolver` in `continuum.py` and `VdispSolver` |
+| `vdisp.py` | `VdispSolver` class — solver for the stellar velocity dispersion and tau(V) |
 | `emlines.py` | `EMFitTools` class — emission-line fitting orchestration |
 | `emline_fit/` | Numba-accelerated emission-line model (Gaussian point evaluation at pixel centers), Jacobian, sparse representation, parameter mapping, variable-projection solver (`solver.py`), and public interface (`interface.py`, `utils.py`) |
 | `models.py` | `build_models` — rebuilds the best-fit model spectra from a catalog; new continuum components are registered in `CONTINUUM_MODELS` |

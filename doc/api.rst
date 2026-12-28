@@ -10,6 +10,9 @@ API
 .. automodule:: fastspecfit.compare
    :members:
 
+.. automodule:: fastspecfit.components
+   :members:
+
 .. automodule:: fastspecfit.continuum
    :members:
 
@@ -74,6 +77,9 @@ API
    :members:
 
 .. automodule:: fastspecfit.validation
+   :members:
+
+.. automodule:: fastspecfit.varpro
    :members:
 
 .. automodule:: fastspecfit.vdisp

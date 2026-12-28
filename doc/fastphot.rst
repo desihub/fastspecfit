@@ -71,6 +71,7 @@ Required Header Keywords
     VDISPNOM 150.0            float Nominal velocity dispersion (km/s).
     VDISPBND 50.0,500.0       str   Velocity dispersion bounds (km/s).
     TAUVBND  0.0,2.0          str   Bounds on the *V*-band optical depth.
+    SLOPEBND -0.7,-0.7        str   Bounds on the slope of the dust attenuation curve.
     COSMO    DESI             str   Cosmology (DESI|flatLCDM); not present before version 4.0.0.
     OMEGAM   0.3              float Matter density parameter; only present if COSMO is not DESI.
     CHECKSUM UKXHaIWHUIWHaIWH str   HDU checksum updated 2022-08-02T00:24:13
@@ -241,6 +242,8 @@ Name                          Type         Units                         Descrip
                         VDISP      float32                        km / s Stellar velocity dispersion.
                          TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
                     TAUV_IVAR      float32                               Inverse variance of TAUV.
+                   DUST_SLOPE      float32                               Power-law slope of the dust attenuation curve; see :ref:`dust slope notes`.
+              DUST_SLOPE_IVAR      float32                               Inverse variance of DUST_SLOPE; zero if it is fixed (the default).
                           AGE      float32                           Gyr Light-weighted age (at rest-frame 5500 Angstrom).
                      AGE_IVAR      float32                      1 / Gyr2 Inverse variance of AGE.
                         ZZSUN      float32                               Logarithmic stellar metallicity relative to solar.

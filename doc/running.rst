@@ -33,18 +33,19 @@ described in the :ref:`data model<fastspec datamodel>` pages.
     .. code-block:: bash
 
         fastspec --help
-        usage: fastspec [-h] -o OUTFILE [--mp MP] [-n NTARGETS] [--firsttarget FIRSTTARGET] [--targetids TARGETIDS] [--input-redshifts INPUT_REDSHIFTS] [--redux_dir REDUX_DIR]
-                        [--specprod SPECPROD] [--redrockfile-prefix REDROCKFILE_PREFIX] [--specfile-prefix SPECFILE_PREFIX] [--qnfile-prefix QNFILE_PREFIX]
-                        [--templates TEMPLATES] [--templateversion TEMPLATEVERSION] [--imf IMF] [--emlinesfile EMLINESFILE] [--constraintsfile CONSTRAINTSFILE]
-                        [--cosmology {flatLCDM}] [--omega-m OMEGA_M] [--mapdir MAPDIR] [--fphotodir FPHOTODIR] [--fphotofile FPHOTOFILE] [--seed SEED]
-                        [--input-seeds INPUT_SEEDS] [--nmonte NMONTE] [--zmin ZMIN] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds MIN MAX] [--tauv-bounds MIN MAX]
-                        [--vdisp-nbin VDISP_NBIN] [--no-broadlinefit] [--ignore-photometry] [--ignore-quasarnet] [--constrain-age] [--no-smooth-continuum]
-                        [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR] [--fluxcal-uncertainty FLUXCAL_UNCERTAINTY]
-                        [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--write-models] [--debug-plots] [--verbose]
+        usage: fastspec [-h] [--version] -o OUTFILE [--mp MP] [-n NTARGETS] [--firsttarget FIRSTTARGET] [--targetids TARGETIDS] [--input-redshifts INPUT_REDSHIFTS]
+                        [--redux_dir REDUX_DIR] [--specprod SPECPROD] [--redrockfile-prefix REDROCKFILE_PREFIX] [--specfile-prefix SPECFILE_PREFIX]
+                        [--qnfile-prefix QNFILE_PREFIX] [--templates TEMPLATES] [--templateversion TEMPLATEVERSION] [--imf IMF] [--emlinesfile EMLINESFILE]
+                        [--constraintsfile CONSTRAINTSFILE] [--cosmology {flatLCDM}] [--omega-m OMEGA_M] [--mapdir MAPDIR] [--fphotodir FPHOTODIR] [--fphotofile FPHOTOFILE]
+                        [--seed SEED] [--input-seeds INPUT_SEEDS] [--nmonte NMONTE] [--zmin ZMIN] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds MIN MAX] [--tauv-bounds MIN MAX]
+                        [--fit-dust-slope] [--dust-slope-bounds MIN MAX] [--vdisp-nbin VDISP_NBIN] [--no-broadlinefit] [--ignore-photometry] [--ignore-quasarnet]
+                        [--constrain-age] [--no-smooth-continuum] [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR]
+                        [--fluxcal-uncertainty FLUXCAL_UNCERTAINTY] [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--write-models] [--debug-plots] [--verbose]
                         redrockfiles [redrockfiles ...]
 
         options:
           -h, --help            show this help message and exit
+          --version             Print the version of FastSpecFit and exit.
 
         I/O and parallelism:
           redrockfiles          Full path to input redrock file(s).
@@ -65,8 +66,8 @@ described in the :ref:`data model<fastspec datamodel>` pages.
         Data locations:
           --redux_dir REDUX_DIR
                                 Optional full path $DESI_SPECTRO_REDUX. (default: None)
-          --specprod SPECPROD   Optional override of the on-disk spectroscopic production directory name under --redux_dir, when it differs from the SPECPROD dependency
-                                recorded in the Redrock/coadd file headers (e.g., a relocated or "mini" production tree). (default: None)
+          --specprod SPECPROD   Optional override of the on-disk spectroscopic production directory name under --redux_dir, when it differs from the SPECPROD dependency recorded
+                                in the Redrock/coadd file headers (e.g., a relocated or "mini" production tree). (default: None)
           --redrockfile-prefix REDROCKFILE_PREFIX
                                 Prefix of the input Redrock file name(s). (default: redrock-)
           --specfile-prefix SPECFILE_PREFIX
@@ -106,8 +107,12 @@ described in the :ref:`data model<fastspec datamodel>` pages.
           --vdisp-bounds MIN MAX
                                 Minimum and maximum velocity dispersion in km/s, given as two space-separated values, e.g. --vdisp-bounds 50 500. (default: (50.0, 500.0))
           --tauv-bounds MIN MAX
-                                Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; equal values fix tau(V), e.g. --tauv-
-                                bounds 0 0. (default: (0.0, 2.0))
+                                Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; equal values fix tau(V), e.g. --tauv-bounds
+                                0 0. (default: (0.0, 2.0))
+          --fit-dust-slope      Fit for the power-law slope of the dust attenuation curve, which is otherwise fixed at -0.7. (default: False)
+          --dust-slope-bounds MIN MAX
+                                Minimum and maximum slope of the dust attenuation curve, given as two space-separated values; implies --fit-dust-slope, except that equal values
+                                fix the slope, e.g. --dust-slope-bounds -1 -1. If not set, --fit-dust-slope uses -1.3 -0.4. (default: None)
           --vdisp-nbin VDISP_NBIN
                                 Number of grid points for the velocity dispersion chi2 scan. (default: 6)
           --no-broadlinefit     Do not model broad Balmer and helium line-emission. (default: True)
@@ -121,8 +126,8 @@ described in the :ref:`data model<fastspec datamodel>` pages.
           --uncertainty-floor UNCERTAINTY_FLOOR
                                 Minimum fractional uncertainty to add in quadrature to the formal inverse variance spectrum. (default: 0.01)
           --fluxcal-uncertainty FLUXCAL_UNCERTAINTY
-                                Fractional uncertainty of the flux calibration at 3600 and 9800 Angstroms, modeled as a linear tilt of the whole spectrum in the joint fit
-                                to the spectrum and photometry; zero for none. If not set, use 0.05, or zero for stacked spectra. (default: None)
+                                Fractional uncertainty of the flux calibration at 3600 and 9800 Angstroms, modeled as a linear tilt of the whole spectrum in the joint fit to the
+                                spectrum and photometry; zero for none. If not set, use 0.05, or zero for stacked spectra. (default: None)
           --minsnr-balmer-broad MINSNR_BALMER_BROAD
                                 Minimum broad Balmer S/N to force broad+narrow-line model. (default: 2.5)
 

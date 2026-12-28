@@ -12,7 +12,7 @@ from types import SimpleNamespace
 @pytest.fixture(scope='module')
 def tools(templates):
     """Minimal stand-in for ContinuumTools at zero redshift."""
-    from fastspecfit.templates import Templates, VDISP_BOUNDS, TAUV_BOUNDS
+    from fastspecfit.templates import Templates, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
 
     T = Templates(template_file=templates)
     wave = np.arange(3800., 6000., 1.)
@@ -23,7 +23,7 @@ def tools(templates):
     norm = np.median(T.flux_nolines[:, (T.wave > 5000.) & (T.wave < 5500.)])
     return SimpleNamespace(
         templates=T, zfactors=np.full(len(T.wave), 1. / norm), nspec=len(wave),
-        vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS,
+        vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS, dust_slope=DUST_SLOPE,
         continuum_to_spectroscopy_batch=continuum_to_spectroscopy_batch)
 
 
@@ -96,6 +96,27 @@ def test_fixed_tauv(tools):
     tauv, vdisp, _ = solver.solve(flux)
     assert tauv == 0.4
     assert np.isclose(vdisp, 180., rtol=2e-3)
+
+
+@pytest.mark.parametrize('tauv, dust_slope', [(0.8, -1.1), (-0.05, -0.7)])
+def test_free_dust_slope(tools, tauv, dust_slope):
+    """The slope of the attenuation curve is nominal if there is no attenuation,
+    e.g., if the spectrum is bluer than the templates because of noise."""
+    from fastspecfit.components import StellarContinuum
+    from fastspecfit.continuum import ContinuumSolver
+    from fastspecfit.templates import DUST_SLOPE_BOUNDS
+
+    T = tools.templates
+    component = StellarContinuum(T.flux_nolines, T.wave, T.dust_klambda, tools.zfactors)
+    coeff = np.zeros(T.ntemplates)
+    coeff[-1], coeff[1] = 1., 0.02
+    flux = tools.continuum_to_spectroscopy_batch(component.model(coeff, tauv, dust_slope)[np.newaxis, :])[0]
+
+    solver = ContinuumSolver(tools, component, specistd=np.full(len(flux), 1e3 / np.median(flux)),
+                             dust_slope_bounds=DUST_SLOPE_BOUNDS)
+    tauv_fit, dust_slope_fit, _, _, _ = solver.solve(specflux=flux)
+    assert np.isclose(tauv_fit, max(tauv, 0.), atol=0.01)
+    assert np.isclose(dust_slope_fit, dust_slope, atol=0.02)
 
 
 def test_zero_spectrum(tools):

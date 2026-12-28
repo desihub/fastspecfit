@@ -17,6 +17,10 @@ from fastspecfit.logger import log
 VDISP_NOMINAL = 150. # [km/s]
 VDISP_BOUNDS = (50., 500.) # [km/s]
 TAUV_BOUNDS = (0., 2.) # V-band optical depth; equal bounds fix tau(V)
+DUST_SLOPE = -0.7 # power-law slope of the attenuation curve
+# Bounds if the slope is fitted, which cover the slopes of star-forming galaxies
+# at 0.5<z<2 (roughly -1.2 to -0.5; Kriek & Conroy 2013, ApJ, 775, L16).
+DUST_SLOPE_BOUNDS = (-1.3, -0.4)
 VDISP_SIGMA_RELATION = (2.30, 0.25) # (a, b): log σ = a + b*(log M* − 11) [km/s]
 
 class Templates(object):
@@ -425,13 +429,15 @@ class Templates(object):
 
 
     @staticmethod
-    def klambda(wave):
+    def klambda(wave, slope=DUST_SLOPE):
         """Construct the total-to-selective dust attenuation curve k(lambda).
 
         Parameters
         ----------
         wave : :class:`numpy.ndarray`
             Rest-frame wavelength array in Angstroms.
+        slope : :class:`float`, optional
+            Power-law slope. Defaults to :data:`DUST_SLOPE`.
 
         Returns
         -------
@@ -439,7 +445,6 @@ class Templates(object):
             Total-to-selective attenuation curve, same shape as ``wave``.
 
         """
-        dust_power = -0.7     # power-law slope
         dust_normwave = 5500. # pivot wavelength
 
-        return (wave / dust_normwave)**dust_power
+        return (wave / dust_normwave)**slope
