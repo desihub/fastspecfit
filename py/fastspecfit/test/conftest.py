@@ -5,12 +5,33 @@ fastspecfit.test.conftest
 """
 import os
 import pathlib
+import shutil
 import pytest
-from urllib.request import urlretrieve
+from urllib.request import urlopen
 
 # Use the non-interactive Agg backend so QA tests can render figures in
 # headless CI environments without a display.
 os.environ.setdefault('MPLBACKEND', 'Agg')
+
+
+def _download(url, filename, timeout=30., ntry=3):
+    """Download a file, trying again if the connection stalls. An incomplete
+    file is never left at ``filename``, since it could end up in a cache."""
+    tmpfile = f'{filename}.tmp'
+    for itry in range(ntry):
+        try:
+            with urlopen(url, timeout=timeout) as response, open(tmpfile, 'wb') as F:
+                shutil.copyfileobj(response, F)
+                size = response.headers['Content-Length']
+                if size is not None and F.tell() != int(size):
+                    raise OSError(f'Incomplete download of {url}')
+            os.replace(tmpfile, filename)
+            return
+        except OSError: # includes URLError and timeouts
+            if os.path.isfile(tmpfile):
+                os.remove(tmpfile)
+            if itry == ntry - 1:
+                raise
 
 
 @pytest.fixture(scope='session')
@@ -58,7 +79,7 @@ def templates(templatedir, template_version):
         else:
             url = f"https://data.desi.lbl.gov/public/external/templates/fastspecfit/{template_version}/{templates_file}"
             try:
-                urlretrieve(url, templates)
+                _download(url, templates)
             except Exception as e:
                 pytest.skip(f'{url} unreachable ({e}) and no local copy at '
                             f'$FTEMPLATES_DIR/{template_version}/{templates_file}')

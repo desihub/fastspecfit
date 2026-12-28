@@ -11,6 +11,7 @@ on:
 jobs:
     tests:
         name: Unit tests
+        timeout-minutes: 30
         runs-on: ${{ matrix.os }}
         strategy:
             fail-fast: false
@@ -49,6 +50,7 @@ jobs:
 
     coverage:
         name: Test coverage
+        timeout-minutes: 30
         runs-on: ${{ matrix.os }}
         strategy:
             fail-fast: false
