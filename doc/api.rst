@@ -79,6 +79,9 @@ API
 .. automodule:: fastspecfit.validation
    :members:
 
+.. automodule:: fastspecfit.varpro
+   :members:
+
 .. automodule:: fastspecfit.vdisp
    :members:
 
