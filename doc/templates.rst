@@ -1,0 +1,85 @@
+.. _templates:
+
+=========
+Templates
+=========
+
+``FastSpecFit`` models the stellar continuum using spectra from the Flexible
+Stellar Population Synthesis code (`FSPS`_), with MIST isochrones and the C3K
+stellar library. There are five templates, each with a constant star formation
+rate in one bin of lookback time: 0-30 Myr, 30-100 Myr, 0.1-1.1 Gyr, 1.1-11.6
+Gyr, and 11.6-13.7 Gyr.
+
+.. _template layouts:
+
+File Layouts
+------------
+
+There are two file layouts, and ``FastSpecFit`` reads both of them.
+
+* **Before version 4.0.0**, there is one set of templates at solar metallicity.
+  The stars and nebular emission are added together, and there is a single dust
+  emission spectrum. The default version is still ``2.3.0``.
+* **Starting with version 4.0.0**, which has not been released, each component is
+  separate, and the stars and nebular emission lines are on a grid of
+  metallicities. For now, ``FastSpecFit`` only uses the templates with solar
+  metallicity.
+
+In the newer layout:
+
+* The nebular continuum is from `PyNeb`_, on a grid of electron temperatures. The
+  temperature at each metallicity is from a fit to the galaxies in `Scholte et
+  al. (2026)`_. There are almost no measurements above
+  :math:`\log_{10}(Z/Z_{\odot})=-0.2`, so it is an extrapolation there.
+* The emission lines are from the FSPS (Cloudy) grid, at the metallicity of the
+  stars. This grid covers -1.3 to +0.3 dex and there is no extrapolation, so
+  templates with a lower (higher) metallicity use the lines at -1.3 (+0.3) dex.
+* The dust emission is from Draine & Li (2007), with separate spectra for the
+  diffuse dust and photodissociation regions, on a grid of PAH fractions.
+
+The docstring of ``bin/build-templates`` describes every extension.
+
+.. _building templates:
+
+Building Templates
+------------------
+
+You only need to build templates to change them. ``bin/build-templates`` needs
+`python-fsps`_, which must be compiled with the C3K_R3K stellar library, and
+PyNeb. From a clone of ``fastspecfit``::
+
+  git clone --recursive https://github.com/moustakas/python-fsps.git $HOME/code/python-fsps
+  export SPS_HOME=$HOME/code/python-fsps/src/fsps/libfsps
+
+  conda env create -f etc/build-templates-env.yml
+  conda activate ftemplates
+  python -m pip install --no-cache-dir $HOME/code/python-fsps
+  python -m pip install .
+
+Then copy the 11 ``.spectra.bin`` files (628 MB) of the stellar library to
+``$SPS_HOME/SPECTRA/C3K_R3K``. They are too large for git, so ask the developers
+for them. ``$SPS_HOME`` must also be set when building templates. To check that
+everything works, this command should print ``(b'mist', b'c3k_r3k_afe+0.0',
+b'DL07')``::
+
+  python -c "import fsps; print(fsps.StellarPopulation().libraries)"
+
+To build the default templates, which takes a few minutes::
+
+  build-templates --version 4.0.0 --templatedir /path/to/templates \
+    --origdir /path/to/templates/original --mp 4
+
+where ``--origdir`` has the input files listed in the docstring of the script.
+The ages, metallicities, and electron temperatures can be any length. For
+example, for young, metal-poor galaxies with hot gas::
+
+  build-templates --version 1.0.0 --tag custom --templatedir /path/to/templates \
+    --origdir /path/to/templates/original --agelims 0,0.004,0.01,0.03,0.1,1.0 \
+    --logmets=-1.6 --te-grid 20000,25000,30000 --te 26000
+
+Use the ``--templates`` option of ``fastspec`` to fit with them.
+
+.. _`FSPS`: https://github.com/cconroy20/fsps
+.. _`PyNeb`: https://github.com/Morisset/PyNeb_devel
+.. _`python-fsps`: https://github.com/moustakas/python-fsps
+.. _`Scholte et al. (2026)`: https://arxiv.org/abs/2601.02463
