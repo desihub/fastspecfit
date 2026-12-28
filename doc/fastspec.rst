@@ -73,6 +73,7 @@ Required Header Keywords
     VDISPNOM 150.0            float Nominal velocity dispersion (km/s).
     VDISPBND 50.0,500.0       str   Velocity dispersion bounds (km/s).
     TAUVBND  0.0,2.0          str   Bounds on the *V*-band optical depth.
+    SLOPEBND -0.7,-0.7        str   Bounds on the slope of the dust attenuation curve.
     COSMO    DESI             str   Cosmology (DESI|flatLCDM); not present before version 4.0.0.
     OMEGAM   0.3              float Matter density parameter; only present if COSMO is not DESI.
     NOSCORR  F                bool  No smooth continuum correction derived.
@@ -257,6 +258,8 @@ Name                          Type         Units                         Descrip
                    VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP.
                          TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
                     TAUV_IVAR      float32                               Inverse variance of TAUV.
+                   DUST_SLOPE      float32                               Power-law slope of the dust attenuation curve; see :ref:`dust slope notes`.
+              DUST_SLOPE_IVAR      float32                               Inverse variance of DUST_SLOPE; zero if it is fixed (the default).
                           AGE      float32                           Gyr Light-weighted age (at rest-frame 5500 Angstrom).
                      AGE_IVAR      float32                      1 / Gyr2 Inverse variance of AGE.
                         ZZSUN      float32                               Logarithmic stellar metallicity relative to solar.
@@ -757,8 +760,8 @@ Uncertainties
 Most uncertainties are half of the central 68% range (16th to 84th percentile) of
 the Monte Carlo realizations, which is insensitive to outliers. The exceptions are:
 
-* The standard deviation is used for TAUV, AGE, and SFR, which can pile up near a
-  lower limit, and for any parameter which is exactly at a bound in more than about
+* The standard deviation is used for TAUV, DUST_SLOPE, AGE, and SFR, which can pile
+  up near a limit, and for any parameter which is exactly at a bound in more than about
   16% of the realizations.
 * DN4000_IVAR and ``ABSMAG*_IVAR_*`` (but not ``ABSMAG*_SYNTH_IVAR_*``) are
   propagated from the measurement uncertainties.
@@ -772,9 +775,39 @@ following parameters, since the scatter is not useful if a parameter is at a bou
 in every realization:
 
 * TAUV: 0.01
+* DUST_SLOPE: 0.01
 * AGE: 0.01 Gyr (the youngest template spans 0-30 Myr)
 * SFR: :math:`10^{-12}` / yr times the stellar mass
 * DN4000_MODEL: 0.001
+
+.. _dust slope notes:
+
+Slope of the Dust Attenuation Curve
+-----------------------------------
+
+The dust attenuation curve is a power law, and by default its slope is fixed at -0.7. Use
+``--fit-dust-slope`` to fit for a slope between -1.3 (steep) and -0.4 (gray), which covers
+the range found by `Kriek & Conroy (2013)`_ for star-forming galaxies, or
+``--dust-slope-bounds`` to choose the range; equal values fix the slope at that value. The
+bounds are in the SLOPEBND header keyword.
+
+This option is experimental, so use the slopes with care:
+
+* **Limits.** In a test sample of 1,396 targets fit with ``fastspec``, about 70% of the BGS
+  galaxies and LRGs with TAUV greater than zero have the steepest allowed slope. The slope
+  may be compensating for other differences between the models and the data, so do not
+  interpret it without further tests.
+* **Uncertainties.** Exclude slopes at either limit, since their uncertainties are often much
+  too small.
+* **No attenuation.** The slope is not defined if TAUV is zero, so DUST_SLOPE is -0.7 (or the
+  nearest limit) and DUST_SLOPE_IVAR is zero.
+* **Photometry.** With only a few bandpasses there are more free parameters than data points,
+  so the slope from ``fastphot`` is often not constrained.
+
+The slope is only free in the final fit, not when fitting for the velocity dispersion or
+estimating the aperture correction.
+
+.. _`Kriek & Conroy (2013)`: https://ui.adsabs.harvard.edu/abs/2013ApJ...775L..16K/abstract
 
 .. _flux calibration notes:
 
@@ -813,7 +846,7 @@ Fit Statistics
 --------------
 
 The statistics are zero if there is no fit. NFREE_CONT includes every template, even
-those with a coefficient of zero, and TAUV if it is fitted, but not the velocity
+those with a coefficient of zero, and TAUV and DUST_SLOPE if they are fitted, but not the velocity
 dispersion, which is fixed in the final fit. CHI2_CONT and CHI2_LINE are based on
 different pixels, so they should not be compared with one another.
 
