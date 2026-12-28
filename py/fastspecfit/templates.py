@@ -21,6 +21,8 @@ DUST_SLOPE = -0.7 # power-law slope of the attenuation curve
 # Bounds if the slope is fitted, which cover the slopes of star-forming galaxies
 # at 0.5<z<2 (roughly -1.2 to -0.5; Kriek & Conroy 2013, ApJ, 775, L16).
 DUST_SLOPE_BOUNDS = (-1.3, -0.4)
+DUST_QPAH = 3.5 # percentage of the dust mass in PAHs (Draine & Li 2007)
+DUST_GAMMA = 0.01 # fraction of the dust mass in photodissociation regions
 VDISP_SIGMA_RELATION = (2.30, 0.25) # (a, b): log σ = a + b*(log M* − 11) [km/s]
 
 class Templates(object):
@@ -63,6 +65,22 @@ class Templates(object):
     read_linefluxes : :class:`bool`, optional
         If ``True``, also read the model emission-line flux arrays.
         Default is ``False``.
+    logzsol : :class:`float` or None, optional
+        Stellar metallicity, log10(Z/Zsun), of the templates to use, which must
+        be in the file. Defaults to solar, or to the only one in the file.
+
+    Notes
+    -----
+    There are two file layouts, and this class presents the same attributes for
+    both. In the older one (before version 4.0.0), ``FLUX`` and ``LINEFLUX``
+    are the spectra with everything included and of the lines alone, for a
+    single set of templates, and ``DUSTFLUX`` is a single spectrum. In the
+    newer one, the stars, nebular continuum, lines, and dust emission are
+    separate, for a grid of metallicities; see ``bin/build-templates``.
+
+    ``flux`` and ``flux_nolines`` are the templates at ``logzsol``, and
+    ``flux_grid`` and ``flux_nolines_grid`` [nmetallicity, ntemplates, npix]
+    are the ones at every metallicity in ``logzsol_grid``.
 
     """
     from fastspecfit.util import C_LIGHT
@@ -87,7 +105,7 @@ class Templates(object):
     def __init__(self, template_file=None, template_version=None, imf=None,
                  mintemplatewave=None, maxtemplatewave=40e4, vdisp_nominal=VDISP_NOMINAL,
                  vdisp_bounds=VDISP_BOUNDS, vdisp_sigma_relation=VDISP_SIGMA_RELATION,
-                 read_linefluxes=False):
+                 read_linefluxes=False, logzsol=None):
         self.init_ffts()
 
         if template_file is None:
@@ -107,13 +125,14 @@ class Templates(object):
         T = fitsio.FITS(template_file)
         templatewave     = T['WAVE'].read()        # [npix]
         wavehdr          = T['WAVE'].read_header() # [npix]
-        templateflux     = T['FLUX'].read()        # [npix x nsed]
-        templatelineflux = T['LINEFLUX'].read()    # [npix x nsed]
-        templateinfo     = T['METADATA'].read()
-        templatehdr      = T['METADATA'].read_header()
 
-        templateflux     = np.transpose(templateflux).copy()
-        templatelineflux = np.transpose(templatelineflux).copy()
+        # The newer files have separate components.
+        self.has_components = 'STARS' in T
+        if self.has_components:
+            read = self._read_components
+        else:
+            read = self._read_combined
+        self.imf, self.logzsol_grid, infos, templateflux, templateflux_nolines = read(T, templatewave)
 
         primhdr = T[0].read_header()
         if 'VERSION' in primhdr:
@@ -140,8 +159,9 @@ class Templates(object):
             self.PIXKMS_BOUNDS = (2750., 9100.)
             self.SIGMA_C3K = Templates.C_LIGHT / (3000. * np.sqrt(8. * np.log(2.))) # 42.4 [km/s]
 
-        self.imf = templatehdr['IMF']
-        self.ntemplates = len(templateinfo)
+        imet = self._metallicity_index(logzsol)
+        self.logzsol = self.logzsol_grid[imet]
+        self.ntemplates = templateflux.shape[1]
 
         if mintemplatewave is None:
             mintemplatewave = np.min(templatewave)
@@ -149,8 +169,10 @@ class Templates(object):
         keeplo = np.searchsorted(templatewave, mintemplatewave, 'left')
         keephi = np.searchsorted(templatewave, maxtemplatewave, 'right')
         self.wave = templatewave[keeplo:keephi]
-        self.flux = templateflux[:, keeplo:keephi]
-        self.flux_nolines = self.flux - templatelineflux[:, keeplo:keephi]
+        self.flux_grid = templateflux[:, :, keeplo:keephi]
+        self.flux_nolines_grid = templateflux_nolines[:, :, keeplo:keephi]
+        self.flux = self.flux_grid[imet]
+        self.flux_nolines = self.flux_nolines_grid[imet]
         self.npix = len(self.wave)
 
         # dust attenuation curve
@@ -171,7 +193,8 @@ class Templates(object):
 
         self.flux_nolines_nomvdisp = self.convolve_vdisp(self.flux_nolines, self.vdisp_nominal_kernel)
 
-        self.info = Table(templateinfo)
+        self.info_grid = infos
+        self.info = infos[imet]
 
         # intrinsic (dust- and line-free) flux density of each template near
         # rest-frame 5500 Angstrom, used to compute the light-weighted age
@@ -185,20 +208,18 @@ class Templates(object):
         if 'dt' not in self.info.colnames:
             log.warning('Template file lacks dt column; SFR will be averaged over ~30 Myr instead of 100 Myr.')
 
-        if 'DUSTFLUX' not in T:
-            errmsg = f'Templates file {template_file} missing mandatory extension DUSTFLUX.'
-            log.critical(errmsg)
-            raise IOError(errmsg)
-
-        # make sure fluxes are normalized to unity
-        dustflux = T['DUSTFLUX'].read()
-        #dustflux /= trapz(dustflux, x=templatewave) # should already be 1.0
-        self.dustflux = dustflux[keeplo:keephi]
-
-        #dusthdr = T['DUSTFLUX'].read_header()
-        #self.qpah     = dusthdr['QPAH']
-        #self.umin     = dusthdr['UMIN']
-        #self.gamma    = dusthdr['GAMMA']
+        # dust emission, normalized to unit luminosity
+        if self.has_components:
+            self._dustwave = T['DUSTWAVE'].read()
+            self._dustbasis = T['DUST'].read() # [nqpah, 2, ndustwave]
+            self._dustqpah = T['DUSTQPAH'].read()
+            self.dustflux = self.dust_emission()
+        else:
+            if 'DUSTFLUX' not in T:
+                errmsg = f'Templates file {template_file} missing mandatory extension DUSTFLUX.'
+                log.critical(errmsg)
+                raise IOError(errmsg)
+            self.dustflux = T['DUSTFLUX'].read()[keeplo:keephi]
 
         # AGNFLUX/AGNWAVE/FEFLUX/FEWAVE are only used by the
         # still-in-development fastqso mode, and are absent from template
@@ -230,8 +251,174 @@ class Templates(object):
         # Read the model emission-line fluxes; only present for
         # template_version>=1.1.1 and generally only useful to a power-user.
         if read_linefluxes:
-            self.linewaves  = T['LINEWAVES'].read()
-            self.linefluxes = T['LINEFLUXES'].read()
+            if self.has_components:
+                self.linewaves  = T['LINEWAVE'].read()
+                self.linefluxes = T['LINES'].read()[imet].T
+            else:
+                self.linewaves  = T['LINEWAVES'].read()
+                self.linefluxes = T['LINEFLUXES'].read()
+
+
+    @staticmethod
+    def _read_combined(T, wave):
+        """Read the templates from a file with the older layout.
+
+        Parameters
+        ----------
+        T : :class:`fitsio.FITS`
+            Open template file.
+        wave : :class:`numpy.ndarray` [npix]
+            Wavelengths of the templates.
+
+        Returns
+        -------
+        imf : :class:`str`
+            Initial mass function.
+        logzsol : :class:`numpy.ndarray` [nmetallicity]
+            Metallicity of each set of templates; NaN if a set has more than one.
+        infos : list of :class:`astropy.table.Table`
+            Age (yr), metallicity, surviving stellar mass, star formation rate,
+            and width of the age bin (yr) of the templates in each set.
+        flux, flux_nolines : :class:`numpy.ndarray` [nmetallicity, ntemplates, npix]
+            Templates with and without the nebular emission lines.
+
+        """
+        flux = np.transpose(T['FLUX'].read()).copy()
+        lineflux = np.transpose(T['LINEFLUX'].read()).copy()
+        info = Table(T['METADATA'].read())
+        logzsol = np.unique(info['zzsun'])
+        logzsol = np.array([logzsol[0] if len(logzsol) == 1 else np.nan], dtype='f8')
+        return (T['METADATA'].read_header()['IMF'], logzsol, [info],
+                flux[np.newaxis], (flux - lineflux)[np.newaxis])
+
+
+    @staticmethod
+    def _read_components(T, wave):
+        """Read the templates from a file with separate components; see
+        :meth:`_read_combined`."""
+        grid, ages, ssp = (T[ext].read() for ext in ('METALLICITY', 'AGE', 'SSPINFO'))
+        shape = (len(grid), len(ages))
+        ssp = {col: ssp[col].reshape(shape) for col in ssp.dtype.names}
+
+        flux_nolines = T['STARS'].read()
+        nebcont = Templates.nebular_continuum(T['NEBCONT'].read(), T['NEBINFO'].read()['TE'], grid['TE'])
+        flux_nolines += ssp['HBETA'][:, :, np.newaxis] * nebcont[:, np.newaxis, :]
+        flux = flux_nolines.copy()
+        if 'LINES' in T:
+            flux += T['LINES'].read() @ Templates.line_profiles(wave, T['LINEWAVE'].read())
+
+        infos = [Table({'age': ages['AGE'], 'zzsun': np.full(len(ages), logzsol, 'f4'),
+                        'mstar': ssp['MSTAR'][i], 'sfr': ssp['SFR'][i], 'dt': ages['DT']})
+                 for i, logzsol in enumerate(grid['LOGZSOL'])]
+        return T[0].read_header()['IMF'], grid['LOGZSOL'].astype('f8'), infos, flux, flux_nolines
+
+
+    def _metallicity_index(self, logzsol):
+        """Index of the given metallicity in the file; see :class:`Templates`."""
+        grid = self.logzsol_grid
+        if logzsol is None:
+            if len(grid) == 1:
+                return 0
+            logzsol = 0.
+        I = np.where(np.isclose(grid, logzsol, rtol=0., atol=1e-3))[0]
+        if len(I) == 0:
+            errmsg = f'Templates file {self.file} has no templates with log10(Z/Zsun)={logzsol}; choose from {grid}.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+        return I[0]
+
+
+    @staticmethod
+    def nebular_continuum(nebcont, te_grid, te):
+        """Interpolate the nebular continuum linearly in electron temperature.
+
+        Parameters
+        ----------
+        nebcont : :class:`numpy.ndarray` [nte, npix]
+            Nebular continuum per unit H-beta luminosity.
+        te_grid : :class:`numpy.ndarray` [nte]
+            Electron temperatures of ``nebcont`` in K, in increasing order.
+        te : :class:`numpy.ndarray` [ntemp]
+            Electron temperatures in K; limited to the range of ``te_grid``.
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [ntemp, npix]
+
+        """
+        te = np.clip(te, te_grid[0], te_grid[-1])
+        weights = np.array([np.interp(te, te_grid, row) for row in np.eye(len(te_grid))]) # [nte, ntemp]
+        return weights.T @ nebcont
+
+
+    @staticmethod
+    def line_profiles(wave, linewave):
+        """Profiles of the nebular emission lines in the templates.
+
+        These are the same as in FSPS (``add_nebular.f90``), i.e., Gaussian in
+        F_nu with a standard deviation of two pixels. They are only meant for
+        photometry.
+
+        Parameters
+        ----------
+        wave : :class:`numpy.ndarray` [npix]
+            Wavelengths of the templates in Angstroms.
+        linewave : :class:`numpy.ndarray` [nline]
+            Wavelengths of the lines in Angstroms.
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [nline, npix]
+            F_lambda profile of each line, for a unit flux.
+
+        """
+        i = np.clip(np.searchsorted(wave, linewave, 'right') - 1, 0, len(wave) - 2)
+        sigma = 2. * (wave[i+1] - wave[i])[:, np.newaxis]
+        linewave = np.asarray(linewave)[:, np.newaxis]
+        return (np.exp(-0.5 * ((wave - linewave) / sigma)**2) / (np.sqrt(2. * np.pi) * sigma) *
+                (linewave / wave)**2)
+
+
+    def dust_emission(self, qpah=DUST_QPAH, gamma=DUST_GAMMA):
+        """Draine & Li (2007) dust emission spectrum.
+
+        Only possible if the templates have separate components. The minimum
+        intensity of the radiation field, Umin, is fixed when they are built.
+
+        Parameters
+        ----------
+        qpah : :class:`float`, optional
+            Percentage of the dust mass in PAHs. Defaults to :data:`DUST_QPAH`.
+        gamma : :class:`float`, optional
+            Fraction of the dust mass heated by a power-law distribution of
+            intensities, i.e., in photodissociation regions. Defaults to
+            :data:`DUST_GAMMA`.
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [npix]
+            Spectrum normalized to unit luminosity.
+
+        """
+        from fastspecfit.util import trapz
+
+        if not self.has_components:
+            errmsg = f'The dust emission in templates file {self.file} is fixed.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+
+        grid = self._dustqpah
+        if not (grid[0] <= qpah <= grid[-1] and 0. <= gamma <= 1.):
+            errmsg = f'qpah={qpah} must be between {grid[0]} and {grid[-1]}, and gamma={gamma} between 0 and 1.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+
+        i = np.clip(np.searchsorted(grid, qpah, 'right') - 1, 0, len(grid) - 2)
+        frac = (qpah - grid[i]) / (grid[i+1] - grid[i])
+        diffuse, pdr = (1. - frac) * self._dustbasis[i] + frac * self._dustbasis[i+1]
+        flux = (1. - gamma) * diffuse + gamma * pdr
+        flux /= trapz(flux, x=self._dustwave)
+        return np.interp(self.wave, self._dustwave, flux, left=0.)
 
 
     def init_ffts(self):
