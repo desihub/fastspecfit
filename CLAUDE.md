@@ -63,7 +63,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 - `build-mini-specprod` (bin script) — subset Redrock/coadd/afterburner/Tractor files for a sample of TARGETIDs into a mini `$DESI_ROOT`-like tree, for testing off-NERSC; `--select` chooses the pixels of a validation sample
 - `vac-statistics` (bin script) — print summary statistics for a FastSpecFit VAC
 - `validate-fast-vac` (bin script) — run fitsverify, HDF5 checksum, and NaN checks across a VAC directory, or write per-directory SHA-256 checksums
-- `build-templates` (bin script) — build the SPS template files; requires `python-fsps`
+- `build-templates` (bin script) — build the SPS template files; requires `python-fsps`, except with `--update-dust`, which only replaces the dust emission spectrum of an existing file
 - `get-cutouts` (bin script) — MPI wrapper to generate image cutouts ahead of a VAC release
 - `fastbayes` (bin script) — grid-based Bayesian broadband-photometry-only fitting (see `fastspecfit.fastbayes`)
 - `fastbayes-qa` (bin script) — regenerate `fastbayes` QA figures from an already-written output file

@@ -283,6 +283,15 @@ v4.0 (latest release)
     1% in the bright program) it is at the upper limit of the fit, ``TAUV=2``.
     The other measurements are based on the correct value. This only applies to
     this version of this VAC (fixed in ``4.0.0``; see `issue/#327`_).
+  * **Bug**: The dust emission spectrum in the templates has the wrong
+    parameters, so the models are too faint in W3 and W4. In our tests,
+    correcting it makes ``FLUX_SYNTH_PHOTMODEL_W3`` brighter by about 0.04 mag
+    and ``FLUX_SYNTH_PHOTMODEL_W4`` by 0.1-0.3 mag. The effect on the physical
+    properties and emission lines is negligible: for example, ``TAUV``,
+    ``AGE``, and ``LOGMSTAR`` each change by more than one sigma for less than
+    1% of galaxies. This applies to this version and v3.0 of this VAC (fixed
+    in ``4.1.0``, using version ``2.3.0`` of the templates; see
+    `issue/#349`_).
   * **Bug**: ``DN4000_IVAR`` is far too large for about half the objects at
     0.92<z<0.96, where the Dn(4000) blue band falls in the camera overlap, and
     ``DN4000_OBS`` is unreliable there; at other redshifts, the uncertainties
@@ -497,6 +506,7 @@ v1.0
 .. _`issue/#303`: https://github.com/desihub/fastspecfit/issues/303
 .. _`issue/#327`: https://github.com/desihub/fastspecfit/issues/327
 .. _`issue/#329`: https://github.com/desihub/fastspecfit/issues/329
+.. _`issue/#349`: https://github.com/desihub/fastspecfit/issues/349
 .. _`PR/#120`: https://github.com/desihub/fastspecfit/pull/120
 .. _`PR/#132`: https://github.com/desihub/fastspecfit/pull/132
 .. _`PR/#135`: https://github.com/desihub/fastspecfit/pull/135

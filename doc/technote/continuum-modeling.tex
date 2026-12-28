@@ -168,6 +168,10 @@ bolometric luminosity:
 Dust self-absorption is neglected.  The DL07 template is built with
 default parameters $q_\mathrm{PAH} = 3.5$, $U_\mathrm{min} = 1.0$, and
 $\gamma = 0.01$ (fraction of dust heated by photodissociation regions).
+Because of a bug, the DL07 template in versions 2.0.0--2.2.0 and 3.0.0--3.0.1 of
+the template files instead has $U_\mathrm{min} \approx 0.4$ and no emission
+from photodissociation regions
+(\url{https://github.com/desihub/fastspecfit/issues/349}).
 
 
 \section{Redshift, IGM, and Flux Scaling}
