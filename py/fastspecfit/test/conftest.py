@@ -81,6 +81,8 @@ def templates(templatedir, template_version):
             try:
                 _download(url, templates)
             except Exception as e:
+                if os.environ.get('GITHUB_ACTIONS'):
+                    raise # otherwise, the checks pass without most of the tests
                 pytest.skip(f'{url} unreachable ({e}) and no local copy at '
                             f'$FTEMPLATES_DIR/{template_version}/{templates_file}')
 
