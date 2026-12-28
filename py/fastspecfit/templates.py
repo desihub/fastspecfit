@@ -77,7 +77,7 @@ class Templates(object):
     AGN_PIXKMS = 75.  # [km/s]
     AGN_PIXKMS_BOUNDS = (1075., 3090.)
 
-    DEFAULT_TEMPLATEVERSION = '2.2.0'
+    DEFAULT_TEMPLATEVERSION = '2.3.0'
     DEFAULT_IMF = 'chabrier'
 
     def __init__(self, template_file=None, template_version=None, imf=None,
