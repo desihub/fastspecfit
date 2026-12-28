@@ -174,7 +174,7 @@ def fastspec_fixedtauv_output(filenames, templates, outdir):
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--specprod {filenames["specprod"]} --templates {templates} '
-           f'--tauv-bounds 0.3 0.3')
+           f'--tauv-bounds 0.3 0.3 --fluxcal-uncertainty 0.05')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 

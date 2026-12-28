@@ -24,6 +24,7 @@ FLUXNORM = 1e17 # flux normalization factor for all DESI spectra [erg/s/cm2/A]
 MASSNORM = 1e10 # mass normalization factor
 NMONTE_DEFAULT = 50
 SMOOTH_KNOT_SPACING = 800. # smooth-continuum spline knot spacing [Angstrom]
+FLUXCAL_UNCERTAINTY = 0. # correlated flux-calibration uncertainty (0 = none)
 
 TINY = np.nextafter(0, 1, dtype=np.float32)
 SQTINY = np.sqrt(TINY)

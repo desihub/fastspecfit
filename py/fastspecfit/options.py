@@ -17,7 +17,7 @@ from fastspecfit import __version__
 from fastspecfit.cosmo import COSMOLOGY_MODELS, DEFAULT_COSMOLOGY, DEFAULT_OMEGA_M
 from fastspecfit.logger import log
 from fastspecfit.templates import Templates, VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
-from fastspecfit.util import NMONTE_DEFAULT, SMOOTH_KNOT_SPACING
+from fastspecfit.util import FLUXCAL_UNCERTAINTY, NMONTE_DEFAULT, SMOOTH_KNOT_SPACING
 
 
 def add_version_option(parser):
@@ -196,6 +196,9 @@ def add_fitting_options(parser):
     group.add_argument('--no-smooth-continuum', action='store_true', help='Do not fit the smooth continuum.')
     group.add_argument('--smooth-knot-spacing', type=float, default=SMOOTH_KNOT_SPACING, help='Approximate knot spacing of the smooth-continuum spline in Angstroms.')
     group.add_argument('--uncertainty-floor', type=float, default=0.01, help='Minimum fractional uncertainty to add in quadrature to the formal inverse variance spectrum.')
+    group.add_argument('--fluxcal-uncertainty', type=float, default=FLUXCAL_UNCERTAINTY,
+                       help='Fractional uncertainty of the flux calibration at 3600 and 9800 Angstroms, modeled as a linear tilt '
+                       'of the whole spectrum in the joint fit to the spectrum and photometry (zero for none).')
     group.add_argument('--minsnr-balmer-broad', type=float, default=2.5, help='Minimum broad Balmer S/N to force broad+narrow-line model.')
 
     group = parser.add_argument_group('Output')
@@ -217,6 +220,8 @@ def check_fitting_options(args):
         errmsg = f'tauv_bounds must be (lo, hi) with 0 <= lo <= hi; got {tuple(args.tauv_bounds)}'
     elif args.smooth_knot_spacing <= 0.:
         errmsg = f'smooth_knot_spacing must be positive; got {args.smooth_knot_spacing}'
+    elif args.fluxcal_uncertainty < 0.:
+        errmsg = f'fluxcal_uncertainty must not be negative; got {args.fluxcal_uncertainty}'
     elif args.input_seeds is not None and args.targetids is None:
         errmsg = 'input_seeds requires targetids.'
 

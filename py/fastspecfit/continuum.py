@@ -13,10 +13,14 @@ from fastspecfit.modes import MIN_SIGMA
 from fastspecfit.photometry import Photometry
 from fastspecfit.templates import VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.util import (
-    C_LIGHT, F32MAX, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
+    C_LIGHT, F32MAX, FLUXCAL_UNCERTAINTY, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
     SMOOTH_KNOT_SPACING,
     quantile, median, percentile_sigma, monte_ivar, var2ivar, trapz_rebin, trapz_rebin_pre,
     _trapz_rebin_batch, fsftime, _uid)
+
+
+# wavelengths [Angstrom] where the tilt of the flux calibration is +/-1 sigma
+FLUXCAL_WAVE = (3600., 9800.)
 
 
 def n_smooth_knots(minwave, maxwave, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
@@ -92,6 +96,28 @@ def eval_smooth_continuum(wave, knots, coeff):
             d[j] = (1. - alpha) * d[j - 1] + alpha * d[j]
 
     return d[k]
+
+
+def whiten_fluxcal(arr, calvec):
+    """Include a correlated uncertainty in weighted residuals, in place.
+
+    If ``v`` is the correlated 1-sigma error of each pixel divided by its
+    independent uncertainty, the covariance matrix of the weighted residuals
+    is ``I + v v^T``. We multiply by the inverse square root of this matrix, so
+    that the sum of the squares is the correct chi2 (see the technical note).
+
+    Parameters
+    ----------
+    arr : :class:`numpy.ndarray` [npix] or [npix, ntemplate]
+        Array already divided by the per-pixel uncertainties, updated in place.
+    calvec : :class:`numpy.ndarray` [npix]
+        Correlated 1-sigma error divided by the per-pixel uncertainties.
+
+    """
+    s = calvec.dot(calvec)
+    if s > 0.:
+        gamma = (1. - 1. / np.sqrt(1. + s)) / s
+        arr -= np.multiply.outer(gamma * calvec, calvec.dot(arr))
 
 
 class ContinuumTools(object):
@@ -1065,7 +1091,8 @@ class ContinuumTools(object):
 
     def _fit_stellar_continuum_varpro(self, templateflux, tauv_bounds,
                                       dust_emission, synthphot, synthspec,
-                                      objflam, objflamistd, specflux, specistd):
+                                      objflam, objflamistd, specflux, specistd,
+                                      calvec=None):
         """Fit stellar continuum via variable projection (VARPRO).
 
         Handles photometry-only, spectroscopy-only, or combined fits.  For fixed ``tauv``, the full model
@@ -1126,6 +1153,9 @@ class ContinuumTools(object):
             log.critical(errmsg)
             raise ValueError(errmsg)
 
+        if synthspec and calvec is not None:
+            whiten_fluxcal(b[:nspec], calvec)
+
         # Scratch buffers reused across every _fill(tauv) call (Brent's method
         # evaluates this ~10-15 times per fit) so the outer-product-sized
         # arrays aren't reallocated on every trial tauv.
@@ -1149,6 +1179,8 @@ class ContinuumTools(object):
             if synthspec:
                 spec_batch = self.continuum_to_spectroscopy_batch(phi)  # (ntemplates, nspec)
                 np.multiply(spec_batch.T, specistd[:, None], out=Psi[:nspec, :])
+                if calvec is not None:
+                    whiten_fluxcal(Psi[:nspec, :], calvec)
             if synthphot:
                 phot_batch = self.continuum_to_photometry_batch(phi)    # (ntemplates, nphot)
                 np.multiply(phot_batch.T, objflamistd[:, None], out=Psi[nspec:, :])
@@ -1192,7 +1224,8 @@ class ContinuumTools(object):
 
     def fit_stellar_continuum(self, templateflux, tauv_bounds=None, dust_emission=True,
                               objflam=None, objflamistd=None, specflux=None,
-                              specistd=None, synthphot=False, synthspec=False):
+                              specistd=None, synthphot=False, synthspec=False,
+                              calvec=None):
         """Fit a stellar continuum at fixed velocity dispersion.
 
         We solve for the V-band optical depth, tau(V), and the non-negative
@@ -1225,6 +1258,9 @@ class ContinuumTools(object):
             True iff fitting objective includes object photometry.
         synthspec: :class:`bool`
             True iff fitting objective includes observed spectrum.
+        calvec : :class:`numpy.ndarray` [nwave] or None
+            Correlated uncertainty of the spectrum relative to its per-pixel
+            uncertainties; see :func:`whiten_fluxcal`.
 
         Returns
         -------
@@ -1248,7 +1284,7 @@ class ContinuumTools(object):
 
         return self._fit_stellar_continuum_varpro(
             templateflux, tauv_bounds, dust_emission, synthphot, synthspec,
-            objflam, objflamistd, specflux, specistd)
+            objflam, objflamistd, specflux, specistd, calvec=calvec)
 
 
     def stellar_continuum_chi2(self, resid, ncoeff, vdisp_fitted,
@@ -1722,7 +1758,8 @@ def _continuum_nominal_vdisp(CTools, templates, specflux, specwave,
 
 def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFAULT,
                        rng=None, uniqueid=0, no_smooth_continuum=False,
-                       debug_plots=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
+                       debug_plots=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+                       fluxcal_uncertainty=FLUXCAL_UNCERTAINTY):
     """Jointly fit the stellar continuum to spectroscopy and broadband photometry.
 
     Parameters
@@ -1749,6 +1786,13 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     smooth_knot_spacing : float, optional
         Approximate knot spacing of the smooth-continuum spline in Angstroms.
         Defaults to :data:`~fastspecfit.util.SMOOTH_KNOT_SPACING`.
+    fluxcal_uncertainty : float, optional
+        Fractional uncertainty of the flux calibration at 3600 and 9800
+        Angstroms, modeled as a tilt which is linear in log-wavelength and
+        zero in between, near the r-band. Used in the joint fit but not to
+        measure the velocity dispersion. An error in the overall normalization
+        is absorbed by the aperture correction. Defaults to
+        :data:`~fastspecfit.util.FLUXCAL_UNCERTAINTY`.
 
     Returns
     -------
@@ -1986,6 +2030,19 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
                     log.info(f'Median aperture correction {median_apercorr:.3f} ' + \
                              f'[{np.min(apercorrs):.3f}-{np.max(apercorrs):.3f}].')
 
+    # Correlated flux-calibration uncertainty, scaled to the preliminary model
+    # (not the data, which would bias the fit). The aperture correction cancels
+    # in calvec.
+    calvec = None
+    if fluxcal_uncertainty > 0.:
+        minwave, maxwave = FLUXCAL_WAVE
+        tilt = 2. * np.log(specwave / np.sqrt(minwave * maxwave)) / np.log(maxwave / minwave)
+        calerr = fluxcal_uncertainty * tilt * CTools.continuum_to_spectroscopy(contmodel)
+        calerr[specivar_nolinemask == 0.] = 0.
+        calvec = calerr * specistd
+        if specflux_monte is not None:
+            specflux_monte += rng.normal(size=nmonte)[:, np.newaxis] * calerr
+
     # Now do the full spectrophotometric fit with the velocity dispersion
     # fixed and the bounds on tauv relaxed.
     t0 = time.time()
@@ -1997,7 +2054,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             input_templateflux, objflam=objflam, objflamistd=objflamistd,
             specflux=specflux*median_apercorr,
             specistd=specistd/median_apercorr,
-            synthphot=True, synthspec=True)
+            synthphot=True, synthspec=True, calvec=calvec)
 
         if np.all(coeff == 0.):
             if not _warned_zero_coeff[0]:
@@ -2034,6 +2091,11 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             resid, ncoeff=nage, vdisp_fitted=False, split=len(specflux),
             ndof_spec=ndof_cont, ndof_phot=ndof_phot,
             tauv_fitted=not CTools.fixed_tauv)
+
+        if calvec is not None:
+            # best-fitting tilt given the model; resid is (model - data)
+            caltilt = -fluxcal_uncertainty * calvec.dot(resid[:npix]) / np.sqrt(1. + calvec.dot(calvec))
+            log.info(f'Flux-calibration tilt {100.*caltilt:.2f}% (prior {100.*fluxcal_uncertainty:.2f}%).')
 
     log.debug(fsftime('fit_fastspec', time.time()-t0,
                       context=f'nage={nage}, chi2_cont={fitstats.get("CHI2_CONT", 0.):.1f}, ndof_cont={ndof_cont:.0f}, '
@@ -2148,7 +2210,8 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                       nmonte=NMONTE_DEFAULT, seed=1, constrain_age=False,
                       no_smooth_continuum=False, fitstack=False,
                       fastphot=False, debug_plots=False, vdisp_nbin=6,
-                      tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
+                      tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+                      fluxcal_uncertainty=FLUXCAL_UNCERTAINTY):
     """Fit the non-negative stellar continuum of a single spectrum.
 
     Parameters
@@ -2165,6 +2228,10 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
     smooth_knot_spacing : float, optional
         Approximate knot spacing of the smooth-continuum spline in Angstroms.
         Defaults to :data:`~fastspecfit.util.SMOOTH_KNOT_SPACING`.
+    fluxcal_uncertainty : float, optional
+        Fractional uncertainty of the flux calibration at either end of the
+        spectrum, modeled as a linear tilt (see :func:`continuum_fastspec`).
+        Defaults to :data:`~fastspecfit.util.FLUXCAL_UNCERTAINTY`.
 
     Returns
     -------
@@ -2235,7 +2302,8 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
              continuum_fastspec(redshift, objflam, objflamivar, CTools,
                                 nmonte=nmonte, rng=rng, uniqueid=data['uniqueid'],
                                 debug_plots=debug_plots, no_smooth_continuum=no_smooth_continuum,
-                                smooth_knot_spacing=smooth_knot_spacing)
+                                smooth_knot_spacing=smooth_knot_spacing,
+                                fluxcal_uncertainty=fluxcal_uncertainty)
 
         data['apercorr'] = median_apercorr # needed for the line-fitting
 
