@@ -5,8 +5,8 @@
 This script generates the ``ftemplates-{imf}-{version}.fits`` files that
 FastSpecFit uses to model galaxy stellar continua, nebular emission, dust
 emission, AGN torus emission, and UV iron emission. Running it requires
-``python-fsps`` (and a compiled FSPS library) installed in the active
-environment — see the Notes section for setup instructions — unless only
+``python-fsps`` (and a compiled FSPS library) and ``PyNeb`` installed in the
+active environment — see ``doc/templates.rst`` for how to set it up — unless only
 the dust emission spectrum of an existing file is replaced
 (``--update-dust``).
 
@@ -14,15 +14,17 @@ Usage
 -----
 ::
 
-  time python bin/build-templates --version 2.2.0 \\
+  time python bin/build-templates --version 4.0.0 --mp 4 \\
       --templatedir $DESI_ROOT/users/ioannis/fastspecfit/templates
 
-  time python bin/build-templates --version 2.2.0 \\
-      --templatedir $DESI_ROOT/users/ioannis/fastspecfit/templates \\
-      --logmets=-1.,0.,0.3
-
+  # custom ages, metallicities, and electron temperatures
   time python bin/build-templates --version 1.0.0 --tag paper1 --no-agn \\
-      --templatedir /path/to/custom/templates
+      --templatedir /path/to/custom/templates --agelims 0,0.004,0.01,0.03,0.1,1.0 \\
+      --logmets=-1.6 --te-grid 20000,25000,30000 --te 26000
+
+  # the file layout used before version 4.0.0
+  time python bin/build-templates --version 2.3.0 --combined \\
+      --templatedir $DESI_ROOT/users/ioannis/fastspecfit/templates
 
   # only replace the dust emission spectrum; does not need python-fsps
   python bin/build-templates --version 2.3.0 \\
@@ -53,20 +55,76 @@ Stellar spectra are computed with ``python-fsps`` using:
 - Chabrier (2003) IMF (default; Salpeter and Kroupa also supported via
   ``--imf``)
 - MIST isochrones
-- C3K_10K stellar spectral library (R ~ 10000 at 3500-9800 A)
+- C3K_R3K stellar spectral library (R ~ 3000 at 3500-9800 A)
 - Tabular SFH: 5 variable-width age bins from 30 Myr to 13.7 Gyr with
   constant star formation within each bin, following the Prospector
   ``adjust_continuity_agebins`` prescription
 - ``zcontinuous=1`` (metallicity interpolated in log space)
-- Two passes per metallicity grid point: one with nebular emission
-  (``nebemlineinspec=True``) and one without, so the pure line
-  contribution can be isolated as ``LINEFLUX = FLUX - FLUX_nolines``
+- Emission lines from the FSPS (Cloudy) grid, with log U = -2
+- Nebular continuum from PyNeb, with an electron temperature which depends on
+  the metallicity (see ``electron_temperature``)
 
 Output FITS Extensions
 ----------------------
-The output file contains the following extensions (in order). The
-``AGNFLUX``, ``AGNWAVE``, ``FEFLUX``, and ``FEWAVE`` extensions are
-omitted when ``--no-agn`` is passed.
+Shapes are in numpy order. The metallicity, age, T_e, and qPAH axes can have
+any length. ``AGNFLUX``, ``AGNWAVE``, ``FEFLUX``, and ``FEWAVE`` are omitted
+when ``--no-agn`` is passed.
+
+Primary HDU
+    No data. ``VERSION``, ``IMF``, ``ZSUN``, and the versions of the software
+    and FSPS libraries (``DEPNAMnn``/``DEPVERnn``).
+
+``WAVE`` [nwave]
+    Vacuum wavelengths in Angstroms, on the native FSPS grid. The pixels have
+    a constant size of ``PIXKMS`` km/s between ``PIXWAVLO`` and ``PIXWAVHI``.
+
+``METALLICITY`` (table, nmet rows)
+    ``LOGZSOL``, log10(Z/Zsun) of the stars and gas; ``TE``, the electron
+    temperature of the nebular continuum in K; and ``LOGZLINE``, the
+    metallicity of the emission lines, which is limited by the FSPS grid.
+
+``AGE`` (table, nage rows)
+    ``AGE`` and ``DT``, the middle and width of each age bin in yr.
+
+``SSPINFO`` (table, nmet rows of nage elements)
+    ``MSTAR``, the surviving stellar mass fraction; ``SFR`` in Msun/yr;
+    ``QION``, the rate of ionizing photons in 1/s; and ``HBETA``, the H-beta
+    flux in erg/s/cm2 at 10 pc. All are per solar mass formed.
+
+``STARS`` [nmet, nage, nwave]
+    Spectra of the stars in erg/s/cm2/Angstrom at 10 pc per solar mass formed.
+    The ionizing photons which are absorbed by the gas have been removed.
+
+``NEBCONT`` [nte, nwave]
+    Nebular continuum from PyNeb per unit H-beta flux (1/Angstrom). Multiply by
+    ``HBETA`` to get the nebular continuum of each age and metallicity.
+
+``NEBINFO`` (table, nte rows)
+    ``TE``, ``NE``, and ``HE_H``, the electron temperature (K), electron density
+    (cm^-3), and He+/H+ ratio of ``NEBCONT``.
+
+``LINES`` [nmet, nage, nline]
+    Emission-line fluxes in erg/s/cm2 at 10 pc per solar mass formed. The
+    ``SOURCE`` keyword is their origin. This extension is optional.
+
+``LINEWAVE`` [nline]
+    Vacuum wavelengths of the lines in Angstroms.
+
+``DUST`` [nqpah, 2, ndustwave]
+    Draine & Li (2007) spectra (F_lambda) of the diffuse dust and of the
+    photodissociation regions, for the same dust mass and with an arbitrary
+    normalization. The ``UMIN`` keyword is the minimum radiation field strength.
+
+``DUSTWAVE`` [ndustwave], ``DUSTQPAH`` [nqpah]
+    Wavelengths in Angstroms, and percentage of the dust mass in PAHs.
+
+``AGNFLUX``, ``AGNWAVE``, ``FEFLUX``, ``FEWAVE``
+    See below.
+
+Older Layout
+------------
+Before version 4.0.0, and with ``--combined``, the output file contains the
+following extensions (in order).
 
 ``FLUX`` (Primary HDU, float64 [nwave x nmodel])
     Stellar continuum plus nebular emission in units of
@@ -120,36 +178,11 @@ omitted when ``--no-agn`` is passed.
 Notes
 -----
 
-* To use the higher-resolution ``C3K_R10K`` library, see
-  https://github.com/moustakas/c3k/blob/main/README.md for the full
-  recipe. This library has R(lambda/FWHM) = 10000 or
-  R(lambda/dlambda) = 23550 (13 km/s), over 3500-9800 A:
-  https://github.com/moustakas/fsps/tree/master/SPECTRA/C3K_R10K#readme
+* The templates use the ``C3K_R3K`` stellar library, with a resolution
+  R(lambda/FWHM) = 3000 over 3500-9800 A:
+  https://github.com/moustakas/fsps/tree/master/SPECTRA/C3K_R3K#readme
 
-  The original C3K_a library has resolution R(lambda/FWHM) = 3000 or
-  R(lambda/dlambda) = 7065 (42 km/s), over 2750-9100 A:
-  https://github.com/cconroy20/fsps/tree/master/SPECTRA/C3K#readme
-
-  The R~10000 models are already built, so there's no need to rerun
-  that pipeline -- just clone the pre-built forks and reinstall::
-
-    micromamba create -y -n fsps python
-    micromamba activate fsps
-    micromamba install -y numpy scipy astropy
-    python -m pip install desispec fastspecfit
-    cd $HOME/code
-    git clone --recursive https://github.com/moustakas/python-fsps.git
-    export SPS_HOME=$HOME/code/python-fsps/src/fsps/libfsps
-    cd python-fsps
-    python -m pip install . --no-cache-dir --force-reinstall
-    cd
-    python -c "import fsps; sp = fsps.StellarPopulation(); print(sp.libraries)"
-
-  Note: the ``.spectra.bin`` binary files under ``SPECTRA/C3K_R10K/``
-  in the ``fsps`` fork are git-ignored (too large for git) -- make
-  sure they're present at ``$SPS_HOME/SPECTRA/C3K_R10K/`` before
-  reinstalling (see the "Install into FSPS" step in the README linked
-  above if they need to be copied in separately).
+  See ``doc/templates.rst`` for how to set up the environment.
 
 * The nebular emission has the same metallicity as the stars, but the FSPS
   (MIST) nebular grid only covers -1.3 to +0.3 dex. There is no extrapolation:
@@ -175,6 +208,15 @@ import matplotlib.pyplot as plt
 from desispec.interpolation import resample_flux
 from fastspecfit.util import C_LIGHT, trapz
 from fastspecfit.templates import Templates
+
+ZSOLAR = 0.0134 # Asplund et al. (2009); matches the C3K library abundance mixture
+SOLAR_LOGOH = 8.69 # 12+log(O/H) of the Sun (Asplund et al. 2009)
+
+LOGMETS = (-1., -0.75, -0.5, -0.25, 0., 0.25, 0.5) # log10(Z/Zsun)
+NEBULAR_LOGMETS = (-1.3, 0.3) # range of the FSPS (MIST) nebular grid
+TE_GRID = (5000., 7500., 10000., 15000., 20000.) # [K]
+NEBULAR_DENSITY = 100. # electron density [cm^-3]
+NEBULAR_HE_H = 0.085 # He+/H+ by number
 
 
 def _qa_dustem_templates(dustwave, mduste, qpah, umin, gamma, png):
@@ -321,6 +363,35 @@ def read_dustem_grid(origdir):
         dustem[imodel, :, :] = dustem1[:, 1:].T
     dustwave *= 1e4 # [mu --> Angstrom]
     return qpah_grid, umin_grid, dustwave, dustem
+
+
+def build_dustem_basis(origdir, umin=1.):
+    """Build the DL07 spectra of the diffuse dust and PDRs at one Umin.
+
+    Parameters
+    ----------
+    origdir : :class:`str`
+        Directory containing the raw ``DL07_MW3.1_*.dat`` input files.
+    umin : :class:`float`, optional
+        Minimum radiation field strength, which must be in the DL07 grid.
+
+    Returns
+    -------
+    qpah_grid : :class:`numpy.ndarray` [nqpah]
+        Percentage of the dust mass in PAHs.
+    dustwave : :class:`numpy.ndarray` [nwave]
+        Wavelengths in Angstroms.
+    basis : :class:`numpy.ndarray` [nqpah, 2, nwave]
+        F_lambda of the diffuse dust and PDRs. All have the same dust mass, and
+        an arbitrary overall normalization.
+
+    """
+    qpah_grid, umin_grid, dustwave, dustem = read_dustem_grid(origdir)
+    I = np.where(np.isclose(umin_grid, umin))[0]
+    if len(I) == 0:
+        raise ValueError(f'umin={umin} is not in the DL07 grid: {umin_grid}')
+    basis = dustem[:, [2*I[0], 2*I[0]+1], :] / dustwave**2
+    return qpah_grid, dustwave, basis / basis.max()
 
 
 def build_dustem_templates(origdir, qpah=3.5, umin=1., gamma=0.01, png=None):
@@ -499,7 +570,7 @@ def build_agn_templates(origdir, agntau=10., png=None):
 
 
 def build_fsps_templates(models, logages, agebins=None, imf='chabrier',
-                         include_nebular=True):
+                         include_nebular=True, nebular_continuum=True, nebular_emission=True):
     """Build FSPS stellar population synthesis template spectra.
 
     For each entry in ``models``, sets up a tabular star formation history
@@ -528,6 +599,12 @@ def build_fsps_templates(models, logages, agebins=None, imf='chabrier',
     include_nebular : :class:`bool`, optional
         If ``True`` (default), include nebular line and continuum emission
         in the output spectra.
+    nebular_continuum : :class:`bool`, optional
+        If ``False``, leave out the nebular continuum. The ionizing photons are
+        still removed from the spectra of the stars. Default is ``True``.
+    nebular_emission : :class:`bool`, optional
+        If ``False``, leave out all the nebular emission, and keep the ionizing
+        photons. Default is ``True``.
 
     Returns
     -------
@@ -571,8 +648,9 @@ def build_fsps_templates(models, logages, agebins=None, imf='chabrier',
     sp = fsps.StellarPopulation(
         compute_vega_mags=False,
         add_dust_emission=False, # note!
-        add_neb_emission=True,
-        nebemlineinspec=include_nebular,
+        add_neb_emission=nebular_emission,
+        add_neb_continuum=nebular_continuum,
+        nebemlineinspec=include_nebular and nebular_emission,
         imf_type=imfdict[imf],
         #dust_type=0,
         #dust_index=-0.7,
@@ -721,6 +799,10 @@ def update_dust(infile, version, templatedir, origdir, qpah=3.5, umin=1.,
         Name of the new template file.
 
     """
+    with fits.open(infile) as hdus:
+        if 'STARS' in hdus:
+            raise ValueError(f'{infile} has separate components, including a grid of dust emission spectra.')
+
     dustwave, dustflux = build_dustem_templates(origdir, qpah=qpah, umin=umin, gamma=gamma)
     print(f'<IR Dust>: q_PAH = {qpah}, U_min = {umin}, gamma = {gamma}')
 
@@ -803,10 +885,225 @@ def _add_provenance(header, libraries):
     setdep(header, 'DUSTLIB', libraries[2])
 
 
+def electron_temperature(logzsol):
+    """Typical electron temperature of star-forming galaxies, from their metallicity.
+
+    This is a fit to the median Te([OIII]) in bins of O/H of 23,341 DESI
+    galaxies with uncertainties of less than 10% in Te (Scholte et al. 2026,
+    arXiv:2601.02463). There are almost no measurements above
+    12+log(O/H)=8.5, i.e., log10(Z/Zsun)=-0.2, so it is an extrapolation there.
+
+    Parameters
+    ----------
+    logzsol : :class:`numpy.ndarray`
+        log10(Z/Zsun) of the gas.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Electron temperature in K.
+
+    """
+    logoh = SOLAR_LOGOH + np.asarray(logzsol, dtype=float)
+    return 10.**(4.132 - 0.305 * (logoh - 8.))
+
+
+def build_nebular_continuum(wave, te_grid, density=NEBULAR_DENSITY, he_h=NEBULAR_HE_H):
+    """Build the nebular continuum with PyNeb.
+
+    This is the free-bound, free-free, and two-photon emission of hydrogen and
+    singly ionized helium.
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray` [nwave]
+        Wavelengths in Angstroms.
+    te_grid : :class:`numpy.ndarray` [nte]
+        Electron temperatures in K.
+    density : :class:`float`, optional
+        Electron density in cm^-3, which has little effect.
+    he_h : :class:`float`, optional
+        He+/H+ by number.
+
+    Returns
+    -------
+    :class:`numpy.ndarray` [nte, nwave]
+        F_lambda per unit H-beta flux (1/Angstrom).
+
+    """
+    import pyneb as pn
+
+    # The free-bound emission is only tabulated in this range. There is only
+    # free-free emission at longer wavelengths.
+    lo, hi = np.searchsorted(wave, (920., 3.5e5))
+    nebcont = np.zeros((len(te_grid), len(wave)))
+    continuum = pn.Continuum()
+    for cont, te in zip(nebcont, te_grid):
+        kwargs = dict(tem=te, den=density, He1_H=he_h, He2_H=0., HI_label='4_2') # relative to H-beta
+        cont[lo:hi] = continuum.get_continuum(wl=wave[lo:hi], **kwargs)
+        cont[hi:] = continuum.get_continuum(wl=wave[hi:], cont_HI=False, cont_HeI=False,
+                                            cont_HeII=False, cont_2p=False, **kwargs)
+    return nebcont
+
+
+def _build_metallicity(logmet, agelims, imf):
+    """Stars and emission lines of every age at one metallicity.
+
+    Returns
+    -------
+    :class:`dict`
+
+    """
+    agebins, logages = get_age_bins(agelims)
+    models = np.zeros(len(logages), dtype=[('logmet', 'f4'), ('logage', 'f4')])
+    models['logmet'] = logmet
+    models['logage'] = logages
+
+    # The ionizing photons are only in the spectra without nebular emission.
+    _, wave, flux, _, _, _ = build_fsps_templates(
+        models, logages, agebins=agebins, imf=imf, include_nebular=False, nebular_emission=False)
+    I = wave < 911.75
+    hc = 1.98644586e-8 # [erg Angstrom]
+    tenpc2 = 4. * np.pi * (10. * 3.085678e18)**2 # [cm2]
+    qion = np.array([trapz(flux1, x=wave[I]) for flux1 in (flux[I, :].T * wave[I] / hc)]) * tenpc2
+
+    meta, wave, stars, linewave, lines, libraries = build_fsps_templates(
+        models, logages, agebins=agebins, imf=imf, include_nebular=False, nebular_continuum=False)
+
+    return {'wave': wave, 'stars': stars.T, 'linewave': linewave, 'lines': lines.T,
+            'mstar': np.array(meta['mstar']), 'sfr': np.array(meta['sfr']),
+            'age': np.array(meta['age']), 'dt': np.array(meta['dt']), 'qion': qion,
+            'libraries': libraries}
+
+
+def build_components(imf='chabrier', logmets=LOGMETS, agelims=None, umin=1., te_grid=TE_GRID,
+                     te=None, agntau=10., include_agn=True, version='4.0.0', tag=None,
+                     templatedir=None, origdir=None, mp=1):
+    """Build a template file with separate components (version 4.0.0 and later).
+
+    Parameters
+    ----------
+    logmets : :class:`list` of :class:`float`, optional
+        log10(Z/Zsun) of the stars and gas, in increasing order.
+    umin : :class:`float`, optional
+        Minimum radiation field strength of the dust emission, which must be in
+        the DL07 grid.
+    te_grid : :class:`list` of :class:`float`, optional
+        Electron temperatures of the nebular continuum in K, in increasing order.
+    te : :class:`list` of :class:`float` or None, optional
+        Electron temperature in K at each metallicity. Defaults to
+        :func:`electron_temperature`, within the range of ``te_grid``.
+    mp : :class:`int`, optional
+        Number of metallicities to build at once. Each needs about 1.5 GB.
+    imf, agelims, agntau, include_agn, version, tag, templatedir, origdir
+        See :func:`main`.
+
+    Returns
+    -------
+    outfile : :class:`str`
+        Name of the template file.
+
+    """
+    import pyneb as pn
+    from desiutil.depend import setdep
+    from fastspecfit.util import spawn_executor
+
+    logmets, te_grid = np.atleast_1d(logmets).astype(float), np.atleast_1d(te_grid).astype(float)
+    if np.any(np.diff(logmets) <= 0.) or np.any(np.diff(te_grid) <= 0.):
+        raise ValueError('logmets and te_grid must be in increasing order.')
+    if te is None:
+        te = electron_temperature(logmets)
+    te = np.atleast_1d(te).astype(float)
+    if len(te) != len(logmets):
+        raise ValueError('te must have one value for each metallicity.')
+    limited = np.clip(te, te_grid[0], te_grid[-1])
+    for logmet, te1, te2 in zip(logmets, te, limited):
+        note = f' (limited to {te2:.0f} K)' if te1 != te2 else ''
+        print(f'log10(Z/Zsun)={logmet:+.2f}: Te={te1:.0f} K{note}')
+    te = limited
+
+    # fail before the slow part if any of these files are missing
+    qpah, dustwave, dust = build_dustem_basis(origdir, umin=umin)
+    if include_agn:
+        fewave, feflux = build_fe_templates(origdir, version='1.0')
+        agnwave, agnflux = build_agn_templates(origdir, agntau=agntau)
+
+    args = [(logmet, agelims, imf) for logmet in logmets]
+    if mp > 1:
+        with spawn_executor(min(mp, len(args))) as executor:
+            grid = list(executor.map(_build_metallicity, *zip(*args)))
+    else:
+        grid = [_build_metallicity(*args1) for args1 in args]
+
+    first = grid[0]
+    wave, linewave = first['wave'], first['linewave']
+    stack = lambda key: np.array([grid1[key] for grid1 in grid])
+    lines = stack('lines')
+    hbeta = lines[:, :, np.argmin(np.abs(linewave - 4862.7))]
+    nebcont = build_nebular_continuum(wave, te_grid)
+
+    primary = fits.PrimaryHDU()
+    primary.header['VERSION'] = version
+    primary.header['IMF'] = imf
+    primary.header['ZSUN'] = (ZSOLAR, 'adopted solar metallicity (Asplund+09)')
+    _add_provenance(primary.header, first['libraries'])
+    setdep(primary.header, 'PYNEB', pn.__version__)
+    hdus = [primary]
+
+    def add_image(name, data, unit=None, **cards):
+        hdu = fits.ImageHDU(data, name=name)
+        if unit:
+            hdu.header['BUNIT'] = unit
+        for key, card in cards.items():
+            hdu.header[key] = card
+        hdus.append(hdu)
+
+    def add_table(name, **columns):
+        units = {'TE': 'K', 'AGE': 'yr', 'DT': 'yr', 'NE': 'cm-3', 'SFR': 'Msun/yr',
+                 'QION': '1/s', 'HBETA': 'erg/(s cm2)'}
+        table = Table(columns)
+        for col in table.colnames:
+            if col in units:
+                table[col].unit = units[col]
+        hdus.append(fits.BinTableHDU(table, name=name))
+
+    lo, hi = Templates.PIXKMS_BOUNDS
+    add_image('WAVE', wave, 'Angstrom', AIRORVAC=('vac', 'vacuum wavelengths'),
+              PIXWAVLO=(lo, 'lower constant-PIXKMS wavelength [Angstrom]'),
+              PIXWAVHI=(hi, 'upper constant-PIXKMS wavelength [Angstrom]'),
+              PIXKMS=(Templates.PIXKMS, 'constant pixel size within PIXWAVLO-HI [km/s]'),
+              SIGC3K=(Templates.SIGMA_C3K, 'C3K native Gaussian sigma [km/s]'))
+    add_table('METALLICITY', LOGZSOL=logmets, TE=te, LOGZLINE=np.clip(logmets, *NEBULAR_LOGMETS))
+    add_table('AGE', AGE=first['age'], DT=first['dt'])
+    add_table('SSPINFO', MSTAR=stack('mstar'), SFR=stack('sfr'), QION=stack('qion'), HBETA=hbeta)
+    add_image('STARS', stack('stars'), 'erg/(s cm2 Angstrom)')
+    add_image('NEBCONT', nebcont, '1/Angstrom')
+    add_table('NEBINFO', TE=te_grid, NE=np.full(len(te_grid), NEBULAR_DENSITY),
+              HE_H=np.full(len(te_grid), NEBULAR_HE_H))
+    add_image('LINES', lines, 'erg/(s cm2)', SOURCE=('FSPS', 'origin of the line luminosities'))
+    add_image('LINEWAVE', linewave, 'Angstrom', AIRORVAC=('vac', 'vacuum wavelengths'))
+    add_image('DUST', dust, UMIN=(umin, 'minimum radiation field strength'))
+    add_image('DUSTWAVE', dustwave, 'Angstrom')
+    add_image('DUSTQPAH', qpah, 'percent')
+    if include_agn:
+        add_image('AGNFLUX', agnflux, '1/Angstrom', AGNTAU=(agntau, 'optical depth of the torus'))
+        add_image('AGNWAVE', agnwave, 'Angstrom', AIRORVAC=('vac', 'vacuum wavelengths'))
+        add_image('FEFLUX', feflux)
+        add_image('FEWAVE', fewave, 'Angstrom', AIRORVAC=('vac', 'vacuum wavelengths'))
+
+    outfile = _get_outfile(templatedir, imf, version, tag=tag)
+    fits.HDUList(hdus).writeto(outfile, overwrite=True)
+    print(f'Wrote {outfile}')
+    _write_checksum(outfile, imf)
+
+    return outfile
+
+
 def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0.01,
          agntau=10., include_agn=True, test=False, version='1.0.0', tag=None,
          templatedir=None, origdir=None):
-    """Build all templates and write the output FITS file.
+    """Build a template file with the layout from before version 4.0.0; see
+    :func:`build_components` for the newer one.
 
     Orchestrates calls to :func:`build_fsps_templates` (twice — with and
     without nebular emission), :func:`build_dustem_templates`, and
@@ -895,7 +1192,6 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
         logmets = [0.]
 
     nmets = len(logmets)
-    zsolar = 0.0134 # Asplund et al. (2009); matches the C3K library abundance mixture
     print(' <Z/Zsun>: '+', '.join(['{:.2f}'.format(10.**logmet) for logmet in logmets]))
 
     dims = (nages, nmets)
@@ -993,7 +1289,7 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
     hdutable = fits.convenience.table_to_hdu(meta)
     hdutable.header['EXTNAME'] = 'METADATA'
     hdutable.header['IMF'] = imf
-    hdutable.header['ZSUN'] = (zsolar, 'adopted solar metallicity (Asplund+09)')
+    hdutable.header['ZSUN'] = (ZSOLAR, 'adopted solar metallicity (Asplund+09)')
 
     # emission lines
     hduflux6 = fits.ImageHDU(linefluxes)
@@ -1047,16 +1343,28 @@ if __name__ == '__main__':
 
     # DL07 parameters
     # https://python-fsps.readthedocs.io/en/latest/stellarpop_api
-    parser.add_argument('--qpah', type=float, default=3.5, help='DL07 parameter')
+    parser.add_argument('--qpah', type=float, default=3.5, help='DL07 parameter; only with --combined or --update-dust')
     parser.add_argument('--umin', type=float, default=1., help='DL07 parameter')
-    parser.add_argument('--gamma', type=float, default=0.01, help='DL07 parameter')
+    parser.add_argument('--gamma', type=float, default=0.01, help='DL07 parameter; only with --combined or --update-dust')
     # Nenkova+08 parameters
     # https://python-fsps.readthedocs.io/en/latest/stellarpop_api
     parser.add_argument('--agntau', type=float, default=10., help='Nenkova+08 parameter')
     # FSPS parameters
     parser.add_argument('--imf', type=str, default='chabrier', choices=['chabrier', 'salpeter', 'kroupa'],
                         help='Initial mass function')
-    parser.add_argument('--logmets', type=str, default='0.', help='Stellar metallicity values')
+    parser.add_argument('--logmets', type=str, default=None,
+                        help='Comma-separated log10(Z/Zsun) of the stars and gas (e.g., --logmets=-0.5,0). '
+                             f'Defaults to {LOGMETS}, or to solar with --combined.')
+    parser.add_argument('--te-grid', type=str, default=','.join(f'{te:.0f}' for te in TE_GRID),
+                        help='Comma-separated electron temperatures of the nebular continuum [K].')
+    parser.add_argument('--te', type=str, default=None,
+                        help='Comma-separated electron temperature at each metallicity [K]. Defaults to '
+                             'the relation in electron_temperature.')
+    parser.add_argument('--combined', action='store_true',
+                        help='Use the file layout from before version 4.0.0, with the stars and nebular '
+                             'emission added together.')
+    parser.add_argument('--mp', type=int, default=1,
+                        help='Number of metallicities to build at once (about 1.5 GB each); not used with --combined.')
     parser.add_argument('--agelims', type=str, default=None,
                         help='Comma-separated lookback time bin edges in Gyr, ascending, '
                              'of length nages+1 (e.g., 0,0.03,0.1,1.08,11.6,13.7). '
@@ -1080,9 +1388,16 @@ if __name__ == '__main__':
         update_dust(os.path.expandvars(args.update_dust), args.version, templatedir, origdir,
                     qpah=args.qpah, umin=args.umin, gamma=args.gamma, tag=args.tag)
     else:
-        logmets = np.array(args.logmets.split(',')).astype(float)
-        agelims = np.array(args.agelims.split(',')).astype(float) if args.agelims else None
-        main(imf=args.imf, logmets=logmets, agelims=agelims, qpah=args.qpah,
-             umin=args.umin, gamma=args.gamma, agntau=args.agntau, include_agn=not args.no_agn,
-             test=args.test, version=args.version, tag=args.tag, templatedir=templatedir,
-             origdir=origdir)
+        floats = lambda arg: np.array(arg.split(',')).astype(float) if arg else None
+        kwargs = dict(imf=args.imf, agelims=floats(args.agelims), umin=args.umin, agntau=args.agntau,
+                      include_agn=not args.no_agn, version=args.version, tag=args.tag,
+                      templatedir=templatedir, origdir=origdir)
+        logmets = floats(args.logmets)
+        if args.combined:
+            main(logmets=[0.] if logmets is None else logmets, qpah=args.qpah, gamma=args.gamma,
+                 test=args.test, **kwargs)
+        else:
+            if args.test:
+                logmets = [0.]
+            build_components(logmets=LOGMETS if logmets is None else logmets, te_grid=floats(args.te_grid),
+                             te=floats(args.te), mp=args.mp, **kwargs)
