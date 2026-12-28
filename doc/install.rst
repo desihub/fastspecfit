@@ -150,7 +150,7 @@ products, each pointed to by an environment variable.
    Location of the stellar population synthesis template files used by
    ``FastSpecFit`` to model the stellar continuum. Templates are distributed
    via the DESI public data portal and can be downloaded with the command
-   below.
+   below. See :ref:`templates` for more information.
 
 Set these variables and download the required external files::
 

@@ -1,0 +1,27 @@
+# Environment for bin/build-templates; see doc/templates.rst for the instructions.
+# python-fsps is installed separately, because it must be compiled with $SPS_HOME set.
+name: ftemplates
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - gcc
+  - gfortran
+  - cmake
+  - ninja
+  - pip
+  - numpy
+  - scipy
+  - numba
+  - astropy
+  - matplotlib
+  - seaborn
+  - fitsio
+  - h5py
+  - pyyaml
+  - pip:
+    - PyNeb==1.1.32
+    - speclite
+    - desiutil
+    - desispec

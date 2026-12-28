@@ -575,3 +575,10 @@ def test_update_dust(tmp_path):
     # never overwrite an existing file
     with pytest.raises(IOError, match='exists'):
         script['update_dust'](*args)
+
+    # the components of the newer files are the same diffuse dust and PDRs
+    qpah, dustwave, basis = script['build_dustem_basis'](str(tmp_path), umin=2.)
+    assert basis.shape == (7, 2, 1001)
+    mix = 0.9 * basis[3, 0] + 0.1 * basis[3, 1]
+    _, expected = script['build_dustem_templates'](str(tmp_path), qpah=qpah[3], umin=2., gamma=0.1)
+    np.testing.assert_allclose(mix / trapz(mix, x=dustwave), expected)
