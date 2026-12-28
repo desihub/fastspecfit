@@ -6,7 +6,9 @@ This script generates the ``ftemplates-{imf}-{version}.fits`` files that
 FastSpecFit uses to model galaxy stellar continua, nebular emission, dust
 emission, AGN torus emission, and UV iron emission. Running it requires
 ``python-fsps`` (and a compiled FSPS library) installed in the active
-environment — see the Notes section for setup instructions.
+environment — see the Notes section for setup instructions — unless only
+the dust emission spectrum of an existing file is replaced
+(``--update-dust``).
 
 Usage
 -----
@@ -21,6 +23,12 @@ Usage
 
   time python bin/build-templates --version 1.0.0 --tag paper1 --no-agn \\
       --templatedir /path/to/custom/templates
+
+  # only replace the dust emission spectrum; does not need python-fsps
+  python bin/build-templates --version 2.3.0 \\
+      --templatedir $DESI_ROOT/users/ioannis/fastspecfit/templates \\
+      --origdir $DESI_ROOT/users/ioannis/fastspecfit/templates/original \\
+      --update-dust $FTEMPLATES_DIR/2.2.0/ftemplates-chabrier-2.2.0.fits
 
 Input Files
 -----------
@@ -151,7 +159,6 @@ import os, time, hashlib
 import numpy as np
 import numpy.ma as ma
 import fitsio
-import fsps
 from scipy.ndimage import gaussian_filter1d
 from scipy.interpolate import interpn
 
@@ -169,6 +176,7 @@ def _qa_dustem_templates(dustwave, mduste, qpah, umin, gamma, png):
     # check against FSPS using a simple (age-independent) Charlot & Fall
     # dust model
 
+    import fsps
     import seaborn as sns
 
     def attenuation(tauv, wave, alpha=-0.7):
@@ -288,6 +296,10 @@ def build_dustem_templates(origdir, qpah=3.5, umin=1., gamma=0.01, png=None):
         'MW3.1_50': 3.90,
         'MW3.1_60': 4.58,
         }
+    # The columns alternate between the two radiation fields for each Umin: a
+    # single intensity, U=Umin (the diffuse dust), and a power law between Umin
+    # and Umax (the PDRs). Templates 2.0.0-3.0.1 were built assuming that all the
+    # U=Umin columns came first.
     models = list(d_qpah.keys())
     qpah_grid = np.array([d_qpah[model] for model in models])
     nqpah = len(qpah_grid)
@@ -300,16 +312,14 @@ def build_dustem_templates(origdir, qpah=3.5, umin=1., gamma=0.01, png=None):
         dustem1 = np.loadtxt(dustfile, skiprows=2)
         if imodel == 0:
             dustwave = dustem1[:, 0]
+        if dustem1.shape != (nwave, 1 + numin*2):
+            raise ValueError(f'Unexpected number of rows or columns in {dustfile}.')
         dustem[imodel, :, :] = dustem1[:, 1:].T
     dustwave *= 1e4 # [mu --> Angstrom]
 
-    # set up the linear interpolation objects over Umin and qpah
-    #umin_interp = RegularGridInterpolator((qpah_grid, umin_grid), dustem[:, :22, :], method='linear')
-    #umax_interp = RegularGridInterpolator((qpah_grid, umin_grid), dustem[:, 22:, :], method='linear')
-    #dumin = umin_interp((qpah, umin))
-    #dumax = umax_interp((qpah, umin))
-    dumin = interpn((qpah_grid, umin_grid, dustwave), dustem[:, :22, :], (qpah, umin, dustwave))
-    dumax = interpn((qpah_grid, umin_grid, dustwave), dustem[:, 22:, :], (qpah, umin, dustwave))
+    # linearly interpolate over Umin and qpah
+    dumin = interpn((qpah_grid, umin_grid, dustwave), dustem[:, 0::2, :], (qpah, umin, dustwave))
+    dumax = interpn((qpah_grid, umin_grid, dustwave), dustem[:, 1::2, :], (qpah, umin, dustwave))
 
     # construct P(U)dU as a weighted average of dumin and dumax
     mduste = (1. - gamma) * dumin + gamma * dumax
@@ -509,6 +519,8 @@ def build_fsps_templates(models, logages, agebins=None, imf='chabrier',
         reported by ``fsps.StellarPopulation.libraries``.
 
     """
+    import fsps
+
     nsed = len(models)
 
     meta = Table()
@@ -609,6 +621,96 @@ def build_fsps_templates(models, logages, agebins=None, imf='chabrier',
     return meta, newwave, fluxes, linewaves, linefluxes, libraries
 
 
+def _get_outfile(templatedir, imf, version, tag=None):
+    """Return the output filename, and create its directory if needed.
+
+    Production files (no ``tag``) go in a subdirectory for each version. Files
+    with a custom ``tag`` are written directly to ``templatedir``, so that
+    multiple versions of the same tag can coexist there.
+
+    """
+    if tag is None:
+        outdir = os.path.join(templatedir, version)
+        outfile = os.path.join(outdir, f'ftemplates-{imf}-{version}.fits')
+    else:
+        outdir = templatedir
+        outfile = os.path.join(outdir, f'ftemplates-{imf}-{tag}-{version}.fits')
+    os.makedirs(outdir, exist_ok=True)
+    return outfile
+
+
+def _write_checksum(outfile, imf):
+    """Write a sha256sum file alongside ``outfile``, matching the naming
+    convention of the other external template checksum files, e.g.,
+    external_templates_fastspecfit_2.1.0.sha256sum."""
+    outdir, outbase = os.path.split(outfile)
+    suffix = outbase[len(f'ftemplates-{imf}-'):-len('.fits')]
+    sha256file = os.path.join(outdir, f'external_templates_fastspecfit_{suffix}.sha256sum')
+
+    digest = hashlib.sha256()
+    with open(outfile, 'rb') as F:
+        for chunk in iter(lambda: F.read(1024 * 1024), b''):
+            digest.update(chunk)
+
+    with open(sha256file, 'w') as F:
+        F.write(f'{digest.hexdigest()}  {outbase}\n')
+    print(f'Wrote {sha256file}')
+
+
+def _set_dust_header(header, qpah, umin, gamma):
+    """Record the parameters of the dust emission spectrum."""
+    header['QPAH'] = (qpah, 'PAH fraction')
+    header['UMIN'] = (umin, 'minimum radiation field strength')
+    header['GAMMA'] = (gamma, 'gamma parameter')
+
+
+def update_dust(infile, version, templatedir, origdir, qpah=3.5, umin=1.,
+                gamma=0.01, tag=None):
+    """Replace the dust emission spectrum of an existing template file.
+
+    Everything else is copied from ``infile``, including the software versions
+    in the header, so python-fsps is not needed. The ``BASEVER`` and ``BASEFILE``
+    keywords record where the other extensions came from.
+
+    Parameters
+    ----------
+    infile : :class:`str`
+        Existing template file, which is not modified.
+    version, templatedir, origdir, qpah, umin, gamma, tag
+        See :func:`main`.
+
+    Returns
+    -------
+    outfile : :class:`str`
+        Name of the new template file.
+
+    """
+    dustwave, dustflux = build_dustem_templates(origdir, qpah=qpah, umin=umin, gamma=gamma)
+    print(f'<IR Dust>: q_PAH = {qpah}, U_min = {umin}, gamma = {gamma}')
+
+    with fits.open(infile, memmap=False) as hdus:
+        imf = hdus['METADATA'].header['IMF']
+        outfile = _get_outfile(templatedir, imf, version, tag=tag)
+        if os.path.exists(outfile):
+            raise IOError(f'Output file {outfile} exists; remove it first.')
+
+        header = hdus[0].header
+        header['BASEVER'] = (header.get('VERSION', 'unknown'), 'version all but DUSTFLUX was copied from')
+        header['BASEFILE'] = os.path.basename(infile)
+        header['VERSION'] = version
+
+        dust = hdus['DUSTFLUX']
+        dust.data = np.interp(hdus['WAVE'].data, dustwave, dustflux, left=0.)
+        _set_dust_header(dust.header, qpah, umin, gamma)
+
+        hdus.writeto(outfile)
+
+    print(f'Wrote {outfile}')
+    _write_checksum(outfile, imf)
+
+    return outfile
+
+
 def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0.01,
          agntau=10., include_agn=True, test=False, version='1.0.0', tag=None,
          templatedir=None, origdir=None):
@@ -676,11 +778,8 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
         ``$FTEMPLATES_DIR/original`` when ``None``.
 
     """
+    import fsps
     from desiutil.depend import add_dependencies, possible_dependencies, setdep
-
-    custom_tag = tag is not None
-    if tag is None:
-        tag = version
 
     if origdir is None:
         ftemplates_dir = os.environ.get('FTEMPLATES_DIR')
@@ -767,17 +866,7 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
     #I = wave <= agnwave[0] # do not extrapolate blueward
     #agnflux[I] = 0.
 
-    # Write out. Production (no --tag) keeps the versioned-subdirectory
-    # layout; a custom --tag is written flat directly into templatedir so
-    # multiple versions of the same tag can coexist in one directory.
-    if custom_tag:
-        outdir = templatedir
-        outfile = os.path.join(outdir, f'ftemplates-{imf}-{tag}-{version}.fits')
-    else:
-        outdir = os.path.join(templatedir, tag)
-        outfile = os.path.join(outdir, f'ftemplates-{imf}-{tag}.fits')
-    if not os.path.isdir(outdir):
-        os.makedirs(outdir, exist_ok=True)
+    outfile = _get_outfile(templatedir, imf, version, tag=tag)
 
     #isplit = np.argmin(np.abs(wave-PIXKMS_WAVESPLIT)) + 1
 
@@ -804,9 +893,7 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
     # dust emission and AGN spectra
     hduflux3 = fits.ImageHDU(dustflux)
     hduflux3.header['EXTNAME'] = 'DUSTFLUX'
-    hduflux3.header['QPAH'] = (qpah, 'PAH fraction')
-    hduflux3.header['UMIN'] = (umin, 'minimum radiation field strength')
-    hduflux3.header['GAMMA'] = (gamma, 'gamma parameter')
+    _set_dust_header(hduflux3.header, qpah, umin, gamma)
     hduflux3.header['BUNIT'] = 'erg/(s cm2 Angstrom)'
 
     if include_agn:
@@ -867,21 +954,7 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
     print(f'Writing {len(models)} model spectra to {outfile}')
     hx.writeto(outfile, overwrite=True)
 
-    # Write a sha256sum checksum file alongside the FITS file, matching the
-    # naming convention of the other external template checksum files, e.g.
-    # external_templates_fastspecfit_2.1.0.sha256sum.
-    outbase = os.path.basename(outfile)
-    suffix = outbase[len(f'ftemplates-{imf}-'):-len('.fits')]
-    sha256file = os.path.join(outdir, f'external_templates_fastspecfit_{suffix}.sha256sum')
-
-    digest = hashlib.sha256()
-    with open(outfile, 'rb') as F:
-        for chunk in iter(lambda: F.read(1024 * 1024), b''):
-            digest.update(chunk)
-
-    with open(sha256file, 'w') as F:
-        F.write(f'{digest.hexdigest()}  {outbase}\n')
-    print(f'Wrote {sha256file}')
+    _write_checksum(outfile, imf)
 
 
 if __name__ == '__main__':
@@ -901,6 +974,11 @@ if __name__ == '__main__':
                              'version subdirectory). Use for a custom/one-off template set '
                              '(e.g., paper1) whose --version need not follow the production '
                              'numbering.')
+    parser.add_argument('--update-dust', type=str, default=None, metavar='FILE',
+                        help='Copy this existing template file but replace its dust emission '
+                             'spectrum, using --qpah, --umin, and --gamma. Does not need '
+                             'python-fsps, and ignores the options for the stellar and AGN '
+                             'templates.')
     parser.add_argument('--no-agn', action='store_true',
                         help='Skip building the AGN torus and Fe emission templates '
                              '(AGNFLUX, AGNWAVE, FEFLUX, FEWAVE), which are only used '
@@ -937,9 +1015,13 @@ if __name__ == '__main__':
     if not os.path.isdir(origdir):
         raise IOError(f'Missing directory containing original templates {origdir}')
 
-    logmets = np.array(args.logmets.split(',')).astype(float)
-    agelims = np.array(args.agelims.split(',')).astype(float) if args.agelims else None
-    main(imf=args.imf, logmets=logmets, agelims=agelims, qpah=args.qpah,
-         umin=args.umin, gamma=args.gamma, agntau=args.agntau, include_agn=not args.no_agn,
-         test=args.test, version=args.version, tag=args.tag, templatedir=templatedir,
-         origdir=origdir)
+    if args.update_dust:
+        update_dust(os.path.expandvars(args.update_dust), args.version, templatedir, origdir,
+                    qpah=args.qpah, umin=args.umin, gamma=args.gamma, tag=args.tag)
+    else:
+        logmets = np.array(args.logmets.split(',')).astype(float)
+        agelims = np.array(args.agelims.split(',')).astype(float) if args.agelims else None
+        main(imf=args.imf, logmets=logmets, agelims=agelims, qpah=args.qpah,
+             umin=args.umin, gamma=args.gamma, agntau=args.agntau, include_agn=not args.no_agn,
+             test=args.test, version=args.version, tag=args.tag, templatedir=templatedir,
+             origdir=origdir)
