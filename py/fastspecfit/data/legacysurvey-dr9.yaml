@@ -44,6 +44,9 @@ fluxivarcols: ['FLUX_IVAR_G', 'FLUX_IVAR_R', 'FLUX_IVAR_Z',
 fracfluxcols: ['FRACFLUX_G', 'FRACFLUX_R', 'FRACFLUX_Z',
                'FRACFLUX_W1', 'FRACFLUX_W2', 'FRACFLUX_W3', 'FRACFLUX_W4']
 
+# only fit bands with a smaller FRACFLUX; null means no limit (optional)
+max_fracflux: [null, null, null, 1.0, 1.0, 0.5, 0.5]
+
 absmag_bands: ['U', 'B', 'V', 'twomass_J',
                'sdss_u', 'sdss_g', 'sdss_r', 'sdss_i', 'sdss_z',
                'W1']

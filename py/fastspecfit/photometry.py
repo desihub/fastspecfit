@@ -57,6 +57,33 @@ def release_to_photsys(release):
     return r2p[release]
 
 
+def unpack_fitbits(fitbits, bands):
+    """Unpack the ``PHOT_FITBITS`` column into one Boolean array per band.
+
+    Parameters
+    ----------
+    fitbits : :class:`int` or :class:`numpy.ndarray`
+        ``PHOT_FITBITS`` of one object or of a full catalog.
+    bands : :class:`list` or :class:`numpy.ndarray` of str
+        All the bands in the photometry file used for the fits, in the same
+        order, e.g., ``Photometry().bands`` for the default (DR9) file.
+
+    Returns
+    -------
+    :class:`dict`
+        Whether each band was fit, with the band names as the keys and the same
+        shape as ``fitbits``.
+
+    Examples
+    --------
+    >>> fit = unpack_fitbits(cat.specphot['PHOT_FITBITS'], Photometry().bands)
+    >>> cat.specphot[fit['W1'] & fit['W2']]
+
+    """
+    fitbits = np.asarray(fitbits)
+    return {str(band): (fitbits >> iband) & 1 == 1 for iband, band in enumerate(bands)}
+
+
 class Photometry(object):
     """Load filter curves and provide photometric synthesis methods.
 
@@ -114,6 +141,19 @@ class Photometry(object):
         self.fracfluxcols = np.array(fphoto.get('fracfluxcols', []), dtype=str)
         if len(self.fracfluxcols) not in (0, len(self.bands)):
             errmsg = 'fracfluxcols and bands must have the same number of elements.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+
+        # Optional upper limit on fracfluxcols for a band to be fit; None (null)
+        # means no limit.
+        self.max_fracflux = np.array([np.inf if limit is None else limit for limit in
+                                      fphoto.get('max_fracflux', [None] * len(self.bands))], dtype='f8')
+        if len(self.max_fracflux) != len(self.bands):
+            errmsg = 'max_fracflux and bands must have the same number of elements.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+        if np.any(np.isfinite(self.max_fracflux)) and len(self.fracfluxcols) == 0:
+            errmsg = 'max_fracflux requires fracfluxcols.'
             log.critical(errmsg)
             raise ValueError(errmsg)
 
@@ -205,6 +245,29 @@ class Photometry(object):
             self.bands_to_fit *= [False]
 
 
+    def select_bands(self, meta):
+        """Select the bands to fit for one object.
+
+        These are the bands in ``self.bands_to_fit`` for which the relative
+        flux from neighboring sources is less than ``self.max_fracflux``.
+
+        Parameters
+        ----------
+        meta : :class:`astropy.table.Row`
+            Metadata of the object, including ``self.fracfluxcols``.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`
+            Boolean array with one element per band.
+
+        """
+        bands_to_fit = self.bands_to_fit.astype(bool)
+        for iband in np.where(np.isfinite(self.max_fracflux))[0]:
+            bands_to_fit[iband] &= bool(meta[self.fracfluxcols[iband]] < self.max_fracflux[iband])
+        return bands_to_fit
+
+
     def synth_absmag(self, redshift, dmod, zmodelwave, zmodelflux,
                      filters_out=None):
         """Synthesize absolute magnitudes from the best-fitting SED.
@@ -288,7 +351,8 @@ class Photometry(object):
             Rest-frame output filter set. Defaults to ``self.filters_out``.
         bands_to_fit : :class:`numpy.ndarray` or None, optional
             Boolean or integer mask selecting which photometric bands are used
-            in the fit. Defaults to ``self.bands_to_fit``.
+            in the fit and can be used for the K-corrections. Defaults to
+            ``self.bands_to_fit``.
 
         Returns
         -------

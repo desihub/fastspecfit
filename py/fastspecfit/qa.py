@@ -1258,6 +1258,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     from fastspecfit.continuum import ContinuumTools
     from fastspecfit.emlines import EMFitTools
     from fastspecfit.emline_fit import EMLine_MultiLines
+    from fastspecfit.photometry import unpack_fitbits
 
     import seaborn as sns
     sns.set(context='talk', style='ticks', font_scale=1.3)#, rc=rc)
@@ -1562,7 +1563,17 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
         markersize = 14
 
-        dofit = np.where(phot.bands_to_fit)[0]
+        # Which bands were fit, and which were excluded because of FRACFLUX?
+        # Older catalogs do not have this information.
+        if 'PHOT_FITBITS' in specphot.colnames:
+            bands_fit = np.array(list(unpack_fitbits(specphot['PHOT_FITBITS'], phot.bands).values()))
+            excluded = (np.any(bands_fit) & ~bands_fit & phot.bands_to_fit &
+                        (np.squeeze(phot_tbl['nanomaggies_ivar']) > 0.))
+        else:
+            bands_fit = phot.bands_to_fit
+            excluded = np.zeros(len(phot.bands), dtype=bool)
+
+        dofit = np.where(bands_fit)[0]
         if len(dofit) > 0:
             good = np.where((abmag[dofit] > 0) * (abmag_limit[dofit] == 0))[0]
             upper = np.where(abmag_limit[dofit] > 0)[0]
@@ -1578,7 +1589,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                                fmt='o', markersize=markersize, markeredgewidth=3, markeredgecolor='k',
                                markerfacecolor=photcol1, elinewidth=3, ecolor=photcol1, capsize=4, alpha=0.7)
 
-        ignorefit = np.where(phot.bands_to_fit == False)[0]
+        ignorefit = np.where(~bands_fit)[0]
         if len(ignorefit) > 0:
             good = np.where((abmag[ignorefit] > 0) * (abmag_limit[ignorefit] == 0))[0]
             upper = np.where(abmag_limit[ignorefit] > 0)[0]
@@ -1592,6 +1603,13 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                                lolims=True, yerr=0.75, fmt='o', markersize=markersize, markeredgewidth=3,
                                markeredgecolor='k', markerfacecolor='none', elinewidth=3,
                                ecolor=photcol1, capsize=5, alpha=0.7)
+
+        # draw a cross through the excluded bands
+        if np.any(excluded):
+            mag = np.where(abmag_limit > 0, abmag_limit, abmag)
+            I = excluded & (mag > 0)
+            sedax.plot(phot_tbl['lambda_eff'][I]/1e4, mag[I], 'x', markersize=markersize,
+                       markeredgewidth=3, color='k', alpha=0.7)
 
         if fastphot:
             txt = leg['rchi2_phot']

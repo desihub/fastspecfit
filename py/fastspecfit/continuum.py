@@ -1957,7 +1957,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     apercorrs = np.ones(len(phot.synth_bands))
     median_apercorr = 1.
 
-    if not np.any(phot.bands_to_fit):
+    if not np.any(data['bands_to_fit']):
         log.info('Skipping aperture correction since no bands were fit.')
     else:
         if np.all(coeff == 0.):
@@ -2190,7 +2190,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         from fastspecfit.util import FLUXNORM
 
     objflam = data['photometry']['flam'].value * FLUXNORM
-    objflamivar = (data['photometry']['flam_ivar'].value / FLUXNORM**2) * phot.bands_to_fit
+    objflamivar = (data['photometry']['flam_ivar'].value / FLUXNORM**2) * data['bands_to_fit']
 
     bad = ~np.isfinite(objflam)
     if np.any(bad):
@@ -2198,7 +2198,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         objflam[bad] = 0.
         objflamivar[bad] = 0.
 
-    if np.any(phot.bands_to_fit):
+    if np.any(data['bands_to_fit']):
         # Require at least one *optical* photometric band; do not just fit the
         # IR because we will not be able to compute the aperture correction.
         lambda_eff = data['photometry']['lambda_eff'].value
@@ -2266,6 +2266,9 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
     for col, val in fitstats.items():
         if col in specphot.value.dtype.names:
             specphot[col] = val
+    # Record which bands were fit; the number of bits set equals NDATA_PHOT.
+    if fitstats:
+        specphot['PHOT_FITBITS'] = np.sum(1 << np.where(objflamivar > 0.)[0])
     vdisp_intrinsic = np.sqrt(vdisp**2 + templates.SIGMA_C3K**2)
     specphot['VDISP'] = vdisp_intrinsic
     # Always write the best-fitting value; an inverse variance of zero means that
@@ -2312,7 +2315,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                 data['photometry']['nanomaggies_ivar'].value,
                 redshift, data['dmodulus'], data['photsys'],
                 CTools.ztemplatewave, sedmodel, synth_absmag,
-                synth_maggies_rest)
+                synth_maggies_rest, bands_to_fit=data['bands_to_fit'])
 
             lums, cfluxes = CTools.continuum_fluxes(
                 sedmodel_nolines, uniqueid=data['uniqueid'],
