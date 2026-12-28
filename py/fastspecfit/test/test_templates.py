@@ -128,3 +128,93 @@ class TestConvolveVdispEdges:
         for vdisp in self.VDISPS:
             conv = T.convolve_vdisp(flux, vdisp)
             assert np.allclose(conv[edges] / flux[edges], 1., rtol=0., atol=1e-3)
+
+
+# ── files with separate components (version 4.0.0 and later) ──────────────────
+
+@pytest.fixture(scope='module')
+def components_file(templates, tmp_path_factory):
+    """File with separate components at three metallicities, made from the
+    templates with the older layout; only the youngest age has nebular emission."""
+    import fitsio
+    from astropy.io import fits
+    from astropy.table import Table
+    from fastspecfit.templates import Templates
+
+    with fitsio.FITS(templates) as T:
+        wave, wavehdr = T['WAVE'].read(), T['WAVE'].read_header()
+        stars = (T['FLUX'].read() - T['LINEFLUX'].read()).T
+        info = T['METADATA'].read()
+    nage = len(info)
+    logzsol = np.array([-0.5, 0., 0.3])
+    hbeta = np.zeros((3, nage))
+    hbeta[:, 0] = 1e-7
+
+    # F_nu proportional to qpah, and with a different slope in the PDRs
+    dustwave = np.geomspace(1e4, 1e7, 1001)
+    qpah = np.array([0.5, 3., 4.])
+    dust = qpah[:, np.newaxis, np.newaxis] * np.array([dustwave**-2., 1e4 * dustwave**-3.])
+
+    hdus = fits.HDUList([
+        fits.PrimaryHDU(),
+        fits.ImageHDU(wave, name='WAVE'),
+        fits.BinTableHDU(Table({'LOGZSOL': logzsol, 'TE': [12500., 10000., 1000.]}), name='METALLICITY'),
+        fits.BinTableHDU(Table({'AGE': info['age'], 'DT': info['dt']}), name='AGE'),
+        fits.BinTableHDU(Table({'MSTAR': np.tile(info['mstar'], (3, 1)), 'SFR': np.tile(info['sfr'], (3, 1)),
+                                'HBETA': hbeta}), name='SSPINFO'),
+        fits.ImageHDU(stars * np.array([2., 1., 0.5])[:, np.newaxis, np.newaxis], name='STARS'),
+        fits.ImageHDU(np.outer([1e-3, 2e-3, 4e-3], np.ones(len(wave))), name='NEBCONT'),
+        fits.BinTableHDU(Table({'TE': [5000., 10000., 15000.]}), name='NEBINFO'),
+        fits.ImageHDU(3. * hbeta[:, :, np.newaxis], name='LINES'),
+        fits.ImageHDU(np.array([6564.6]), name='LINEWAVE'),
+        fits.ImageHDU(dust, name='DUST'), fits.ImageHDU(dustwave, name='DUSTWAVE'),
+        fits.ImageHDU(qpah, name='DUSTQPAH')])
+    hdus[0].header['VERSION'], hdus[0].header['IMF'] = '4.0.0', 'chabrier'
+    for key in ('PIXWAVLO', 'PIXWAVHI', 'PIXKMS', 'SIGC3K'):
+        hdus['WAVE'].header[key] = wavehdr[key]
+    outfile = tmp_path_factory.mktemp('components') / 'ftemplates-chabrier-4.0.0.fits'
+    hdus.writeto(outfile)
+    return str(outfile)
+
+
+def test_components(components_file, loaded_T):
+    """The components are added together correctly at each metallicity."""
+    from fastspecfit.templates import Templates
+    from fastspecfit.util import trapz
+
+    T = Templates(template_file=components_file)
+    assert (T.logzsol, T.ntemplates) == (0., loaded_T.ntemplates)
+    for col in ('age', 'mstar', 'sfr', 'dt'):
+        np.testing.assert_array_equal(T.info[col], loaded_T.info[col])
+
+    # the temperature is interpolated, and limited to the grid
+    for logzsol, scale, nebcont in ((-0.5, 2., 3e-3), (0., 1., 2e-3), (0.3, 0.5, 1e-3)):
+        T = Templates(template_file=components_file, logzsol=logzsol)
+        np.testing.assert_allclose(T.info['zzsun'], logzsol)
+        np.testing.assert_allclose(T.flux_nolines[1:], scale * loaded_T.flux_nolines[1:])
+        np.testing.assert_allclose(T.flux_nolines[0], scale * loaded_T.flux_nolines[0] + 1e-7 * nebcont)
+        lineflux = T.flux - T.flux_nolines
+        assert np.all(lineflux[1:] == 0.)
+        assert trapz(lineflux[0], x=T.wave) == pytest.approx(3e-7, rel=1e-2)
+
+    with pytest.raises(ValueError, match='no templates with'):
+        Templates(template_file=components_file, logzsol=-1.)
+
+
+def test_dust_emission(components_file, loaded_T):
+    """The spectrum has unit luminosity, and the PDRs change its shape."""
+    from fastspecfit.templates import Templates
+    from fastspecfit.util import trapz
+
+    T = Templates(template_file=components_file)
+    np.testing.assert_array_equal(T.dustflux, T.dust_emission())
+    full = Templates(template_file=components_file, maxtemplatewave=1e8)
+    assert trapz(full.dust_emission(gamma=0.5), x=full.wave) == pytest.approx(1., rel=0.02)
+    slope = lambda gamma: np.divide(*np.interp([2e4, 2e5], T.wave, T.dust_emission(gamma=gamma)))
+    assert slope(0.) == pytest.approx(100., rel=0.02)
+    assert slope(1.) == pytest.approx(1000., rel=0.02)
+
+    with pytest.raises(ValueError, match='qpah'):
+        T.dust_emission(qpah=10.)
+    with pytest.raises(ValueError, match='fixed'): # older layout
+        loaded_T.dust_emission()
