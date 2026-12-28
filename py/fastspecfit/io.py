@@ -1435,7 +1435,8 @@ class DESISpectra(object):
         input_meta = vstack(self.meta).copy()
 
         uniqueid_col = self.phot.uniqueid_col
-        PHOTCOLS = np.unique(np.hstack((self.phot.readcols, self.phot.fluxcols, self.phot.fluxivarcols)))
+        PHOTCOLS = np.unique(np.hstack((self.phot.readcols, self.phot.fluxcols, self.phot.fluxivarcols,
+                                         self.phot.fracfluxcols)))
 
         # Legacy Surveys
         if hasattr(self.phot, 'legacysurveydr'):
@@ -2569,6 +2570,7 @@ def create_output_meta(input_meta, phot, mode='fastspec'):
             fluxcols.extend([f'FIBERTOTFLUX_{band.upper()}' for band in phot.fiber_bands])
         fluxcols.extend(phot.fluxcols)
         fluxcols.extend(phot.fluxivarcols)
+        fluxcols.extend(phot.fracfluxcols)
         fluxcols.append('EBV')
         fluxcols.extend([f'MW_TRANSMISSION_{band.upper()}' for band in phot.bands])
 

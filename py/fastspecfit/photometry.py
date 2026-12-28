@@ -109,6 +109,14 @@ class Photometry(object):
         self.fluxivarcols = np.array(fphoto['fluxivarcols'])
         self.min_uncertainty = np.array(fphoto['min_uncertainty'])
 
+        # Optional column with the relative flux from neighboring sources in
+        # each band; empty if not available.
+        self.fracfluxcols = np.array(fphoto.get('fracfluxcols', []), dtype=str)
+        if len(self.fracfluxcols) not in (0, len(self.bands)):
+            errmsg = 'fracfluxcols and bands must have the same number of elements.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+
         if 'legacysurveydr' in fphoto:
             self.legacysurveydr = fphoto['legacysurveydr']
         if 'viewer_layer' in fphoto:
