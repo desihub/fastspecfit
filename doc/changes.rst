@@ -7,6 +7,15 @@ Change Log
 Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 <versioning policy>` at the bottom of this page.
 
+4.1.0 (unreleased)
+------------------
+
+* Add ``fastbayes``, an experimental, standalone module and script for fitting
+  broadband photometry with a grid of models; it is not one of the regular fitting
+  modes, and its interface and output columns may change [`PR #276`_].
+
+.. _`PR #276`: https://github.com/desihub/fastspecfit/pull/276
+
 4.0.0 (2026-12-27)
 ------------------
 
