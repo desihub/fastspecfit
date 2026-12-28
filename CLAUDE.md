@@ -92,7 +92,7 @@ The `sc_data` singleton (a `Singletons` instance) is initialized once per proces
 
 This pattern avoids re-reading large files in multiprocessing workers.
 
-`fastbayes.py` has its own parallel singleton, `bg_data` (a `BayesianGrid` instance), holding the pre-synthesized Bayesian grid (metadata, per-axis grid values/dimensions, redshift-interpolated photometry, and a lazy handle to the raw template spectra). It's populated separately from `sc_data` (via `_initialize_fastbayes_workers`) since `fastbayes` never needs the stellar template basis or emission-line tables.
+`fastbayes.py` is experimental and independent of the other fitting modes (it is not in `FITMODES`, and `mpi-fastspecfit`, `fastqa`, and `read_fastspecfit` do not support it). Its functions are used by the SGA project, so do not change their signatures or the `FASTBAYES` columns without asking. It has its own parallel singleton, `bg_data` (a `BayesianGrid` instance), holding the pre-synthesized Bayesian grid (metadata, per-axis grid values/dimensions, redshift-interpolated photometry, and a lazy handle to the raw template spectra). It's populated separately from `sc_data` (via `_initialize_fastbayes_workers`) since `fastbayes` never needs the stellar template basis or emission-line tables.
 
 ### Key Modules
 

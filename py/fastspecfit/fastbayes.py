@@ -4,6 +4,13 @@ fastspecfit.fastbayes
 
 Grid-based Bayesian broadband-photometric SED fitting.
 
+.. note::
+
+   This module is experimental: its interface and output columns may change in a
+   minor release. It is also independent of the other fitting modes, i.e., it is
+   not in :data:`fastspecfit.modes.FITMODES`, so ``mpi-fastspecfit``, ``fastqa``,
+   and :func:`fastspecfit.io.read_fastspecfit` do not support it.
+
 Given a pre-synthesized photometry grid (see ``bin/build-bayesian-templates``
 and ``bin/build-bayesian-photometry``), fit each object's observed broadband
 photometry by interpolating the grid to the object's (Redrock) redshift,
@@ -1164,7 +1171,7 @@ def fastbayes_one(iobj, data, meta, fastbayes_dtype, topk=0):
     log.info(f'Bayesian fitting object {iobj} [{phot.uniqueid_col.lower()} '
             f'{data["uniqueid"]}, z={data["redshift"]:.6f}].')
 
-    one_spectrum(data, meta, fastphot=True, synthphot=True)
+    one_spectrum(data, meta, fastphot=True)
 
     # Copy parsed photometry from the 'data' dictionary to the 'meta' table
     # (mirroring fastspec_one's convention).
@@ -1299,7 +1306,7 @@ def fastbayes_one(iobj, data, meta, fastbayes_dtype, topk=0):
     # qualifies) comes out exactly 2.5*log10(FLUXNORM) = 42.5 mag too faint.
     zflux_fluxnorm = zflux * FLUXNORM
     synth_absmag, synth_maggies_rest = phot.synth_absmag(redshift, dmod, zwave, zflux_fluxnorm)
-    kcorr, absmag, ivarabsmag, _ = phot.kcorr_and_absmag(
+    kcorr, absmag, ivarabsmag, _, _ = phot.kcorr_and_absmag(
         flux, fluxivar, redshift, dmod, photsys, zwave, zflux_fluxnorm,
         synth_absmag, synth_maggies_rest)
 
@@ -2365,13 +2372,13 @@ def _assemble_fastbayes_results(out, phot, units):
     out = list(zip(*out))
 
     allmeta = vstack(out[0])
-    outmeta = create_output_meta(allmeta, phot=phot, fastphot=True)
+    outmeta = create_output_meta(allmeta, phot=phot, mode='fastphot')
     for band in phot.bands:
         col = f'FLUX_SYNTH_{band.upper()}'
         outmeta[col] = allmeta[col]
         outmeta[col].unit = 'nanomaggies'
 
-    results = create_output_table(out[1], outmeta, units)
+    results = create_output_table(out[1], outmeta, units, nbits={}) # no rounding
 
     return outmeta, results
 
