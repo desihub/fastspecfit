@@ -23,6 +23,7 @@ import numpy as np
 from numba import jit
 from numpy.polynomial import chebyshev
 
+from fastspecfit.components import StellarContinuum
 from fastspecfit.emline_fit.solver import bounded_quadratic
 
 
@@ -87,9 +88,9 @@ class VdispSolver(object):
         # weighted templates at every node
         design = np.empty((nvdisp, ntauv, ntemplates, np.count_nonzero(self.keep)))
         for i, u in enumerate(self.unodes):
-            convflux = CTools.templates.convolve_vdisp(templateflux, self._vdisp(u))
+            component = self._component(self._vdisp(u))
             for j, t in enumerate(self.tnodes):
-                design[i, j] = self._design(convflux, self._tauv(t))[1]
+                design[i, j] = self._design(component, self._tauv(t))[1]
 
         # Normalize the templates and find an orthonormal basis using a pivoted
         # Cholesky decomposition: design = lower @ basis.
@@ -126,11 +127,18 @@ class VdispSolver(object):
         return float(lo + 0.5 * (t + 1.) * (hi - lo))
 
 
-    def _design(self, convflux, tauv):
+    def _component(self, vdisp):
+        """Stellar continuum at a given velocity dispersion. The fitted
+        wavelengths are in the rest-frame optical, so neglect dust emission."""
+        templates = self.CTools.templates
+        return StellarContinuum(templates.convolve_vdisp(self.templateflux, vdisp),
+                                templates.wave, templates.dust_klambda, self.CTools.zfactors)
+
+
+    def _design(self, component, tauv):
         """Full-wavelength attenuated templates, and at the fitted pixels in units of sigma."""
-        CTools = self.CTools
-        attenflux = convflux * (np.exp(-tauv * CTools.templates.dust_klambda) * CTools.zfactors)
-        specflux = CTools.continuum_to_spectroscopy_batch(attenflux)
+        attenflux = component.columns(tauv)
+        specflux = self.CTools.continuum_to_spectroscopy_batch(attenflux)
         return attenflux, specflux[:, self.keep] * self.specistd[self.keep]
 
 
@@ -242,8 +250,7 @@ class VdispSolver(object):
             Chi-squared of the model.
 
         """
-        convflux = self.CTools.templates.convolve_vdisp(self.templateflux, vdisp)
-        attenflux, design = self._design(convflux, tauv)
+        attenflux, design = self._design(self._component(vdisp), tauv)
         design = design / self.norm[:, np.newaxis]
         data = specflux[self.keep] * self.specistd[self.keep]
         lo = np.zeros(len(design))

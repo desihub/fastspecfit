@@ -8,6 +8,7 @@ import time
 import numpy as np
 from numba import jit
 
+from fastspecfit.components import StellarContinuum, attenuate, attenuate_nodust
 from fastspecfit.logger import log
 from fastspecfit.modes import MIN_SIGMA
 from fastspecfit.photometry import Photometry
@@ -840,57 +841,30 @@ class ContinuumTools(object):
         return lums, cfluxes
 
 
-    @staticmethod
-    @jit(nopython=True, nogil=True, fastmath=True, cache=True)
-    def attenuate(M, A, zfactors, wave, dustflux):
-        """
-        Compute attenuated version of a model spectrum,
-        including contribution of dust emission.
+    # kept here because they are part of the documented Python API
+    attenuate = staticmethod(attenuate)
+    attenuate_nodust = staticmethod(attenuate_nodust)
+
+
+    def stellar_component(self, templateflux, dust_emission=True):
+        """Stellar continuum of this object, for a given set of templates.
+
+        Parameters
+        ----------
+        templateflux : :class:`numpy.ndarray` [ntemplates, npix]
+            Rest-frame templates, already convolved to the velocity dispersion.
+        dust_emission : :class:`bool`
+            Include the dust emission, which conserves energy.
+
+        Returns
+        -------
+        :class:`fastspecfit.components.StellarContinuum`
 
         """
-        # Concurrently replace M by M * (atten ** ebv) and
-        # compute (by trapezoidal integration) integral of
-        # difference of bolometric luminosities before and after
-        # attenuation at each wavelength.
-        #
-        # The integration is equivalent to
-        # lbol0   = trapz(M, x=wave)
-        # lbolabs = trapz(M*(atten**ebv), x=wave)
-        # lbol_diff = lbol0 - lbolabs
-
-        ma = M[0] * A[0]
-        prev_d = M[0] - ma
-        M[0] = ma
-
-        lbol_diff = 0.
-        for i in range(len(M) - 1):
-            ma = M[i+1] * A[i+1]
-            d = M[i+1] - ma
-            M[i+1] = ma
-
-            lbol_diff += (wave[i+1] - wave[i]) * (d + prev_d)
-
-            prev_d  = d
-        lbol_diff *= 0.5
-
-        # final result is
-        # (M * (atten ** ebv) + lbol_diff * dustflux) * zfactors
-        for i in range(len(M)):
-            M[i] = (M[i] + lbol_diff * dustflux[i]) * zfactors[i]
-
-
-    @staticmethod
-    @jit(nopython=True, nogil=True, fastmath=True, cache=True)
-    def attenuate_nodust(M, A, zfactors):
-        """
-        Compute attenuated version of a model spectrum M,
-        without dust emission.
-
-        """
-        # final result is
-        # M * (atten ** ebv) * zfactors
-        for i in range(len(M)):
-            M[i] *= A[i] * zfactors[i]
+        templates = self.templates
+        return StellarContinuum(
+            templateflux, templates.wave, templates.dust_klambda, self.zfactors,
+            dustflux=templates.dustflux if dust_emission else None)
 
 
     def build_stellar_continuum(self, templateflux, templatecoeff,
@@ -923,39 +897,12 @@ class ContinuumTools(object):
             Full-wavelength, native-resolution, observed-frame model spectrum.
 
         """
-        # Compute the weighted sum of the templates.
-        contmodel = templatecoeff.dot(templateflux)
-
-        # Optionally convolve to the desired velocity dispersion.
+        # Sum the templates before the convolution, which is slow.
         if vdisp is not None:
-            contmodel = self.templates.convolve_vdisp(contmodel, vdisp)
+            templateflux = self.templates.convolve_vdisp(templatecoeff.dot(templateflux), vdisp)[np.newaxis, :]
+            templatecoeff = np.ones(1)
 
-        # [3] - Apply dust attenuation; ToDo: allow age-dependent
-        # attenuation. Also compute the bolometric luminosity before and after
-        # attenuation but only if we have dustflux.
-
-        # [4] - Optionally add the dust emission spectrum, conserving the total
-        # (absorbed + re-emitted) energy. NB: (1) dustflux must be normalized to
-        # unity already (see templates.py); and (2) we are ignoring dust
-        # self-absorption, which should be mostly negligible.
-
-        # [5] - Redshift factors.
-
-        # Do this part in Numpy because it is very slow in Numba unless
-        # accelerated transcendentals are available via, e.g., Intel SVML.
-        A = -tauv * self.templates.dust_klambda
-        np.exp(A, out=A)
-
-        if dust_emission:
-            self.attenuate(contmodel, A,
-                           self.zfactors,
-                           self.templates.wave,
-                           self.templates.dustflux)
-        else:
-            self.attenuate_nodust(contmodel, A,
-                                  self.zfactors)
-
-        return contmodel
+        return self.stellar_component(templateflux, dust_emission).model(templatecoeff, tauv)
 
 
     def continuum_to_spectroscopy(self, contmodel, interp=False):
@@ -1089,17 +1036,16 @@ class ContinuumTools(object):
         return Photometry.get_photflam(maggies, effwave)
 
 
-    def _fit_stellar_continuum_varpro(self, templateflux, tauv_bounds,
-                                      dust_emission, synthphot, synthspec,
-                                      objflam, objflamistd, specflux, specistd,
-                                      calvec=None):
-        """Fit stellar continuum via variable projection (VARPRO).
+    def _fit_continuum_varpro(self, component, tauv_bounds, synthphot, synthspec,
+                              objflam, objflamistd, specflux, specistd,
+                              calvec=None):
+        """Fit one component of the continuum via variable projection (VARPRO).
 
-        Handles photometry-only, spectroscopy-only, or combined fits.  For fixed ``tauv``, the full model
-        (including energy-balance dust emission) is linear in the template
-        coefficients, so the inner problem reduces to non-negative least
-        squares.  The outer problem is a scalar bounded minimization over
-        ``tauv`` solved with Brent's method (~10-15 function evaluations).
+        Handles photometry-only, spectroscopy-only, or combined fits.  For fixed
+        ``tauv``, the full model (including energy-balance dust emission) is
+        linear in the template coefficients (see :mod:`fastspecfit.components`),
+        so the inner problem reduces to non-negative least squares.  The outer
+        problem is a scalar bounded minimization over ``tauv`` solved with Brent's method (~10-15 function evaluations).
 
         Spectroscopic and photometric residuals are stacked in that order,
         matching the ``split`` convention used by
@@ -1108,36 +1054,12 @@ class ContinuumTools(object):
         """
         from scipy.optimize import minimize_scalar, nnls
 
-        wave     = self.templates.wave
-        dust_kl  = self.templates.dust_klambda
-        dustflux = self.templates.dustflux
-        zfactors = self.zfactors
-        ntemplates = templateflux.shape[0]
-
         nspec = len(specflux) if synthspec else 0
         nphot = len(objflam)  if synthphot else 0
         nrows = nspec + nphot
 
-        # Precompute quantities that are independent of tauv.
-        wave_diff    = np.diff(wave)
-        dustflux_zf  = dustflux * zfactors
-        if dust_emission:
-            # Trapezoidal-quadrature weights on the (fixed) template
-            # wavelength grid, so that trapz(f, wave) == f @ trapz_weights
-            # for any f. The energy-balance term is
-            #   d = trapz(templateflux * (1 - A), wave)
-            #     = trapz(templateflux, wave) - trapz(templateflux * A, wave)
-            #     = template_wave_integral - templateflux @ (A * trapz_weights)
-            # and since templateflux doesn't depend on tauv, the first term
-            # can be computed once here instead of on every _fill(tauv) call.
-            trapz_weights = np.zeros_like(wave)
-            trapz_weights[:-1] += 0.5 * wave_diff
-            trapz_weights[1:]  += 0.5 * wave_diff
-            template_wave_integral = templateflux @ trapz_weights   # (ntemplates,)
-
         b   = np.empty(nrows)
-        Psi = np.empty((nrows, ntemplates))
-        phi = np.empty_like(templateflux)
+        Psi = np.empty((nrows, component.ncoeff))
 
         if synthspec:
             b[:nspec] = specflux * specistd
@@ -1156,26 +1078,8 @@ class ContinuumTools(object):
         if synthspec and calvec is not None:
             whiten_fluxcal(b[:nspec], calvec)
 
-        # Scratch buffers reused across every _fill(tauv) call (Brent's method
-        # evaluates this ~10-15 times per fit) so the outer-product-sized
-        # arrays aren't reallocated on every trial tauv.
-        npix   = templateflux.shape[1]
-        A_buf  = np.empty(npix)
-        Az_buf = np.empty(npix)
-        if dust_emission:
-            Aw_buf    = np.empty(npix)
-            outer_buf = np.empty((ntemplates, npix))
-
         def _fill(tauv):
-            np.multiply(dust_kl, -tauv, out=A_buf)
-            np.exp(A_buf, out=A_buf)                       # A_buf: A = exp(-tauv*dust_kl)
-            np.multiply(A_buf, zfactors, out=Az_buf)       # Az_buf: Az
-            np.multiply(templateflux, Az_buf, out=phi)     # phi = templateflux * Az
-            if dust_emission:
-                np.multiply(A_buf, trapz_weights, out=Aw_buf)
-                d = template_wave_integral - templateflux @ Aw_buf  # (ntemplates,)
-                np.multiply(d[:, None], dustflux_zf, out=outer_buf)
-                phi[:] += outer_buf
+            phi = component.columns(tauv)
             if synthspec:
                 spec_batch = self.continuum_to_spectroscopy_batch(phi)  # (ntemplates, nspec)
                 np.multiply(spec_batch.T, specistd[:, None], out=Psi[:nspec, :])
@@ -1184,6 +1088,7 @@ class ContinuumTools(object):
             if synthphot:
                 phot_batch = self.continuum_to_photometry_batch(phi)    # (ntemplates, nphot)
                 np.multiply(phot_batch.T, objflamistd[:, None], out=Psi[nspec:, :])
+            return phi
 
         def objective(tauv):
             _fill(tauv)
@@ -1209,12 +1114,12 @@ class ContinuumTools(object):
         # One explicit final solve at the optimum so that coeff, phi, and
         # the residuals are mutually consistent regardless of Brent's
         # internal bracketing order.
-        _fill(tauv)
+        phi = _fill(tauv)
         try:
             coeff, _ = nnls(Psi, b)
         except RuntimeError:
             log.warning(f'nnls did not converge [{_uid(self.data)}]; adopting zero coefficients.')
-            coeff = np.zeros(ntemplates)
+            coeff = np.zeros(component.ncoeff)
 
         self.optimizer_saved_contmodel = coeff @ phi
         resid = Psi @ coeff - b
@@ -1230,7 +1135,7 @@ class ContinuumTools(object):
 
         We solve for the V-band optical depth, tau(V), and the non-negative
         template coefficients using variable projection (see
-        :meth:`_fit_stellar_continuum_varpro`). To solve for the velocity
+        :meth:`_fit_continuum_varpro`). To solve for the velocity
         dispersion, see :class:`fastspecfit.vdisp.VdispSolver`.
 
         Parameters
@@ -1282,9 +1187,10 @@ class ContinuumTools(object):
         if tauv_bounds is None:
             tauv_bounds = self.tauv_bounds
 
-        return self._fit_stellar_continuum_varpro(
-            templateflux, tauv_bounds, dust_emission, synthphot, synthspec,
-            objflam, objflamistd, specflux, specistd, calvec=calvec)
+        return self._fit_continuum_varpro(
+            self.stellar_component(templateflux, dust_emission),
+            tauv_bounds, synthphot, synthspec, objflam, objflamistd,
+            specflux, specistd, calvec=calvec)
 
 
     def stellar_continuum_chi2(self, resid, ncoeff, vdisp_fitted,
@@ -1392,23 +1298,16 @@ def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
     zfactors = igm.full_IGM(redshift, ztemplatewave)
     zfactors *= fluxnorm * massnorm * (10. / (1e6 * dlum))**2 / (1. + redshift)
 
-    # Compute the weighted sum of the templates.
-    contmodel = coeff.dot(templates.flux if nebular else templates.flux_nolines)
+    templateflux = templates.flux if nebular else templates.flux_nolines
 
-    # Optionally convolve to the desired velocity dispersion.
+    # Sum the templates before the convolution, which is slow.
     if vdisp is not None:
-        contmodel = templates.convolve_vdisp(contmodel, vdisp)
+        templateflux = templates.convolve_vdisp(coeff.dot(templateflux), vdisp)[np.newaxis, :]
+        coeff = np.ones(1)
 
-    # Do this part in Numpy because it is very slow in Numba unless
-    # accelerated transcendentals are available via, e.g., Intel SVML.
-    A = -tauv * templates.dust_klambda
-    np.exp(A, out=A)
-
-    if dust_emission:
-        ContinuumTools.attenuate(contmodel, A, zfactors, templates.wave,
-                                 templates.dustflux)
-    else:
-        ContinuumTools.attenuate_nodust(contmodel, A, zfactors)
+    stellar = StellarContinuum(templateflux, templates.wave, templates.dust_klambda, zfactors,
+                               dustflux=templates.dustflux if dust_emission else None)
+    contmodel = stellar.model(coeff, tauv)
 
     return ztemplatewave, contmodel
 

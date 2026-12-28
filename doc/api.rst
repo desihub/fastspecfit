@@ -10,6 +10,9 @@ API
 .. automodule:: fastspecfit.compare
    :members:
 
+.. automodule:: fastspecfit.components
+   :members:
+
 .. automodule:: fastspecfit.continuum
    :members:
 
