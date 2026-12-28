@@ -1829,8 +1829,8 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
                          vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS, seed=1,
                          uncertainty_floor=0.01, minsnr_balmer_broad=2.5, nside=None,
                          no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
-                         fluxcal_uncertainty=FLUXCAL_UNCERTAINTY, ignore_photometry=False, broadlinefit=True, use_quasarnet=True,
-                         constrain_age=False, cosmology=None, omega_m=None):
+                         fluxcal_uncertainty=FLUXCAL_UNCERTAINTY, ignore_photometry=False,
+                         broadlinefit=True, use_quasarnet=True, constrain_age=False, cosmology=None, omega_m=None):
     """Create the primary header, which has the fitting options and the code
     versions.
 

@@ -301,6 +301,11 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
     if mode.stacked:
         args.ignore_photometry = True
 
+    if args.fluxcal_uncertainty is None:
+        # The errors of the individual spectra average down in a stack, and
+        # are at different rest-frame wavelengths.
+        args.fluxcal_uncertainty = 0. if mode.stacked else FLUXCAL_UNCERTAINTY
+
     missing = [infile for infile in args.redrockfiles if not os.path.isfile(infile)]
     if missing:
         log.critical(f'{len(missing)}/{len(args.redrockfiles)} input file(s) not found, e.g., {missing[0]}')

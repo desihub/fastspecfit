@@ -2095,7 +2095,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         if calvec is not None:
             # best-fitting tilt given the model; resid is (model - data)
             caltilt = -fluxcal_uncertainty * calvec.dot(resid[:npix]) / np.sqrt(1. + calvec.dot(calvec))
-            log.info(f'Flux-calibration tilt {100.*caltilt:.2f}% (prior {100.*fluxcal_uncertainty:.2f}%).')
+            log.info(f'Flux-calibration tilt {100.*caltilt:.2f}% (prior {100.*fluxcal_uncertainty:.2f}%) [{_uid(data)}].')
 
     log.debug(fsftime('fit_fastspec', time.time()-t0,
                       context=f'nage={nage}, chi2_cont={fitstats.get("CHI2_CONT", 0.):.1f}, ndof_cont={ndof_cont:.0f}, '
