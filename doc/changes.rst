@@ -13,7 +13,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 * Correct the dust emission spectrum in the new default templates, version
   2.3.0, which makes the models brighter in W3 and W4 but hardly changes
   the other measurements; add ``--update-dust`` to ``build-templates``
-  [`issue #349`_].
+  [`PR #351`_].
 
 * Include a correlated, 5% flux-calibration uncertainty when jointly
   fitting spectra and photometry, which changes the ages, stellar
@@ -30,10 +30,10 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
   the regular fitting modes, and its interface and output columns may
   change [`PR #276`_].
 
-.. _`issue #349`: https://github.com/desihub/fastspecfit/issues/349
 .. _`PR #276`: https://github.com/desihub/fastspecfit/pull/276
 .. _`PR #346`: https://github.com/desihub/fastspecfit/pull/346
 .. _`PR #348`: https://github.com/desihub/fastspecfit/pull/348
+.. _`PR #351`: https://github.com/desihub/fastspecfit/pull/351
 
 4.0.0 (2026-12-27)
 ------------------
