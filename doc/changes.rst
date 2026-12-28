@@ -10,6 +10,11 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.1.0 (unreleased)
 ------------------
 
+* Read and build templates with a new file layout (version 4.0.0), which has
+  separate stars, nebular emission, and dust emission on a grid of
+  metallicities; the default templates and results do not change. See
+  :ref:`templates` [`PR #354`_].
+
 * Use one general solver for all the continuum fits, which is about 40%
   faster and occasionally finds a better solution but otherwise hardly
   changes the results, and add the ``--fit-dust-slope`` and
@@ -41,6 +46,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #348`: https://github.com/desihub/fastspecfit/pull/348
 .. _`PR #351`: https://github.com/desihub/fastspecfit/pull/351
 .. _`PR #353`: https://github.com/desihub/fastspecfit/pull/353
+.. _`PR #354`: https://github.com/desihub/fastspecfit/pull/354
 
 4.0.0 (2026-12-27)
 ------------------
