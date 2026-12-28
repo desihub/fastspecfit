@@ -5,6 +5,8 @@ Methods and tools for continuum-fitting.
 
 """
 import time
+from dataclasses import dataclass, field
+
 import numpy as np
 from numba import jit
 
@@ -1357,6 +1359,77 @@ def can_compute_vdisp(redshift, specwave, min_restrange=(3800., 4900.), fit_rest
     return compute_vdisp, (s, e)
 
 
+@dataclass(eq=False)
+class ContinuumFit:
+    """Results of fitting the continuum of one object.
+
+    An inverse variance of zero means that the parameter was not measured. The
+    ``*_monte`` attributes have one element or row for each Monte Carlo
+    realization, or are ``None`` if there are none.
+
+    Parameters
+    ----------
+    coeff : :class:`numpy.ndarray` [nage]
+        Template coefficients; all zero if there is no fit.
+    tauv, tauv_ivar : float
+        V-band optical depth, tau(V).
+    vdisp, vdisp_ivar : float
+        Velocity dispersion kernel in km/s.
+    dn4000_model, dn4000_model_ivar : float
+        Dn(4000) of the stellar model.
+    sedmodel : :class:`numpy.ndarray` [npix]
+        Full-wavelength model, with emission lines and dust emission.
+    sedmodel_nolines : :class:`numpy.ndarray` [npix]
+        Full-wavelength model, without emission lines or dust emission.
+    fitstats : dict
+        Fit statistics from :meth:`ContinuumTools.stellar_continuum_chi2`;
+        empty if there is no fit.
+    apercorr : float
+        Median aperture correction. This and the following attributes are only
+        used when fitting spectra.
+    apercorrs : :class:`numpy.ndarray`
+        Aperture correction in each bandpass.
+    dn4000, dn4000_ivar : float
+        Dn(4000) of the observed spectrum.
+    continuummodel : :class:`numpy.ndarray` [nspec]
+        Stellar model at the resolution and wavelengths of the spectrum,
+        multiplied by the aperture correction.
+    smoothcontinuum : :class:`numpy.ndarray` [nspec]
+        Smooth continuum, multiplied by the aperture correction.
+    smoothstats : dict
+        Properties of the smooth continuum in each camera.
+    specflux_monte : :class:`numpy.ndarray` [nmonte, nspec]
+        Realizations of the observed spectrum.
+
+    """
+    coeff: np.ndarray
+    tauv: float
+    vdisp: float
+    dn4000_model: float
+    sedmodel: np.ndarray
+    sedmodel_nolines: np.ndarray
+    fitstats: dict = field(default_factory=dict)
+
+    tauv_ivar: float = 0.
+    vdisp_ivar: float = 0.
+    dn4000_model_ivar: float = 0.
+    coeff_monte: tuple | None = None
+    tauv_monte: tuple | None = None
+    sedmodel_monte: tuple | None = None
+    sedmodel_nolines_monte: tuple | None = None
+
+    apercorr: float = 1.
+    apercorrs: np.ndarray | None = None
+    dn4000: float = 0.
+    dn4000_ivar: float = 0.
+    continuummodel: np.ndarray | None = None
+    smoothcontinuum: np.ndarray | None = None
+    smoothstats: dict = field(default_factory=dict)
+    specflux_monte: np.ndarray | None = None
+    continuummodel_monte: np.ndarray | None = None
+    smoothcontinuum_monte: np.ndarray | None = None
+
+
 def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
                        nmonte=NMONTE_DEFAULT, rng=None, debug_plots=False):
     """Fit the stellar continuum to broadband photometry only.
@@ -1382,9 +1455,8 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
 
     Returns
     -------
-    tuple
-        Fitted continuum parameters, model spectra, and uncertainty estimates.
-        See source for the full unpacking order.
+    :class:`ContinuumFit`
+        Fitted parameters, model spectra, and uncertainties.
 
     """
     data = CTools.data
@@ -1493,9 +1565,12 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
             tauv_ivar = 0.
             dn4000_model_ivar = 0.
 
-    return (coeff, coeff_monte, fitstats, tauv, tauv_monte, tauv_ivar, vdisp,
-            dn4000_model, dn4000_model_ivar, sedmodel, sedmodel_monte,
-            sedmodel_nolines, sedmodel_nolines_monte)
+    return ContinuumFit(
+        coeff=coeff, tauv=tauv, vdisp=vdisp, dn4000_model=dn4000_model,
+        sedmodel=sedmodel, sedmodel_nolines=sedmodel_nolines, fitstats=fitstats,
+        tauv_ivar=tauv_ivar, dn4000_model_ivar=dn4000_model_ivar,
+        coeff_monte=coeff_monte, tauv_monte=tauv_monte, sedmodel_monte=sedmodel_monte,
+        sedmodel_nolines_monte=sedmodel_nolines_monte)
 
 
 def vdisp_by_chi2scan(CTools, templates, uniqueid, specflux, specwave,
@@ -1695,9 +1770,8 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 
     Returns
     -------
-    tuple
-        Fitted continuum parameters, model spectra, and uncertainty estimates.
-        See source for the full unpacking order.
+    :class:`ContinuumFit`
+        Fitted parameters, model spectra, and uncertainties.
 
     """
     from fastspecfit.vdisp import VdispSolver
@@ -2097,12 +2171,16 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 
     log.debug(fsftime('smooth_continuum', time.time()-t0))
 
-    return (coeff, coeff_monte, fitstats, median_apercorr, apercorrs,
-            tauv, tauv_monte, tauv_ivar, vdisp, vdisp_ivar, dn4000, dn4000_ivar,
-            dn4000_model, dn4000_model_ivar, sedmodel, sedmodel_nolines,
-            desimodel_nolines, smoothcontinuum, smoothstats, specflux_monte,
-            sedmodel_monte, sedmodel_nolines_monte, continuummodel_monte,
-            smoothcontinuum_monte)
+    return ContinuumFit(
+        coeff=coeff, tauv=tauv, vdisp=vdisp, dn4000_model=dn4000_model,
+        sedmodel=sedmodel, sedmodel_nolines=sedmodel_nolines, fitstats=fitstats,
+        tauv_ivar=tauv_ivar, vdisp_ivar=vdisp_ivar, dn4000_model_ivar=dn4000_model_ivar,
+        coeff_monte=coeff_monte, tauv_monte=tauv_monte, sedmodel_monte=sedmodel_monte,
+        sedmodel_nolines_monte=sedmodel_nolines_monte,
+        apercorr=median_apercorr, apercorrs=apercorrs, dn4000=dn4000, dn4000_ivar=dn4000_ivar,
+        continuummodel=desimodel_nolines, smoothcontinuum=smoothcontinuum,
+        smoothstats=smoothstats, specflux_monte=specflux_monte,
+        continuummodel_monte=continuummodel_monte, smoothcontinuum_monte=smoothcontinuum_monte)
 
 
 def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
@@ -2187,24 +2265,17 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
 
     if fastphot:
         # Photometry-only fitting.
-        (coeff, coeff_monte, fitstats, tauv, tauv_monte, tauv_ivar, vdisp, dn4000_model,
-         dn4000_model_ivar, sedmodel, sedmodel_monte, sedmodel_nolines, sedmodel_nolines_monte) = \
-            continuum_fastphot(redshift, objflam, objflamivar, CTools,
-                               uniqueid=data['uniqueid'], debug_plots=debug_plots,
-                               nmonte=nmonte, rng=rng)
+        fit = continuum_fastphot(redshift, objflam, objflamivar, CTools,
+                                 uniqueid=data['uniqueid'], debug_plots=debug_plots,
+                                 nmonte=nmonte, rng=rng)
     else:
-        (coeff, coeff_monte, fitstats, median_apercorr, apercorrs,
-         tauv, tauv_monte, tauv_ivar, vdisp, vdisp_ivar, dn4000, dn4000_ivar,
-         dn4000_model, dn4000_model_ivar, sedmodel, sedmodel_nolines, continuummodel,
-         smoothcontinuum, smoothstats, specflux_monte, sedmodel_monte,
-         sedmodel_nolines_monte, continuummodel_monte, smoothcontinuum_monte) = \
-             continuum_fastspec(redshift, objflam, objflamivar, CTools,
-                                nmonte=nmonte, rng=rng, uniqueid=data['uniqueid'],
-                                debug_plots=debug_plots, no_smooth_continuum=no_smooth_continuum,
-                                smooth_knot_spacing=smooth_knot_spacing,
-                                fluxcal_uncertainty=fluxcal_uncertainty)
+        fit = continuum_fastspec(redshift, objflam, objflamivar, CTools,
+                                 nmonte=nmonte, rng=rng, uniqueid=data['uniqueid'],
+                                 debug_plots=debug_plots, no_smooth_continuum=no_smooth_continuum,
+                                 smooth_knot_spacing=smooth_knot_spacing,
+                                 fluxcal_uncertainty=fluxcal_uncertainty)
 
-        data['apercorr'] = median_apercorr # needed for the line-fitting
+        data['apercorr'] = fit.apercorr # needed for the line-fitting
 
         # populate the output table
         for icam, cam in enumerate(np.atleast_1d(data['cameras'])):
@@ -2214,35 +2285,37 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         # stay at zero.
         msg = ['Smooth continuum (delta-chi2, ndof, rms):']
         for icam, cam in enumerate(np.atleast_1d(data['cameras'])):
-            dchi2, ndof, rms = smoothstats['dchi2'][icam], smoothstats['ndof'][icam], smoothstats['rms'][icam]
+            dchi2, ndof, rms = fit.smoothstats['dchi2'][icam], fit.smoothstats['ndof'][icam], fit.smoothstats['rms'][icam]
             fastfit[f'DELTA_SMOOTHCHI2_{cam.upper()}'] = dchi2
             fastfit[f'DELTA_SMOOTHNDOF_{cam.upper()}'] = ndof
             fastfit[f'SMOOTHRMS_{cam.upper()}'] = 100. * rms # [%]
             # zero-padded; divide out the aperture correction, as for the
             # smooth continuum itself (below)
-            knots, splcoeff = smoothstats['knots'][icam], smoothstats['coeff'][icam]
+            knots, splcoeff = fit.smoothstats['knots'][icam], fit.smoothstats['coeff'][icam]
             fastfit[f'SMOOTHKNOTS_{cam.upper()}'][:len(knots)] = knots
-            fastfit[f'SMOOTHCOEFF_{cam.upper()}'][:len(splcoeff)] = splcoeff / median_apercorr
+            fastfit[f'SMOOTHCOEFF_{cam.upper()}'][:len(splcoeff)] = splcoeff / fit.apercorr
             msg.append(f'{cam}=({dchi2:.1f}, {ndof}, {100.*rms:.3f}%)')
         log.info(' '.join(msg))
+
+    coeff, tauv, vdisp = fit.coeff, fit.tauv, fit.vdisp
 
     #result['Z'] = redshift
     specphot['SEED'] = seed
     specphot['COEFF'][CTools.agekeep] = coeff
     # zero if there is no fit; photometry-only modes do not have *CHI2_CONT
-    for col, val in fitstats.items():
+    for col, val in fit.fitstats.items():
         if col in specphot.value.dtype.names:
             specphot[col] = val
     # Record which bands were fit; the number of bits set equals NDATA_PHOT.
-    if fitstats:
+    if fit.fitstats:
         specphot['PHOT_FITBITS'] = np.sum(1 << np.where(objflamivar > 0.)[0])
     vdisp_intrinsic = np.sqrt(vdisp**2 + templates.SIGMA_C3K**2)
     specphot['VDISP'] = vdisp_intrinsic
     # Always write the best-fitting value; an inverse variance of zero means that
     # it was not measured.
-    specphot['DN4000_MODEL'] = dn4000_model
-    if dn4000_model != 0. and dn4000_model_ivar < F32MAX:
-        specphot['DN4000_MODEL_IVAR'] = dn4000_model_ivar
+    specphot['DN4000_MODEL'] = fit.dn4000_model
+    if fit.dn4000_model != 0. and fit.dn4000_model_ivar < F32MAX:
+        specphot['DN4000_MODEL_IVAR'] = fit.dn4000_model_ivar
 
     if not fastphot:
         # add the initial line-masking parameters to the output table
@@ -2253,15 +2326,15 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         fastfit['INIT_VSHIFT_NARROW'] = data['linevshift_narrow']
         fastfit['INIT_VSHIFT_BALMER'] = data['linevshift_balmer_broad']
 
-        fastfit['APERCORR'] = median_apercorr
+        fastfit['APERCORR'] = fit.apercorr
         for iband, band in enumerate(phot.synth_bands):
-            fastfit[f'APERCORR_{band.upper()}'] = apercorrs[iband]
-        specphot['DN4000_OBS'] = dn4000
-        specphot['DN4000_IVAR'] = dn4000_ivar
+            fastfit[f'APERCORR_{band.upper()}'] = fit.apercorrs[iband]
+        specphot['DN4000_OBS'] = fit.dn4000
+        specphot['DN4000_IVAR'] = fit.dn4000_ivar
         # Avoid a divide-by-zero (e.g. a fixed vdisp=0 kernel; see issue
         # #266) when there is no uncertainty to propagate in the first place.
-        if vdisp_ivar > 0.:
-            specphot['VDISP_IVAR'] = vdisp_ivar * (vdisp_intrinsic / vdisp)**2
+        if fit.vdisp_ivar > 0.:
+            specphot['VDISP_IVAR'] = fit.vdisp_ivar * (vdisp_intrinsic / vdisp)**2
         else:
             specphot['VDISP_IVAR'] = 0.
 
@@ -2292,7 +2365,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                     ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes)
 
         (synth_absmag, synth_maggies_rest, kcorr, absmag, ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes) = \
-            do_kcorr(sedmodel, sedmodel_nolines, debug_plots=debug_plots)
+            do_kcorr(fit.sedmodel, fit.sedmodel_nolines, debug_plots=debug_plots)
 
         for iband, (band, shift) in enumerate(zip(phot.absmag_bands, phot.band_shift)):
             band = band.upper()
@@ -2315,8 +2388,8 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             specphot[key] = cfluxes[ikey]
 
         # Get the inverse variances via Monte Carlo.
-        if sedmodel_monte is not None:
-            res = [do_kcorr(sm, snm, False) for sm, snm in zip(sedmodel_monte, sedmodel_nolines_monte)]
+        if fit.sedmodel_monte is not None:
+            res = [do_kcorr(sm, snm, False) for sm, snm in zip(fit.sedmodel_monte, fit.sedmodel_nolines_monte)]
             (synth_absmag_monte, _, _, _, _, _, _, lums_monte, cfluxes_monte) = tuple(zip(*res))
 
             for band, shift, ivar in zip(phot.absmag_bands, phot.band_shift, monte_ivar(synth_absmag_monte)):
@@ -2359,15 +2432,15 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
 
         age, zzsun, logmstar, sfr = _get_sps_properties(coeff)
         specphot['TAUV'] = tauv
-        if tauv_ivar < F32MAX:
-            specphot['TAUV_IVAR'] = tauv_ivar
+        if fit.tauv_ivar < F32MAX:
+            specphot['TAUV_IVAR'] = fit.tauv_ivar
         specphot['AGE'] = age
         specphot['ZZSUN'] = zzsun
         specphot['LOGMSTAR'] = logmstar
         specphot['SFR'] = sfr
 
-        if coeff_monte is not None:
-            res = [_get_sps_properties(c) for c in coeff_monte]
+        if fit.coeff_monte is not None:
+            res = [_get_sps_properties(c) for c in fit.coeff_monte]
             age_monte, zzsun_monte, logmstar_monte, sfr_monte = tuple(zip(*res))
 
             min_sigma = MIN_SIGMA['stellar']
@@ -2387,7 +2460,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                 from fastspecfit.qa import _corner_plot
 
                 zzsun_sigma = percentile_sigma(zzsun_monte)
-                tauv_sigma = np.nanstd(tauv_monte)
+                tauv_sigma = np.nanstd(fit.tauv_monte)
                 sfr_sigma = np.nanstd(sfr_monte)
                 logmstar_sigma = percentile_sigma(logmstar_monte)
                 age_sigma = np.nanstd(age_monte)
@@ -2397,7 +2470,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                 sig = [max(5.*zzsun_sigma, 0.1), max(5.*tauv_sigma, 0.005), max(5.*sfr_sigma, 3),
                        max(5.*logmstar_sigma, 0.1), max(5.*age_sigma, 0.005)]
                 _corner_plot(
-                    plotdata=np.vstack((zzsun_monte, tauv_monte, sfr_monte,
+                    plotdata=np.vstack((zzsun_monte, fit.tauv_monte, sfr_monte,
                                         logmstar_monte, age_monte)).T,
                     bins=max(nmonte // 3, 10),
                     ranges=[(v-s, v+s) for v, s in zip(truths, sig)],
@@ -2434,15 +2507,17 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
     log.debug(fsftime('continuum_specfit', time.time()-tall))
 
     if fastphot:
-        return sedmodel, None, None, None, None
+        return fit.sedmodel, None, None, None, None
     else:
         # divide out the aperture correction
-        continuummodel /= median_apercorr
-        smoothcontinuum /= median_apercorr
+        continuummodel = fit.continuummodel / fit.apercorr
+        smoothcontinuum = fit.smoothcontinuum / fit.apercorr
+        continuummodel_monte = fit.continuummodel_monte
         if continuummodel_monte is not None:
-            continuummodel_monte /= median_apercorr
+            continuummodel_monte = continuummodel_monte / fit.apercorr
+        smoothcontinuum_monte = fit.smoothcontinuum_monte
         if smoothcontinuum_monte is not None:
-            smoothcontinuum_monte /= median_apercorr
+            smoothcontinuum_monte = smoothcontinuum_monte / fit.apercorr
 
         return (continuummodel, smoothcontinuum, continuummodel_monte,
-                smoothcontinuum_monte, specflux_monte)
+                smoothcontinuum_monte, fit.specflux_monte)
