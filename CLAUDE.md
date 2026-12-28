@@ -65,6 +65,10 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 - `validate-fast-vac` (bin script) — run fitsverify, HDF5 checksum, and NaN checks across a VAC directory, or write per-directory SHA-256 checksums
 - `build-templates` (bin script) — build the SPS template files; requires `python-fsps`
 - `get-cutouts` (bin script) — MPI wrapper to generate image cutouts ahead of a VAC release
+- `fastbayes` (bin script) — grid-based Bayesian broadband-photometry-only fitting (see `fastspecfit.fastbayes`)
+- `fastbayes-qa` (bin script) — regenerate `fastbayes` QA figures from an already-written output file
+- `build-bayesian-templates` (bin script) — build the FSPS/python-fsps template grid consumed by `fastbayes`, from a YAML grid-axis config (`data/bayesian-grid.yaml`)
+- `build-bayesian-photometry` (bin script) — pre-synthesize broadband photometry for a `build-bayesian-templates` grid on a fixed redshift grid
 
 ## Architecture
 
@@ -87,6 +91,8 @@ The `sc_data` singleton (a `Singletons` instance) is initialized once per proces
 - `sc_data.igm` — Inoue+14 IGM attenuation model (`Inoue14`)
 
 This pattern avoids re-reading large files in multiprocessing workers.
+
+`fastbayes.py` is experimental and independent of the other fitting modes (it is not in `FITMODES`, and `mpi-fastspecfit`, `fastqa`, and `read_fastspecfit` do not support it). Its functions are used by the SGA project, so do not change their signatures or the `FASTBAYES` columns without asking. It has its own parallel singleton, `bg_data` (a `BayesianGrid` instance), holding the pre-synthesized Bayesian grid (metadata, per-axis grid values/dimensions, redshift-interpolated photometry, and a lazy handle to the raw template spectra). It's populated separately from `sc_data` (via `_initialize_fastbayes_workers`) since `fastbayes` never needs the stellar template basis or emission-line tables.
 
 ### Key Modules
 
@@ -114,6 +120,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | `validation.py` | Checks of one catalog (`check-fast-catalog`); the thresholds for suspicious values are at the top |
 | `compare.py` | Comparison of two catalogs (`compare-fast-vacs`); converts older catalogs to the current definitions, so update `update_definitions` if a column is renamed or redefined |
 | `stacking.py` | Stacks DESI spectra into the format read by `stackfit` |
+| `fastbayes.py` | `BayesianGrid` class (`bg_data` singleton) and grid-based Bayesian broadband-photometric SED fitting — closed-form per-template mass amplitude, full discrete posterior via likelihood weighting, sub-grid parabola refinement along each grid axis (axis list read per-grid-file from the templates' `AXES` FITS extension, not hard-coded) |
 
 ### Parallelism
 
@@ -135,6 +142,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 - `stacked-phot.yaml` — photometric configuration for stacked spectra
 - `desi_fiducial_cosmology.dat` — tabulated cosmology table
 - `LAFcoeff.txt` / `DLAcoeff.txt` — IGM attenuation coefficients
+- `bayesian-grid.yaml` — free-parameter grid-axis definitions for `bin/build-bayesian-templates` (axis kind/range/spacing, fixed FSPS params); select an alternate design via `--paramsfile`
 
 ### Performance-Critical Code
 
@@ -157,3 +165,9 @@ Numba `@jit` decorators are used heavily in `emline_fit/`, `continuum.py`, `vdis
 An inverse variance of zero means "not measured", so always write the best-fit value and use `monte_ivar` with a minimum uncertainty for parameters which can be at a bound. The minimum uncertainties are in `MIN_SIGMA` in `modes.py`, by continuum component; add an entry for each new component.
 
 Merged catalogs (`mpi-fastspecfit --merge`) are row-matched HDF5 files: the main file (`METADATA` and `SPECPHOT`), and `-lines` and `-extra` companions with the `FASTSPEC` columns. `--merge-format fits` writes FITS files instead.
+
+`fastbayes` output FITS extensions (distinct schema, written by `fastspecfit.fastbayes.write_fastbayes`):
+- `METADATA` — targeting metadata, redshifts, observed/synthesized photometry
+- `FASTBAYES` — per-grid-axis refined values + formal uncertainties + posterior mean/mode/percentiles, plus derived `LOGMSTAR` (surviving stellar mass)/`SFR`/`SSFR`/`T50` (half-mass assembly time)/`MSTARAGE` (mass-weighted age), K-corrections/absolute magnitudes, rest-frame luminosities, and `DN4000_MODEL`; `KCORR*_ERR_*`/`ABSMAG*_SYNTH_ERR_*` (present only when the grid file has a `RESTMAGGIES` extension) add a full-discrete-posterior weighted-variance uncertainty on `KCORR`/the model-only absolute magnitude, and also feed a corrected (no-double-counting) `ABSMAG*_IVAR_*` that combines observational and model uncertainty
+
+No `WAVE`/`MODELS` extensions: the refined rest-frame model spectrum is cheap and deterministic to rebuild from the stored `FLUX_*`/`FLUX_IVAR_*`/`Z`/`PHOTSYS` columns (`fastspecfit.fastbayes._solve_grid` + `_build_refined_spectrum`), so `fastbayes-qa` always regenerates it on demand from the raw templates file rather than persisting it per object.

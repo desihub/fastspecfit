@@ -2077,7 +2077,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
 
 
 def get_qa_filename(metadata, coadd_type, outprefix=None, outdir=None,
-                    mode='fastspec'):
+                    mode='fastspec', uniqueid_col=None):
     """Build the QA PNG filename for one or more objects.
 
     Parameters
@@ -2086,13 +2086,19 @@ def get_qa_filename(metadata, coadd_type, outprefix=None, outdir=None,
         Metadata for one or more objects.
     coadd_type : str
         Coadd type: ``'healpix'``, ``'uniqpix'``, ``'cumulative'``,
-        ``'pernight'``, ``'perexp'``, ``'custom'``, or ``'stacked'``.
+        ``'pernight'``, ``'perexp'``, ``'custom'``, ``'stacked'``, or
+        ``'external'``.
     outprefix : str or None, optional
         Filename prefix. Defaults to the prefix of ``mode``.
     outdir : str or None, optional
         Output directory. Defaults to the current directory.
     mode : str or :class:`~fastspecfit.modes.FitMode`, optional
         Fitting mode. Defaults to ``'fastspec'``.
+    uniqueid_col : str or None, optional
+        Column name identifying each target, used only when
+        ``coadd_type='external'`` (non-DESI samples with no
+        SURVEY/PROGRAM/HEALPIX/TARGETID structure). Defaults to
+        ``sc_data.photometry.uniqueid_col`` when ``None``.
 
     Returns
     -------
@@ -2107,6 +2113,9 @@ def get_qa_filename(metadata, coadd_type, outprefix=None, outdir=None,
 
     if outprefix is None:
         outprefix = get_mode(mode).prefix
+
+    if coadd_type == 'external' and uniqueid_col is None:
+        uniqueid_col = sc_data.photometry.uniqueid_col
 
     def _one_filename(_metadata):
         if coadd_type == 'healpix':
@@ -2134,6 +2143,9 @@ def get_qa_filename(metadata, coadd_type, outprefix=None, outdir=None,
         elif coadd_type == 'stacked':
             pngfile = os.path.join(outdir, '{}-{}-{}.png'.format(
                 outprefix, coadd_type, _metadata['STACKID']))
+        elif coadd_type == 'external':
+            pngfile = os.path.join(outdir, '{}-{}-{}.png'.format(
+                outprefix, uniqueid_col.lower(), _metadata[uniqueid_col]))
         else:
             errmsg = 'Unrecognized coadd_type {}!'.format(coadd_type)
             log.critical(errmsg)
