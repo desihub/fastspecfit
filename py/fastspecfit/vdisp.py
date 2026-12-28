@@ -15,6 +15,9 @@ class VdispSolver(object):
     """Fit for the velocity dispersion, tau(V), and template coefficients; see
     :mod:`fastspecfit.varpro`.
 
+    The slope of the attenuation curve is fixed, because it is nearly degenerate
+    with tau(V) over the fitted wavelengths.
+
     Parameters
     ----------
     CTools : :class:`fastspecfit.continuum.ContinuumTools`
@@ -58,7 +61,7 @@ class VdispSolver(object):
             self._last = (vdisp, StellarContinuum(
                 templates.convolve_vdisp(self.templateflux, vdisp),
                 templates.wave, templates.dust_klambda, CTools.zfactors))
-        attenflux = self._last[1].columns(tauv)
+        attenflux = self._last[1].columns(tauv, CTools.dust_slope)
         specflux = CTools.continuum_to_spectroscopy_batch(attenflux)
         return attenflux, specflux[:, self.keep] * self.specistd[self.keep]
 

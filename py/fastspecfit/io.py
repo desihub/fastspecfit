@@ -21,7 +21,7 @@ from fastspecfit.cosmo import DEFAULT_COSMOLOGY
 from fastspecfit.util import (
     FLUXCAL_UNCERTAINTY, SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, read_table,
     round_mantissa, _uid)
-from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
+from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
 
 
 # list of all possible targeting bit columns
@@ -1823,10 +1823,28 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
                               models_wave=models_wave, header=hdr)
 
 
+def get_dust_slope(specphot):
+    """Slope of the dust attenuation curve of one object, which was always
+    :data:`~fastspecfit.templates.DUST_SLOPE` in catalogs without this column.
+
+    Parameters
+    ----------
+    specphot : :class:`astropy.table.Row`
+        Row of the ``SPECPHOT`` table.
+
+    Returns
+    -------
+    :class:`float`
+
+    """
+    return float(specphot['DUST_SLOPE']) if 'DUST_SLOPE' in specphot.colnames else DUST_SLOPE
+
+
 def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphotofile=None,
                          template_file=None, emlinesfile=None, constraintsfile=None,
                          inputz=False, inputseeds=None, nmonte=50, vdisp_nominal=VDISP_NOMINAL,
                          vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS, seed=1,
+                         dust_slope_bounds=(DUST_SLOPE, DUST_SLOPE),
                          uncertainty_floor=0.01, minsnr_balmer_broad=2.5, nside=None,
                          no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                          fluxcal_uncertainty=FLUXCAL_UNCERTAINTY, ignore_photometry=False,
@@ -1860,6 +1878,7 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
     primhdr.append(('VDISPNOM', (vdisp_nominal, 'nominal velocity dispersion (km/s)')))
     primhdr.append(('VDISPBND', (",".join(np.array(vdisp_bounds).astype(str)), 'velocity dispersion bounds (km/s)')))
     primhdr.append(('TAUVBND', (",".join(np.array(tauv_bounds).astype(str)), 'tau(V) bounds')))
+    primhdr.append(('SLOPEBND', (",".join(np.array(dust_slope_bounds).astype(str)), 'dust attenuation slope bounds')))
     primhdr.append(('SEED', (seed, 'random seed for Monte Carlo reproducibility')))
     cosmology = cosmology or DEFAULT_COSMOLOGY
     primhdr.append(('COSMO', (cosmology, 'cosmology')))
@@ -2384,6 +2403,8 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
                 add_field('VDISP_IVAR', dtype='f4', unit=u.second**2/u.kilometer**2)
             add_field('TAUV', dtype='f4')
             add_field('TAUV_IVAR', dtype='f4')
+            add_field('DUST_SLOPE', dtype='f4', nbits=None) # exact if fixed
+            add_field('DUST_SLOPE_IVAR', dtype='f4')
             add_field('AGE', dtype='f4', unit=u.Gyr)
             add_field('AGE_IVAR', dtype='f4', unit=1/u.Gyr**2)
             add_field('ZZSUN', dtype='f4')

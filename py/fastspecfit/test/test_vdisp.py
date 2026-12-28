@@ -12,7 +12,7 @@ from types import SimpleNamespace
 @pytest.fixture(scope='module')
 def tools(templates):
     """Minimal stand-in for ContinuumTools at zero redshift."""
-    from fastspecfit.templates import Templates, VDISP_BOUNDS, TAUV_BOUNDS
+    from fastspecfit.templates import Templates, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
 
     T = Templates(template_file=templates)
     wave = np.arange(3800., 6000., 1.)
@@ -23,7 +23,7 @@ def tools(templates):
     norm = np.median(T.flux_nolines[:, (T.wave > 5000.) & (T.wave < 5500.)])
     return SimpleNamespace(
         templates=T, zfactors=np.full(len(T.wave), 1. / norm), nspec=len(wave),
-        vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS,
+        vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS, dust_slope=DUST_SLOPE,
         continuum_to_spectroscopy_batch=continuum_to_spectroscopy_batch)
 
 

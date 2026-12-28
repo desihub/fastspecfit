@@ -13,6 +13,7 @@ from fastspecfit.singlecopy import sc_data
 from fastspecfit.util import MPPool, SMOOTH_KNOT_SPACING
 from fastspecfit.cosmo import build_cosmology
 from fastspecfit.templates import VDISP_NOMINAL
+from fastspecfit.io import get_dust_slope
 
 # Sticky per-process flag: once the Legacy Survey viewer is found
 # unreachable, stop retrying it for every subsequent object in this process
@@ -426,6 +427,10 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             strval = fmt.format(val)
         leg[key] = label + '=' + strval
 
+    if 'DUST_SLOPE' in specphot.colnames and specphot['DUST_SLOPE_IVAR'] > 0.:
+        leg['tauv'] += r', slope $={:.2f}\pm{:.2f}$'.format(
+            specphot['DUST_SLOPE'], 1. / np.sqrt(specphot['DUST_SLOPE_IVAR']))
+
     gindx = np.argmin(np.abs(phot.absmag_filters.effective_wavelengths.value / (1.+phot.band_shift) - 4300))
     rindx = np.argmin(np.abs(phot.absmag_filters.effective_wavelengths.value / (1.+phot.band_shift) - 5600))
     zindx = np.argmin(np.abs(phot.absmag_filters.effective_wavelengths.value / (1.+phot.band_shift) - 8100))
@@ -624,7 +629,7 @@ def _build_sed_model(CTools, templates, specphot, metadata, phot,
     sedmodel = CTools.build_stellar_continuum(
         templates.flux_nomvdisp,
         specphot['COEFF'] * CTools.massnorm,
-        tauv=specphot['TAUV'], vdisp=None)
+        tauv=specphot['TAUV'], vdisp=None, dust_slope=get_dust_slope(specphot))
     sedphot = CTools.continuum_to_photometry(sedmodel, phottable=True, get_abmag=True)
     sedwave = templates.wave * (1 + redshift)
 
@@ -796,7 +801,7 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
     contmodel = CTools.build_stellar_continuum(
         templates.flux_nolines, specphot['COEFF'],
         vdisp=templates.vdisp_kernel(specphot['VDISP']),
-        tauv=specphot['TAUV'])
+        tauv=specphot['TAUV'], dust_slope=get_dust_slope(specphot))
     _desicontinuum = CTools.continuum_to_spectroscopy(contmodel, interp=True)
     desicontinuum = [_desicontinuum[campix[0]:campix[1]] / apercorr
                      for campix in data['camerapix']]

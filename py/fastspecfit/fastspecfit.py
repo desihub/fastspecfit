@@ -12,11 +12,11 @@ from astropy.table import Table
 
 from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
-from fastspecfit.options import add_fitting_options, add_version_option, check_fitting_options
+from fastspecfit.options import add_fitting_options, add_version_option, check_fitting_options, get_dust_slope_bounds
 from fastspecfit.singlecopy import sc_data, _initialize_sc_data
 from fastspecfit.util import (
     BoxedScalar, MPPool, FLUXCAL_UNCERTAINTY, NMONTE_DEFAULT, SMOOTH_KNOT_SPACING, fsftime)
-from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS
+from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
 from fastspecfit.cosmo import build_cosmology
 
 def make_init_sc_args(args, mode='fastspec'):
@@ -119,7 +119,8 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
                  no_smooth_continuum=False, debug_plots=False, uncertainty_floor=0.01,
                  minsnr_balmer_broad=2.5, nmonte=NMONTE_DEFAULT, seed=1, vdisp_nbin=6,
                  tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
-                 fluxcal_uncertainty=FLUXCAL_UNCERTAINTY):
+                 fluxcal_uncertainty=FLUXCAL_UNCERTAINTY,
+                 dust_slope_bounds=(DUST_SLOPE, DUST_SLOPE)):
     """Fit the continuum and emission lines for a single DESI object.
 
     Parameters
@@ -170,6 +171,10 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
         spectrum, modeled as a linear tilt (see
         :func:`~fastspecfit.continuum.continuum_fastspec`).
         Defaults to :data:`~fastspecfit.util.FLUXCAL_UNCERTAINTY`.
+    dust_slope_bounds : tuple, optional
+        Lower and upper bounds on the slope of the dust attenuation curve; equal
+        bounds fix it. Defaults to fixed at
+        :data:`~fastspecfit.templates.DUST_SLOPE`.
 
     Returns
     -------
@@ -236,7 +241,8 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
                           fitstack=mode.stacked, debug_plots=debug_plots, nmonte=nmonte,
                           seed=seed, vdisp_nbin=vdisp_nbin, tauv_bounds=tauv_bounds,
                           smooth_knot_spacing=smooth_knot_spacing,
-                          fluxcal_uncertainty=fluxcal_uncertainty)
+                          fluxcal_uncertainty=fluxcal_uncertainty,
+                          dust_slope_bounds=dust_slope_bounds)
 
     # Optionally fit the emission-line spectrum.
     if mode.fit_spectra:
@@ -457,6 +463,7 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             'seed':                seeds[iobj],
             'vdisp_nbin':          args.vdisp_nbin,
             'tauv_bounds':         tuple(args.tauv_bounds),
+            'dust_slope_bounds':   get_dust_slope_bounds(args),
             'smooth_knot_spacing': args.smooth_knot_spacing,
             'fluxcal_uncertainty': args.fluxcal_uncertainty,
         } for iobj in range(nobj)]
@@ -530,6 +537,7 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             inputz=input_redshifts is not None,
             nmonte=args.nmonte, vdisp_nominal=args.vdisp_nominal,
             vdisp_bounds=args.vdisp_bounds, tauv_bounds=args.tauv_bounds,
+            dust_slope_bounds=get_dust_slope_bounds(args),
             seed=args.seed, inputseeds=input_seeds is not None,
             uncertainty_floor=args.uncertainty_floor,
             minsnr_balmer_broad=args.minsnr_balmer_broad,

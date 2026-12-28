@@ -19,6 +19,8 @@ without the aperture correction or the DESI resolution.
 import numpy as np
 from numba import jit
 
+from fastspecfit.templates import DUST_SLOPE
+
 
 @jit(nopython=True, nogil=True, fastmath=True, cache=True)
 def attenuate(M, A, zfactors, wave, dustflux):
@@ -70,7 +72,7 @@ def attenuate_nodust(M, A, zfactors):
         M[i] *= A[i] * zfactors[i]
 
 
-def transmission(tauv, klambda):
+def transmission(tauv, klambda, dust_slope=DUST_SLOPE):
     """Fraction of the light transmitted by dust at each wavelength.
 
     Parameters
@@ -78,7 +80,11 @@ def transmission(tauv, klambda):
     tauv : float
         V-band optical depth, tau(V).
     klambda : :class:`numpy.ndarray` [npix]
-        Attenuation curve relative to the V-band.
+        Attenuation curve relative to the V-band, for a power law with the
+        default slope.
+    dust_slope : float, optional
+        Power-law slope of the attenuation curve. Defaults to
+        :data:`~fastspecfit.templates.DUST_SLOPE`.
 
     Returns
     -------
@@ -87,6 +93,8 @@ def transmission(tauv, klambda):
     """
     # Use Numpy because this is very slow in Numba unless accelerated
     # transcendentals are available via, e.g., Intel SVML.
+    if dust_slope != DUST_SLOPE:
+        klambda = klambda**(dust_slope / DUST_SLOPE)
     A = -tauv * klambda
     return np.exp(A, out=A)
 
@@ -104,7 +112,8 @@ class StellarContinuum(object):
     wave : :class:`numpy.ndarray` [npix]
         Rest-frame wavelengths.
     klambda : :class:`numpy.ndarray` [npix]
-        Attenuation curve relative to the V-band.
+        Attenuation curve relative to the V-band, for a power law with the
+        default slope.
     zfactors : :class:`numpy.ndarray` [npix]
         Redshift-dependent factors, including the attenuation by the
         intergalactic medium and the luminosity distance.
@@ -125,11 +134,11 @@ class StellarContinuum(object):
 
     def _setup(self):
         """Allocate the arrays used by :meth:`columns`, and compute everything
-        which does not depend on tau(V)."""
+        which does not depend on the dust attenuation."""
         self._phi = np.empty_like(self.templateflux)
         if self.dustflux is not None:
             # Write the energy balance as trapz(f, wave) = f @ weights, so that
-            # only the attenuated luminosity depends on tau(V).
+            # only the attenuated luminosity depends on the dust attenuation.
             dwave = np.diff(self.wave)
             self._weights = np.zeros_like(self.wave)
             self._weights[:-1] += 0.5 * dwave
@@ -139,13 +148,16 @@ class StellarContinuum(object):
             self._work = np.empty_like(self.templateflux)
 
 
-    def columns(self, tauv):
+    def columns(self, tauv, dust_slope=DUST_SLOPE):
         """Observed-frame spectrum of every template.
 
         Parameters
         ----------
         tauv : float
             V-band optical depth, tau(V).
+        dust_slope : float, optional
+            Power-law slope of the attenuation curve. Defaults to
+            :data:`~fastspecfit.templates.DUST_SLOPE`.
 
         Returns
         -------
@@ -157,7 +169,7 @@ class StellarContinuum(object):
         if self._phi is None:
             self._setup()
 
-        A = transmission(tauv, self.klambda)
+        A = transmission(tauv, self.klambda, dust_slope)
         phi = np.multiply(self.templateflux, A * self.zfactors, out=self._phi)
         if self.dustflux is not None:
             absorbed = self._lum - self.templateflux @ (A * self._weights)
@@ -165,10 +177,10 @@ class StellarContinuum(object):
         return phi
 
 
-    def model(self, coeff, tauv):
+    def model(self, coeff, tauv, dust_slope=DUST_SLOPE):
         """Observed-frame spectrum for the given template coefficients.
 
-        This is ``coeff @ columns(tauv)``, but faster for a single model.
+        This is ``coeff @ columns(tauv, dust_slope)``, but faster for a single model.
 
         Parameters
         ----------
@@ -176,6 +188,9 @@ class StellarContinuum(object):
             Template coefficients.
         tauv : float
             V-band optical depth, tau(V).
+        dust_slope : float, optional
+            Power-law slope of the attenuation curve. Defaults to
+            :data:`~fastspecfit.templates.DUST_SLOPE`.
 
         Returns
         -------
@@ -183,7 +198,7 @@ class StellarContinuum(object):
 
         """
         flux = coeff.dot(self.templateflux)
-        A = transmission(tauv, self.klambda)
+        A = transmission(tauv, self.klambda, dust_slope)
         if self.dustflux is None:
             attenuate_nodust(flux, A, self.zfactors)
         else:

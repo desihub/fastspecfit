@@ -267,6 +267,9 @@ def test_min_sigma(fastphot_output, fastspec_output, stackfit_output):
     for outfile in (fastphot_output, fastspec_output, stackfit_output):
         data = fitsio.read(outfile, ext='SPECPHOT')
         for col, min_sigma in MIN_SIGMA['stellar'].items():
+            if col == 'DUST_SLOPE': # fixed by default
+                assert np.allclose(data[col], -0.7) and np.all(data[f'{col}_IVAR'] == 0.)
+                continue
             if col == 'SFR':
                 min_sigma = min_sigma * 10.**data['LOGMSTAR']
             ivar = data[f'{col}_IVAR']

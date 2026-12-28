@@ -14,7 +14,7 @@ from fastspecfit.components import StellarContinuum, attenuate, attenuate_nodust
 from fastspecfit.logger import log
 from fastspecfit.modes import MIN_SIGMA
 from fastspecfit.photometry import Photometry
-from fastspecfit.templates import VDISP_BOUNDS, TAUV_BOUNDS
+from fastspecfit.templates import VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
 from fastspecfit.util import (
     C_LIGHT, F32MAX, FLUXCAL_UNCERTAINTY, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
     SMOOTH_KNOT_SPACING,
@@ -140,6 +140,10 @@ class ContinuumTools(object):
     tauv_bounds : tuple, optional
         Lower and upper bounds on tau(V); equal bounds fix tau(V). Defaults
         to :data:`~fastspecfit.templates.TAUV_BOUNDS`.
+    dust_slope_bounds : tuple, optional
+        Lower and upper bounds on the slope of the dust attenuation curve; equal
+        bounds fix it. Defaults to fixed at
+        :data:`~fastspecfit.templates.DUST_SLOPE`.
     vdisp_bounds : tuple, optional
         Lower and upper bounds on the velocity dispersion kernel in km/s.
         Defaults to :data:`~fastspecfit.templates.VDISP_BOUNDS`.
@@ -181,7 +185,7 @@ class ContinuumTools(object):
     def __init__(self, data, templates, phot, igm, tauv_bounds=TAUV_BOUNDS,
                  vdisp_bounds=VDISP_BOUNDS, vdisp_nbin=6,
                  fluxnorm=FLUXNORM, massnorm=MASSNORM, fastphot=False,
-                 constrain_age=False):
+                 constrain_age=False, dust_slope_bounds=(DUST_SLOPE, DUST_SLOPE)):
 
         self.phot = phot
         self.templates = templates
@@ -193,6 +197,10 @@ class ContinuumTools(object):
         self.tauv_bounds = tauv_bounds
         # Equal tauv_bounds signals a fixed (not fitted) tau(V).
         self.fixed_tauv = (tauv_bounds[0] == tauv_bounds[1])
+        self.dust_slope_bounds = dust_slope_bounds
+        self.fixed_dust_slope = (dust_slope_bounds[0] == dust_slope_bounds[1])
+        # used for the preliminary fits, and if there is no attenuation
+        self.dust_slope = float(np.clip(DUST_SLOPE, *dust_slope_bounds))
         self.vdisp_bounds = vdisp_bounds
         self.vdisp_grid = np.linspace(vdisp_bounds[0], vdisp_bounds[1], vdisp_nbin)
 
@@ -872,7 +880,7 @@ class ContinuumTools(object):
 
     def build_stellar_continuum(self, templateflux, templatecoeff,
                                 tauv, vdisp=None,
-                                dust_emission=True):
+                                dust_emission=True, dust_slope=DUST_SLOPE):
 
         """Build a stellar continuum model.
 
@@ -893,6 +901,8 @@ class ContinuumTools(object):
         dust_emission : :class:`bool`
             Model impact of infrared dust emission spectrum. Energy-balance is used
             to compute the normalization of this spectrum.
+        dust_slope : :class:`float`
+            Power-law slope of the dust attenuation curve.
 
         Returns
         -------
@@ -905,7 +915,7 @@ class ContinuumTools(object):
             templateflux = self.templates.convolve_vdisp(templatecoeff.dot(templateflux), vdisp)[np.newaxis, :]
             templatecoeff = np.ones(1)
 
-        return self.stellar_component(templateflux, dust_emission).model(templatecoeff, tauv)
+        return self.stellar_component(templateflux, dust_emission).model(templatecoeff, tauv, dust_slope)
 
 
     def continuum_to_spectroscopy(self, contmodel, interp=False):
@@ -1046,7 +1056,8 @@ class ContinuumTools(object):
         """Fit a stellar continuum at fixed velocity dispersion.
 
         We solve for the V-band optical depth, tau(V), and the non-negative
-        template coefficients. To fit many realizations of the same object, use
+        template coefficients. The slope of the dust attenuation curve is fixed
+        at the nominal value, ``dust_slope``. To fit many realizations of the same object, use
         :class:`ContinuumSolver` directly. To solve for the velocity dispersion,
         see :class:`fastspecfit.vdisp.VdispSolver`.
 
@@ -1095,8 +1106,9 @@ class ContinuumTools(object):
             self, self.stellar_component(templateflux, dust_emission),
             objflamistd=objflamistd if synthphot else None,
             specistd=specistd if synthspec else None,
-            calvec=calvec, tauv_bounds=tauv_bounds)
-        tauv, coeff, contmodel, resid = solver.solve(objflam=objflam, specflux=specflux)
+            calvec=calvec, tauv_bounds=tauv_bounds,
+            dust_slope_bounds=(self.dust_slope, self.dust_slope))
+        tauv, _, coeff, contmodel, resid = solver.solve(objflam=objflam, specflux=specflux)
         self.optimizer_saved_contmodel = contmodel
 
         return tauv, self.templates.vdisp_nominal_kernel, coeff, resid
@@ -1104,7 +1116,7 @@ class ContinuumTools(object):
 
     def stellar_continuum_chi2(self, resid, ncoeff, vdisp_fitted,
                                split=0, ndof_spec=0, ndof_phot=0,
-                               tauv_fitted=True):
+                               tauv_fitted=True, dust_slope_fitted=False):
         """Compute the spectroscopic and/or photometric chi2.
 
         Parameters
@@ -1124,6 +1136,9 @@ class ContinuumTools(object):
             Number of photometric data points. Defaults to 0.
         tauv_fitted : bool, optional
             ``True`` if tau(V) was a free parameter. Defaults to ``True``.
+        dust_slope_fitted : bool, optional
+            ``True`` if the slope of the dust attenuation curve was a free
+            parameter. Defaults to ``False``.
 
         Returns
         -------
@@ -1143,8 +1158,32 @@ class ContinuumTools(object):
             'CHI2_PHOT': chi2_phot,
             'NDATA_CONT': ndof_spec + ndof_phot,
             'NDATA_PHOT': ndof_phot,
-            'NFREE_CONT': ncoeff + int(tauv_fitted) + int(vdisp_fitted),
+            'NFREE_CONT': ncoeff + int(tauv_fitted) + int(dust_slope_fitted) + int(vdisp_fitted),
         }
+
+
+    def dust_slope_ivar(self, tauv, tauv_monte, dust_slope_monte):
+        """Inverse variance of the slope of the dust attenuation curve.
+
+        Realizations without any attenuation do not constrain the slope.
+
+        Parameters
+        ----------
+        tauv : float
+            Best-fitting tau(V).
+        tauv_monte, dust_slope_monte : array-like
+            tau(V) and slope of each Monte Carlo realization.
+
+        Returns
+        -------
+        float
+            Zero if the slope is fixed or if there is no attenuation.
+
+        """
+        if self.fixed_dust_slope or tauv == 0.:
+            return 0.
+        slopes = np.where(np.asarray(tauv_monte) > 0., dust_slope_monte, np.nan)
+        return monte_ivar(slopes, min_sigma=MIN_SIGMA['stellar']['DUST_SLOPE'], use_std=True)
 
 
 class ContinuumSolver(object):
@@ -1168,13 +1207,15 @@ class ContinuumSolver(object):
     calvec : :class:`numpy.ndarray` [nspec] or None, optional
         Correlated uncertainty of the spectrum relative to its per-pixel
         uncertainties; see :func:`whiten_fluxcal`.
-    tauv_bounds : tuple or None, optional
-        Bounds on tau(V); equal bounds fix it. Defaults to the bounds of
-        ``CTools``.
+    tauv_bounds, dust_slope_bounds : tuple or None, optional
+        Bounds on tau(V) and the slope of the dust attenuation curve; equal
+        bounds fix them. Default to the bounds of ``CTools``.
 
     """
+    NSLOPE = 9 # number of nodes for the slope of the attenuation curve
+
     def __init__(self, CTools, component, objflamistd=None, specistd=None,
-                 calvec=None, tauv_bounds=None):
+                 calvec=None, tauv_bounds=None, dust_slope_bounds=None):
         if objflamistd is None and specistd is None:
             errmsg = 'Must fit photometry, spectroscopy, or both.'
             log.critical(errmsg)
@@ -1188,16 +1229,22 @@ class ContinuumSolver(object):
 
         # There is almost no stellar light below the Lyman limit.
         lo, hi = CTools.tauv_bounds if tauv_bounds is None else tauv_bounds
-        nnode = exponential_nodes(0.5 * (hi - lo) * CTools.templates.klambda(912.))
-        self.solver = VarProSolver(lambda tauv: self._design(tauv)[1],
-                                   [Parameter((lo, hi), nnode)])
+        slopes = CTools.dust_slope_bounds if dust_slope_bounds is None else dust_slope_bounds
+        nnode = exponential_nodes(0.5 * (hi - lo) * CTools.templates.klambda(912., slopes[0]))
+        self.fixed_slope = slopes[0] if slopes[0] == slopes[1] else None
+        params = [Parameter((lo, hi), nnode)]
+        if self.fixed_slope is None:
+            params.append(Parameter(slopes, self.NSLOPE))
+        self.solver = VarProSolver(lambda *values: self._design(*values)[1], params)
 
 
-    def _design(self, tauv):
+    def _design(self, tauv, dust_slope=None):
         """Full-wavelength templates, and at each data point in units of sigma,
         with the spectroscopy before the photometry."""
         CTools = self.CTools
-        phi = self.component.columns(tauv)
+        if dust_slope is None:
+            dust_slope = self.fixed_slope
+        phi = self.component.columns(tauv, dust_slope)
         design = []
         if self.specistd is not None:
             spec = CTools.continuum_to_spectroscopy_batch(phi).T * self.specistd[:, np.newaxis]
@@ -1223,6 +1270,9 @@ class ContinuumSolver(object):
         -------
         tauv : float
             Best-fitting V-band optical depth.
+        dust_slope : float
+            Best-fitting slope of the dust attenuation curve, or the nominal one
+            if there is no attenuation.
         coeff : :class:`numpy.ndarray` [ntemplate]
             Best-fitting, non-negative template coefficients.
         contmodel : :class:`numpy.ndarray` [npix]
@@ -1247,16 +1297,19 @@ class ContinuumSolver(object):
         data = np.hstack(data)
 
         # Solve for the coefficients again using the exact model.
-        (tauv,), _, _ = self.solver.solve(data)
-        phi, design = self._design(tauv)
+        (tauv, *slope), _, _ = self.solver.solve(data)
+        dust_slope = slope[0] if slope else self.fixed_slope
+        if slope and tauv == 0.:
+            dust_slope = self.CTools.dust_slope
+        phi, design = self._design(tauv, dust_slope)
         coeff = solve_nonnegative(design, data)
 
-        return tauv, coeff, coeff @ phi, coeff @ design - data
+        return tauv, dust_slope, coeff, coeff @ phi, coeff @ design - data
 
 
 def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
                             vdisp=None, fluxnorm=FLUXNORM, massnorm=MASSNORM,
-                            dust_emission=True, nebular=True):
+                            dust_emission=True, nebular=True, dust_slope=DUST_SLOPE):
 
     r"""Build a stellar continuum model from template coefficients.
 
@@ -1297,6 +1350,9 @@ def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
     nebular : bool, optional
         If ``True``, include the nebular emission lines of the templates, as
         when fitting photometry but not spectra. Defaults to ``True``.
+    dust_slope : float, optional
+        Power-law slope of the dust attenuation curve. Defaults to
+        :data:`~fastspecfit.templates.DUST_SLOPE`.
 
     Returns
     -------
@@ -1323,7 +1379,7 @@ def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
 
     stellar = StellarContinuum(templateflux, templates.wave, templates.dust_klambda, zfactors,
                                dustflux=templates.dustflux if dust_emission else None)
-    contmodel = stellar.model(coeff, tauv)
+    contmodel = stellar.model(coeff, tauv, dust_slope)
 
     return ztemplatewave, contmodel
 
@@ -1387,6 +1443,8 @@ class ContinuumFit:
         Template coefficients; all zero if there is no fit.
     tauv, tauv_ivar : float
         V-band optical depth, tau(V).
+    dust_slope, dust_slope_ivar : float
+        Slope of the dust attenuation curve.
     vdisp, vdisp_ivar : float
         Velocity dispersion kernel in km/s.
     dn4000_model, dn4000_model_ivar : float
@@ -1424,6 +1482,8 @@ class ContinuumFit:
     sedmodel_nolines: np.ndarray
     fitstats: dict = field(default_factory=dict)
 
+    dust_slope: float = 0.
+    dust_slope_ivar: float = 0.
     tauv_ivar: float = 0.
     vdisp_ivar: float = 0.
     dn4000_model_ivar: float = 0.
@@ -1497,6 +1557,8 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
 
         tauv = 0.
         tauv_ivar = 0.
+        dust_slope = 0.
+        dust_slope_ivar = 0.
         dn4000_model_ivar = 0.
     else:
         objflamistd = np.sqrt(objflamivar)
@@ -1508,7 +1570,7 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
                                  objflamistd=objflamistd)
 
         def do_fit(objflam):
-            tauv, coeff, sedmodel, resid = solver.solve(objflam=objflam)
+            tauv, dust_slope, coeff, sedmodel, resid = solver.solve(objflam=objflam)
 
             if np.all(coeff == 0.):
                 if not _warned_zero_coeff_fp[0]:
@@ -1521,22 +1583,23 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
                 # Get the best-fitting model without line-emission.
                 sedmodel_nolines = CTools.build_stellar_continuum(
                     templates.flux_nolines_nomvdisp[agekeep, :], coeff,
-                    tauv=tauv, vdisp=None, dust_emission=False)
+                    tauv=tauv, vdisp=None, dust_emission=False, dust_slope=dust_slope)
 
                 # Measure Dn(4000) from the line-free model.
                 dn4000_model, _ = Photometry.get_dn4000(
                     templates.wave, sedmodel_nolines, rest=True)
 
-            return (tauv, coeff, sedmodel, sedmodel_nolines, dn4000_model, resid)
+            return (tauv, dust_slope, coeff, sedmodel, sedmodel_nolines, dn4000_model, resid)
 
-        (tauv, coeff, sedmodel, sedmodel_nolines, dn4000_model, resid) = do_fit(objflam)
+        (tauv, dust_slope, coeff, sedmodel, sedmodel_nolines, dn4000_model, resid) = do_fit(objflam)
 
         if np.all(coeff == 0.):
             fitstats = {}
         else:
             fitstats = CTools.stellar_continuum_chi2(
                 resid, ncoeff=len(coeff), vdisp_fitted=False,
-                ndof_phot=ndof_phot, tauv_fitted=not CTools.fixed_tauv)
+                ndof_phot=ndof_phot, tauv_fitted=not CTools.fixed_tauv,
+                dust_slope_fitted=not CTools.fixed_dust_slope)
 
         log.info(fsftime('fit_fastphot', time.time()-t0,
                          context=f'nage={nage}, chi2_phot={fitstats.get("CHI2_PHOT", 0.):.1f}, ndof={ndof_phot:.0f}'))
@@ -1551,7 +1614,7 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
                                        size=(nmonte, len(objflam)))
 
             res = [do_fit(*args) for args in zip(objflam_monte)]
-            (tauv_monte, coeff_monte, sedmodel_monte, sedmodel_nolines_monte,
+            (tauv_monte, dust_slope_monte, coeff_monte, sedmodel_monte, sedmodel_nolines_monte,
              dn4000_model_monte, _) = tuple(zip(*res))
 
             # Use the variance (not percentiles) for tauv because many
@@ -1560,6 +1623,7 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
             min_sigma = MIN_SIGMA['stellar']
             tauv_ivar = 0. if CTools.fixed_tauv else monte_ivar(
                 tauv_monte, min_sigma=min_sigma['TAUV'], use_std=True)
+            dust_slope_ivar = CTools.dust_slope_ivar(tauv, tauv_monte, dust_slope_monte)
             dn4000_model_ivar = monte_ivar(
                 dn4000_model_monte, min_sigma=min_sigma['DN4000_MODEL'])
 
@@ -1577,11 +1641,13 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
             sedmodel_monte = None
             sedmodel_nolines_monte = None
             tauv_ivar = 0.
+            dust_slope_ivar = 0.
             dn4000_model_ivar = 0.
 
     return ContinuumFit(
         coeff=coeff, tauv=tauv, vdisp=vdisp, dn4000_model=dn4000_model,
         sedmodel=sedmodel, sedmodel_nolines=sedmodel_nolines, fitstats=fitstats,
+        dust_slope=dust_slope, dust_slope_ivar=dust_slope_ivar,
         tauv_ivar=tauv_ivar, dn4000_model_ivar=dn4000_model_ivar,
         coeff_monte=coeff_monte, tauv_monte=tauv_monte, sedmodel_monte=sedmodel_monte,
         sedmodel_nolines_monte=sedmodel_nolines_monte)
@@ -2015,7 +2081,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             specflux_monte += rng.normal(size=nmonte)[:, np.newaxis] * calerr
 
     # Now do the full spectrophotometric fit with the velocity dispersion
-    # fixed and the bounds on tauv relaxed.
+    # fixed and (optionally) the slope of the attenuation curve free.
     t0 = time.time()
 
     _warned_zero_coeff = [False]
@@ -2025,7 +2091,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
                              calvec=calvec)
 
     def do_fit_full(objflam, specflux):
-        tauv, coeff, sedmodel, resid = solver.solve(
+        tauv, dust_slope, coeff, sedmodel, resid = solver.solve(
             objflam=objflam, specflux=specflux*median_apercorr)
 
         if np.all(coeff == 0.):
@@ -2042,17 +2108,17 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             # Dn(4000) and the UV/optical continuum fluxes.
             sedmodel_nolines = CTools.build_stellar_continuum(
                 input_templateflux_nolines, coeff, tauv=tauv,
-                vdisp=None, dust_emission=False)
+                vdisp=None, dust_emission=False, dust_slope=dust_slope)
             desimodel_nolines = CTools.continuum_to_spectroscopy(sedmodel_nolines)
 
             # Get DN(4000).
             dn4000_model, _ = Photometry.get_dn4000(
                 templates.wave, sedmodel_nolines, rest=True)
 
-        return (tauv, coeff, sedmodel, sedmodel_nolines,
+        return (tauv, dust_slope, coeff, sedmodel, sedmodel_nolines,
                 desimodel_nolines, dn4000_model, resid)
 
-    (tauv, coeff, sedmodel, sedmodel_nolines, desimodel_nolines, dn4000_model, resid) = \
+    (tauv, dust_slope, coeff, sedmodel, sedmodel_nolines, desimodel_nolines, dn4000_model, resid) = \
         do_fit_full(objflam, specflux)
 
     if np.all(coeff == 0.):
@@ -2061,7 +2127,8 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         fitstats = CTools.stellar_continuum_chi2(
             resid, ncoeff=nage, vdisp_fitted=False, split=len(specflux),
             ndof_spec=ndof_cont, ndof_phot=ndof_phot,
-            tauv_fitted=not CTools.fixed_tauv)
+            tauv_fitted=not CTools.fixed_tauv,
+            dust_slope_fitted=not CTools.fixed_dust_slope)
 
         if calvec is not None:
             # best-fitting tilt given the model; resid is (model - data)
@@ -2075,7 +2142,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     if specflux_monte is not None:
         res = [do_fit_full(*args) for args in zip(objflam_monte, specflux_monte)]
 
-        (tauv_monte, coeff_monte, sedmodel_monte, sedmodel_nolines_monte,
+        (tauv_monte, dust_slope_monte, coeff_monte, sedmodel_monte, sedmodel_nolines_monte,
          desimodel_nolines_monte, dn4000_model_monte, _) = tuple(zip(*res))
 
         continuummodel_monte = np.vstack(desimodel_nolines_monte)
@@ -2084,6 +2151,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         min_sigma = MIN_SIGMA['stellar']
         tauv_ivar = 0. if CTools.fixed_tauv else monte_ivar(
             tauv_monte, min_sigma=min_sigma['TAUV'], use_std=True)
+        dust_slope_ivar = CTools.dust_slope_ivar(tauv, tauv_monte, dust_slope_monte)
         dn4000_model_ivar = monte_ivar(
             dn4000_model_monte, min_sigma=min_sigma['DN4000_MODEL'])
     else:
@@ -2095,6 +2163,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         continuummodel_monte = None
 
         tauv_ivar = 0.
+        dust_slope_ivar = 0.
         dn4000_model_ivar = 0.
 
     dn4000, dn4000_ivar = Photometry.get_dn4000(
@@ -2172,6 +2241,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     return ContinuumFit(
         coeff=coeff, tauv=tauv, vdisp=vdisp, dn4000_model=dn4000_model,
         sedmodel=sedmodel, sedmodel_nolines=sedmodel_nolines, fitstats=fitstats,
+        dust_slope=dust_slope, dust_slope_ivar=dust_slope_ivar,
         tauv_ivar=tauv_ivar, vdisp_ivar=vdisp_ivar, dn4000_model_ivar=dn4000_model_ivar,
         coeff_monte=coeff_monte, tauv_monte=tauv_monte, sedmodel_monte=sedmodel_monte,
         sedmodel_nolines_monte=sedmodel_nolines_monte,
@@ -2186,7 +2256,8 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                       no_smooth_continuum=False, fitstack=False,
                       fastphot=False, debug_plots=False, vdisp_nbin=6,
                       tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
-                      fluxcal_uncertainty=FLUXCAL_UNCERTAINTY):
+                      fluxcal_uncertainty=FLUXCAL_UNCERTAINTY,
+                      dust_slope_bounds=(DUST_SLOPE, DUST_SLOPE)):
     """Fit the non-negative stellar continuum of a single spectrum.
 
     Parameters
@@ -2207,6 +2278,10 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         Fractional uncertainty of the flux calibration at either end of the
         spectrum, modeled as a linear tilt (see :func:`continuum_fastspec`).
         Defaults to :data:`~fastspecfit.util.FLUXCAL_UNCERTAINTY`.
+    dust_slope_bounds : tuple, optional
+        Lower and upper bounds on the slope of the dust attenuation curve; equal
+        bounds fix it. Defaults to fixed at
+        :data:`~fastspecfit.templates.DUST_SLOPE`.
 
     Returns
     -------
@@ -2253,7 +2328,8 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
     CTools = ContinuumTools(data, templates, phot, igm, fastphot=fastphot,
                             vdisp_bounds=templates.vdisp_bounds,
                             vdisp_nbin=vdisp_nbin, tauv_bounds=tauv_bounds,
-                            fluxnorm=FLUXNORM, constrain_age=constrain_age)
+                            fluxnorm=FLUXNORM, constrain_age=constrain_age,
+                            dust_slope_bounds=dust_slope_bounds)
 
     # Instantiate the random-number generator.
     if nmonte > 0:
@@ -2432,6 +2508,9 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         specphot['TAUV'] = tauv
         if fit.tauv_ivar < F32MAX:
             specphot['TAUV_IVAR'] = fit.tauv_ivar
+        specphot['DUST_SLOPE'] = fit.dust_slope
+        if fit.dust_slope_ivar < F32MAX:
+            specphot['DUST_SLOPE_IVAR'] = fit.dust_slope_ivar
         specphot['AGE'] = age
         specphot['ZZSUN'] = zzsun
         specphot['LOGMSTAR'] = logmstar
@@ -2500,6 +2579,9 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             else:
                 var_msg = ''
             msg.append(f'{label}={val:.2f}{var_msg}{units}')
+        if not CTools.fixed_dust_slope:
+            sigma = f'+/-{1./np.sqrt(fit.dust_slope_ivar):.2f}' if fit.dust_slope_ivar > 0. else ''
+            msg.append(f'dust slope={fit.dust_slope:.2f}{sigma}')
         log.info(' '.join(msg))
 
     log.debug(fsftime('continuum_specfit', time.time()-tall))

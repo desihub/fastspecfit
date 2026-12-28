@@ -26,6 +26,8 @@ MIN_SIGMA = {
     'stellar': {
         # only ~1-5% of objects with tau(V) between its bounds are below this
         'TAUV': 0.01,
+        # only used if the slope is fitted
+        'DUST_SLOPE': 0.01,
         # [Gyr]; the youngest template is a 30-Myr bin, and the standard
         # deviation of a uniform distribution is the width divided by sqrt(12)
         'AGE': 0.01,
