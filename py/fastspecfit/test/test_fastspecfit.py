@@ -311,6 +311,29 @@ def test_fastphot_dr11(fastphot_dr11_output, fastphot_output):
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_photometry_cuts(fastphot_output, fastspec_output, fastphot_dr11_output,
+                         fastphot_cuts_output, stackfit_output):
+    """The bands in PHOT_FITBITS are the ones which were fit."""
+    import fitsio
+    expected = {fastphot_output: 0b0111111, fastspec_output: 0b0111111, # FRACFLUX_W4=0.54
+                fastphot_dr11_output: 0b11111011,                       # no i-band in the north
+                fastphot_cuts_output[0]: 0b0001111, stackfit_output: 0}
+    for outfile, fitbits in expected.items():
+        data = fitsio.read(outfile, ext='SPECPHOT')
+        assert np.all(data['PHOT_FITBITS'] == fitbits), outfile
+        assert np.all(data['NDATA_PHOT'] == fitbits.bit_count()), outfile
+
+    # The photometry in the catalog does not depend on the cuts, but an
+    # excluded band is not used for the K-corrections.
+    meta, cuts_meta = [fitsio.read(outfile, ext='METADATA') for outfile in (fastphot_output, fastphot_cuts_output[0])]
+    assert np.array_equal(meta, cuts_meta)
+    assert np.all(meta['FLUX_IVAR_W2'] > 0.)
+    data, cuts = [fitsio.read(outfile, ext='SPECPHOT') for outfile in (fastphot_output, fastphot_cuts_output[0])]
+    assert data['KCORR01_OBSBAND_W1'][0] == 4 # W2
+    assert cuts['KCORR01_OBSBAND_W1'][0] == 3 # W1
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_stackfit_notauv(stackfit_notauv_output):
     """With tau(V) fixed to zero the velocity dispersion is still fitted."""
     import fitsio
@@ -376,6 +399,40 @@ def test_qa_fastphot(fastphot_output, filenames, templates, outdir):
            f'--templates {templates} --outdir {qa_outdir} --overwrite')
     fastqa(args=qa_parse(options=cmd.split()[1:]))
     assert len(list(Path(qa_outdir).glob('*.png'))) > 0
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+@pytest.mark.parametrize('older', [False, True])
+def test_qa_excluded_bands(fastphot_cuts_output, filenames, templates, outdir, monkeypatch, older):
+    """Only bands excluded by FRACFLUX are crossed out, and never in older
+    catalogs, which do not have PHOT_FITBITS."""
+    from astropy.table import Table
+    from astropy.io import fits
+    from matplotlib.axes import Axes
+    from fastspecfit.qa import fastqa, parse as qa_parse
+
+    outfile, fphotofile = fastphot_cuts_output
+    if older:
+        with fits.open(outfile) as hdus:
+            specphot = Table(hdus['SPECPHOT'].data)
+            specphot.remove_column('PHOT_FITBITS')
+            hdus['SPECPHOT'] = fits.BinTableHDU(specphot, name='SPECPHOT')
+            outfile = str(outdir / 'fastphot-older.fits')
+            hdus.writeto(outfile, overwrite=True)
+
+    crosses = []
+    plot = Axes.plot
+    def _plot(self, *args, **kwargs):
+        if any(isinstance(arg, str) and arg == 'x' for arg in args):
+            crosses.extend(np.asarray(args[0]))
+        return plot(self, *args, **kwargs)
+    monkeypatch.setattr(Axes, 'plot', _plot)
+
+    fastqa(args=qa_parse(options=[
+        outfile, '--redrockfiles', str(filenames['redrockfile']), '--mapdir', str(filenames['mapdir']),
+        '--fphotodir', str(filenames['fphotodir']), '--fphotofile', fphotofile, '--templates', str(templates),
+        '--outdir', str(outdir / f'qa_excluded_{older}'), '--overwrite']))
+    assert np.allclose(crosses, [] if older else [4.6, 22.], atol=1.) # W2 and W4 (micron)
 
 
 def test_missing_redrockfile(outdir, capsys):

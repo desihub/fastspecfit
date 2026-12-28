@@ -10,11 +10,18 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.1.0 (unreleased)
 ------------------
 
-* Add ``fastbayes``, an experimental, standalone module and script for fitting
-  broadband photometry with a grid of models; it is not one of the regular fitting
-  modes, and its interface and output columns may change [`PR #276`_].
+* Add the Tractor ``FRACFLUX`` columns, and by default do not fit
+  infrared photometry which is contaminated by neighboring sources;
+  the new ``PHOT_FITBITS`` column records which bandpasses were fit
+  [`PR #346`_].
+
+* Add ``fastbayes``, an experimental, standalone module and script for
+  fitting broadband photometry with a grid of models; it is not one of
+  the regular fitting modes, and its interface and output columns may
+  change [`PR #276`_].
 
 .. _`PR #276`: https://github.com/desihub/fastspecfit/pull/276
+.. _`PR #346`: https://github.com/desihub/fastspecfit/pull/346
 
 4.0.0 (2026-12-27)
 ------------------

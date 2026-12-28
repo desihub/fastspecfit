@@ -182,6 +182,13 @@ Name                   Type        Units      Description
           FLUX_IVAR_W2 float32      1 / nmgy2 Like FLUX_IVAR_G but for the *W2*-band.
           FLUX_IVAR_W3 float32      1 / nmgy2 Like FLUX_IVAR_G but for the *W3*-band.
           FLUX_IVAR_W4 float32      1 / nmgy2 Like FLUX_IVAR_G but for the *W4*-band.
+      FRACFLUX_G [11]_ float32                Flux from neighboring sources relative to the flux of the object in the *g*-band.
+            FRACFLUX_R float32                Like FRACFLUX_G but for the *r*-band.
+            FRACFLUX_Z float32                Like FRACFLUX_G but for the *z*-band.
+           FRACFLUX_W1 float32                Like FRACFLUX_G but for the *W1*-band.
+           FRACFLUX_W2 float32                Like FRACFLUX_G but for the *W2*-band.
+           FRACFLUX_W3 float32                Like FRACFLUX_G but for the *W3*-band.
+           FRACFLUX_W4 float32                Like FRACFLUX_G but for the *W4*-band.
                    EBV float32            mag Milky Way foreground color excess.
      MW_TRANSMISSION_G float32                Milky Way foreground dust transmission factor [0-1] in the *g*-band.
      MW_TRANSMISSION_R float32                Like MW_TRANSMISSION_G but for the *r*-band.
@@ -243,6 +250,7 @@ Name                          Type         Units                         Descrip
                    NDATA_CONT        int32                               Number of pixels and bandpasses used to compute CHI2_CONT.
                CHI2_PHOT [8]_      float64                               Chi-squared of the stellar continuum fit to the broadband photometry.
                    NDATA_PHOT        int32                               Number of bandpasses used to compute CHI2_PHOT.
+           PHOT_FITBITS [11]_        int32                               Bitmask of the bandpasses which were fit.
                    NFREE_CONT        int32                               Number of free parameters of the stellar continuum fit.
                         VDISP      float32                        km / s Stellar velocity dispersion.
                    VDISP_IVAR      float32                      s2 / km2 Inverse variance of VDISP.
@@ -543,6 +551,8 @@ Data: FITS image [float32, 7781x3x338]
 
 .. [10] See :ref:`Doublet Ratios<doublet ratio notes>`.
 
+.. [11] See :ref:`Photometry Used in the Fit<photometry cuts notes>`.
+
 Notes
 =====
 
@@ -650,7 +660,8 @@ Absolute Magnitudes and K-corrections
 
 Each absolute magnitude is based on the observed bandpass which is nearest in
 wavelength to the band-shifted rest-frame bandpass, using only photometry with a
-signal-to-noise ratio of at least two. If there is none, the absolute magnitude is
+signal-to-noise ratio of at least two which was not excluded from the fit (see
+:ref:`below<photometry cuts notes>`). If there is none, the absolute magnitude is
 synthesized from the best-fitting model and its inverse variance is zero.
 
 ``KCORR*_OBSBAND_*`` is the index of the observed bandpass, in the same order as the
@@ -668,6 +679,72 @@ Two effects to be aware of:
 * If the nearest bandpasses have low signal-to-noise ratios, a much more distant one
   can be used (e.g., *W3* or *z* for ABSMAG01_W1), and the result depends strongly on
   the model.
+
+.. _photometry cuts notes:
+
+Photometry Used in the Fit
+--------------------------
+
+``FRACFLUX_*`` is the flux from other sources at the position of an object, weighted by
+its profile, relative to the flux of the object itself (from Tractor). Large values are
+common in the infrared because of the poor angular resolution of WISE. By default, these
+bandpasses are not fit:
+
+* *W1* and *W2* if FRACFLUX is 1 or larger.
+* *W3* and *W4* if FRACFLUX is 0.5 or larger.
+
+There is no limit in the optical. The limits are set by ``max_fracflux`` in the
+:ref:`photometry file<fastspec external photometry>`. ``FLUX_*`` and ``FLUX_IVAR_*`` do
+not depend on them.
+
+PHOT_FITBITS records which bandpasses were fit, with one bit for each. The number of bits
+which are set is NDATA_PHOT. The bits are in the same order as the
+``FLUX_SYNTH_PHOTMODEL_*`` columns, so they depend on the data release:
+
+=========== === === === === === === === ===
+Bit         0   1   2   3   4   5   6   7
+Value       1   2   4   8   16  32  64  128
+=========== === === === === === === === ===
+DR9         *g* *r* *z* W1  W2  W3  W4
+DR10, DR11  *g* *r* *i* *z* W1  W2  W3  W4
+=========== === === === === === === === ===
+
+For example:
+
+============ ============ =====================================================
+PHOT_FITBITS Data release Bandpasses which were fit
+============ ============ =====================================================
+127          DR9          All of them (1 + 2 + 4 + 8 + 16 + 32 + 64).
+63           DR9          All except *W4*.
+31           DR9          *g*, *r*, *z*, *W1*, and *W2*.
+7            DR9          Only *g*, *r*, and *z*.
+251          DR11         All except *i*, e.g., an object in the north.
+0            Any          None, e.g., with ``--ignore-photometry``.
+============ ============ =====================================================
+
+Use ``unpack_fitbits`` to unpack the bitmask of one object or a full catalog. For example,
+to select the objects for which both *W1* and *W2* were fit::
+
+   from fastspecfit.io import read_fastspecfit
+   from fastspecfit.photometry import Photometry, unpack_fitbits
+
+   cat = read_fastspecfit('fastspec.fits')
+   fit = unpack_fitbits(cat.specphot['PHOT_FITBITS'], Photometry().bands)
+   specphot = cat.specphot[fit['W1'] & fit['W2']]
+
+``Photometry()`` is for DR9; otherwise, give it the name of the photometry file.
+
+To find out why a bandpass was not fit, use the first line which applies:
+
+======================================= =============================================
+Condition                               Reason
+======================================= =============================================
+``FLUX_IVAR_*`` is zero                 There are no data.
+PHOT_FITBITS is zero                    No photometry was fit.
+False in ``bands_to_fit``               Ignored for all objects (not in the default
+                                        photometry files).
+None of the above                       Excluded because of its FRACFLUX.
+======================================= =============================================
 
 .. _uncertainty notes:
 
@@ -718,6 +795,9 @@ instead divided by the number of data points.
 
 Differences from Earlier Versions
 ---------------------------------
+
+Before version 4.1.0, there were no FRACFLUX or PHOT_FITBITS columns, and all the
+bandpasses with data were fit.
 
 Before version 4.0.0:
 

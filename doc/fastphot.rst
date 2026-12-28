@@ -174,6 +174,13 @@ Name                   Type        Units      Description
           FLUX_IVAR_W2 float32      1 / nmgy2 Like FLUX_IVAR_G but for the *W2*-band.
           FLUX_IVAR_W3 float32      1 / nmgy2 Like FLUX_IVAR_G but for the *W3*-band.
           FLUX_IVAR_W4 float32      1 / nmgy2 Like FLUX_IVAR_G but for the *W4*-band.
+       FRACFLUX_G [7]_ float32                Flux from neighboring sources relative to the flux of the object in the *g*-band.
+            FRACFLUX_R float32                Like FRACFLUX_G but for the *r*-band.
+            FRACFLUX_Z float32                Like FRACFLUX_G but for the *z*-band.
+           FRACFLUX_W1 float32                Like FRACFLUX_G but for the *W1*-band.
+           FRACFLUX_W2 float32                Like FRACFLUX_G but for the *W2*-band.
+           FRACFLUX_W3 float32                Like FRACFLUX_G but for the *W3*-band.
+           FRACFLUX_W4 float32                Like FRACFLUX_G but for the *W4*-band.
                    EBV float32            mag Milky Way foreground color excess.
      MW_TRANSMISSION_G float32                Milky Way foreground dust transmission factor [0-1] in the *g*-band.
      MW_TRANSMISSION_R float32                Like MW_TRANSMISSION_G but for the *r*-band.
@@ -229,6 +236,7 @@ Name                          Type         Units                         Descrip
                         COEFF   float32[5]  1e-17 erg / (Angstrom cm2 s) Stellar continuum coefficients.
                CHI2_PHOT [6]_      float64                               Chi-squared of the stellar continuum fit to the broadband photometry.
                    NDATA_PHOT        int32                               Number of bandpasses used to compute CHI2_PHOT.
+            PHOT_FITBITS [7]_        int32                               Bitmask of the bandpasses which were fit.
                    NFREE_CONT        int32                               Number of free parameters of the stellar continuum fit.
                         VDISP      float32                        km / s Stellar velocity dispersion.
                          TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
@@ -345,3 +353,5 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
 .. [5] Only for Commissioning and Survey Validation targets.
 
 .. [6] See :ref:`Fit Statistics<fit statistics notes>`.
+
+.. [7] See :ref:`Photometry Used in the Fit<photometry cuts notes>`.

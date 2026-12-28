@@ -238,6 +238,28 @@ def fastphot_dr11_output(filenames, templates, outdir):
 
 
 @pytest.fixture(scope='session')
+def fastphot_cuts_output(filenames, templates, outdir):
+    """fastphot without W2 and W4 (FRACFLUX) and W3 (bands_to_fit)."""
+    import yaml
+    from importlib import resources
+    from fastspecfit.fastspecfit import fastphot, parse
+    with open(resources.files('fastspecfit').joinpath('data/legacysurvey-dr9.yaml')) as F:
+        params = yaml.safe_load(F)
+    params['bands_to_fit'][5] = False
+    params['max_fracflux'][4] = 0.01
+    fphotofile = os.path.join(outdir, 'cuts.yaml')
+    with open(fphotofile, 'w') as F:
+        yaml.safe_dump(params, F)
+    outfile = os.path.join(outdir, 'fastphot-cuts.fits')
+    cmd = (f'fastphot {filenames["redrockfile"]} -o {outfile} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--fphotofile {fphotofile} --redux_dir {filenames["redux_dir"]} --nmonte 0 '
+           f'--specprod {filenames["specprod"]} --templates {templates}')
+    fastphot(args=parse(options=cmd.split()[1:]))
+    yield outfile, fphotofile
+
+
+@pytest.fixture(scope='session')
 def stackfit_output(filenames, templates):
     from fastspecfit.fastspecfit import stackfit, parse
     outfile = filenames['stackfit_outfile']

@@ -163,6 +163,7 @@ def one_spectrum(specdata, meta, uncertainty_floor=0.01, RV=3.1,
         phot.bands, maggies=maggies, ivarmaggies=ivarmaggies,
         nanomaggies=True, lambda_eff=filters.effective_wavelengths.value,
         min_uncertainty=phot.min_uncertainty)
+    specdata['bands_to_fit'] = phot.select_bands(meta)
 
     # Optionally add the fiber photometry; MW extinction correction already
     # applied in-place to meta by DESISpectra.read.
@@ -362,6 +363,7 @@ def one_stacked_spectrum(specdata, meta, debug_plots=False):
         phot.bands, maggies=maggies, ivarmaggies=ivarmaggies,
         nanomaggies=True, lambda_eff=filters.effective_wavelengths.value,
         min_uncertainty=phot.min_uncertainty)
+    specdata['bands_to_fit'] = np.zeros(len(phot.bands), dtype=bool)
 
     specdata.update({
         'wave': [],
@@ -1435,7 +1437,8 @@ class DESISpectra(object):
         input_meta = vstack(self.meta).copy()
 
         uniqueid_col = self.phot.uniqueid_col
-        PHOTCOLS = np.unique(np.hstack((self.phot.readcols, self.phot.fluxcols, self.phot.fluxivarcols)))
+        PHOTCOLS = np.unique(np.hstack((self.phot.readcols, self.phot.fluxcols, self.phot.fluxivarcols,
+                                         self.phot.fracfluxcols)))
 
         # Legacy Surveys
         if hasattr(self.phot, 'legacysurveydr'):
@@ -2368,6 +2371,7 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             add_field('NDATA_CONT', dtype=np.int32)
         add_field('CHI2_PHOT', dtype='f8', nbits=NBITS_CHI2)
         add_field('NDATA_PHOT', dtype=np.int32)
+        add_field('PHOT_FITBITS', dtype=np.int32) # bit i is set if phot.bands[i] was fit
         add_field('NFREE_CONT', dtype=np.int32) # also for CHI2_PHOT
 
         # one block of columns for each continuum component
@@ -2569,6 +2573,7 @@ def create_output_meta(input_meta, phot, mode='fastspec'):
             fluxcols.extend([f'FIBERTOTFLUX_{band.upper()}' for band in phot.fiber_bands])
         fluxcols.extend(phot.fluxcols)
         fluxcols.extend(phot.fluxivarcols)
+        fluxcols.extend(phot.fracfluxcols)
         fluxcols.append('EBV')
         fluxcols.extend([f'MW_TRANSMISSION_{band.upper()}' for band in phot.bands])
 

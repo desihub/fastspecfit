@@ -371,7 +371,7 @@ def test_missing_photometric_catalog(tmp_path):
     from fastspecfit.io import DESISpectra
 
     phot = SimpleNamespace(uniqueid_col='TARGETID', readcols=['TARGETID'],
-                           fluxcols=['FLUX_R'], fluxivarcols=['FLUX_IVAR_R'])
+                           fluxcols=['FLUX_R'], fluxivarcols=['FLUX_IVAR_R'], fracfluxcols=[])
     Spec = DESISpectra(phot=phot, cosmo=None, fphotodir=str(tmp_path / 'nonexistent.fits'))
     Spec.meta = [Table({'TARGETID': [1]})]
     with pytest.raises(FileNotFoundError, match='--fphotodir'):
