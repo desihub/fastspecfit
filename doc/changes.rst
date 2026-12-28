@@ -10,6 +10,11 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.1.0 (unreleased)
 ------------------
 
+* Include a correlated, 5% flux-calibration uncertainty when jointly
+  fitting spectra and photometry, which changes the ages, stellar
+  masses, and dust attenuation; use ``--fluxcal-uncertainty 0`` for
+  the previous behavior [`PR #348`_].
+
 * Add the Tractor ``FRACFLUX`` columns, and by default do not fit
   infrared photometry which is contaminated by neighboring sources;
   the new ``PHOT_FITBITS`` column records which bandpasses were fit
@@ -22,6 +27,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 
 .. _`PR #276`: https://github.com/desihub/fastspecfit/pull/276
 .. _`PR #346`: https://github.com/desihub/fastspecfit/pull/346
+.. _`PR #348`: https://github.com/desihub/fastspecfit/pull/348
 
 4.0.0 (2026-12-27)
 ------------------

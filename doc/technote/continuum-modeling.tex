@@ -495,8 +495,6 @@ dust emission) to measure Dn(4000) and rest-frame continuum fluxes.
 \subsection{Correlated flux-calibration uncertainty}
 \label{ssec:fluxcal}
 
-\emph{This section describes a proposed change which is not yet implemented.}
-
 The spectral uncertainties $\sigma_i$ in equation~\eqref{eq:chi2}, including
 the 1\% minimum uncertainty, are independent from pixel to pixel, so they
 average down over the thousands of pixels in a spectrum.  Errors in the flux
@@ -582,8 +580,8 @@ of $\Psi$ and $\mathbf{b}$ by the symmetric whitening matrix
 so that $\|\mathbf{W}\mathbf{r}\|^2=\chi^2_{\mathrm{spec}}$.  This is never
 formed explicitly: $\mathbf{W}\Psi=\Psi-\gamma\,\mathbf{v}\,(\mathbf{v}^T\Psi)$
 requires one inner product and one subtraction per template.  The photometric
-rows, and equation~\eqref{eq:nnls}, are unchanged.  The current algorithm is
-recovered for $\sigma_{\mathrm{cal}}=0$.
+rows, and equation~\eqref{eq:nnls}, are unchanged.  Setting
+$\sigma_{\mathrm{cal}}=0$ removes the calibration term.
 
 \paragraph{Implied tilt.}
 Equation~\eqref{eq:calchi2} is identical to minimizing
@@ -610,12 +608,16 @@ remove nearly all of the information on $\tauv$.
 \paragraph{Value of $\sigma_{\mathrm{cal}}$.}
 Guy et al.\ (2023) compare DESI spectra of white dwarfs to models and find
 systematic errors of about 2\% over most of the wavelength range, increasing to
-about 6\% below 3700\,\AA.  With $\sigma_{\mathrm{cal}}=0.02$, the uncertainty
-in the $g-z$ color of the spectrum is about 0.03\,mag, comparable to that of the
-photometry with its minimum uncertainties, whereas the per-pixel uncertainties
-alone give 0.008\,mag at a typical signal-to-noise ratio of 3.3 per pixel.
-The 2\% is measured from the \emph{average} residual of many spectra, so the
-error of an individual spectrum may be larger.
+about 6\% below 3700\,\AA.  This is the \emph{average} residual of many spectra,
+so the error of an individual spectrum may be larger.  The $g-z$ colors of BGS
+galaxies observed in both the main survey and SV3 have a scatter of 0.067\,mag
+per spectrum, or $\sigma_{\mathrm{cal}}\approx0.047$, which is an upper limit
+because it includes noise and fiber-centering errors.  We adopt
+$\sigma_{\mathrm{cal}}=0.05$ (\texttt{-{}-fluxcal-uncertainty}) until there is a
+dedicated measurement using stars.  The uncertainty in the $g-z$ color of the
+spectrum is then 0.07\,mag, compared with 0.03\,mag for the photometry with its
+minimum uncertainties; the per-pixel uncertainties alone give 0.008\,mag at a
+typical signal-to-noise ratio of 3.3 per pixel.
 
 This term does not include errors in the Galactic reddening, which are typically
 about 0.01\,mag in $E(B-V)$ (Zhou et al.\ 2025), or 0.02\,mag in $g-z$ for the
@@ -624,14 +626,34 @@ models used for the flux calibration are reddened with the same dust map.
 
 \paragraph{Scope.}
 The calibration term is used in the full spectrophotometric fit
-(Section~\ref{ssec:fullfit}).  The velocity dispersion is fit with the
+(Section~\ref{ssec:fullfit}), but not by default for stacked spectra.  The velocity dispersion is fit with the
 per-pixel uncertainties, as before.  For consistency, each Monte Carlo
 realization of the spectrum in the full fit also includes a random tilt,
 $d_i^{(m)} = d_i + \sigma_i\,\epsilon_i^{(m)} +
 \sigma_{\mathrm{cal}}\,\zeta^{(m)}\,u_i$, where $\epsilon_i^{(m)}$ and
 $\zeta^{(m)}$ are standard normal deviates.  The tilt is applied to the continuum
 only, and is mostly removed by the smooth continuum
-(Section~\ref{sec:smooth}) before the emission lines are fit.
+(Section~\ref{sec:smooth}) before the emission lines are fit.  The uncertainties
+of the line fluxes do not include the calibration error, which is shared by all
+the lines.  For a ratio $R$ of two lines at $\lambda_a$ and $\lambda_b$, it is
+\begin{equation}
+  \frac{\sigma_R}{R} \;=\; \sigma_{\mathrm{cal}}\,|x_a-x_b|
+  \;=\; 2\,\sigma_{\mathrm{cal}}\,
+  \frac{|\ln(\lambda_a/\lambda_b)|}{\ln(\lambda_2/\lambda_1)}.
+  \label{eq:lineratio}
+\end{equation}
+
+\paragraph{Validation.}
+We fit 29,533 BGS galaxies and 14,662 LRGs from the Loa production with and
+without the calibration term and the WISE photometry.  Without WISE, the median
+implied tilt (equation~\ref{eq:ahat}) is close to zero ($+0.7\%$ for BGS and
+$-0.5\%$ for LRGs), as expected for a calibration error.  With WISE it is
+$+3.9\%$ and $+1.8\%$, so the tilt also absorbs part of the disagreement between
+the spectra and the W1 and W2 photometry.  For BGS, the calibration term lowers
+the median age from 6.0 to 5.4\,Gyr and the median stellar mass by 0.05\,dex,
+does not change the median $\tauv$, and reduces the difference between the
+measured and model Dn(4000) from $-0.054$ to $-0.034$.  The changes for LRGs are
+much smaller.
 
 
 \section{Nonparametric Smooth Continuum}
