@@ -64,7 +64,7 @@ def emline_model_jacobian(line_parameters,
 
         sigma = line_sigmas[j] / C_LIGHT
 
-        line_shift       = 1. + redshift + line_vshifts[j] / C_LIGHT
+        line_shift       = (1. + redshift) * (1. + line_vshifts[j] / C_LIGHT)
         shifted_line     = line_wavelengths[j] * line_shift
         log_shifted_line = np.log(shifted_line)
 
@@ -98,8 +98,8 @@ def emline_model_jacobian(line_parameters,
             # dF/d(amplitude)
             dda_vals[i - lo] = g / amp
 
-            # dF/d(vshift): d(log_shifted_line)/d(vshift) = 1/(C_LIGHT * line_shift)
-            ddv_vals[i - lo] = g * x * inv_sigma_eff_sq / (C_LIGHT * line_shift)
+            # dF/d(vshift): d(log_shifted_line)/d(vshift) = 1/(C_LIGHT + vshift)
+            ddv_vals[i - lo] = g * x * inv_sigma_eff_sq / (C_LIGHT + line_vshifts[j])
 
             # dF/d(line_sigma): written as (amp/sigma_eff)*exp*(...) rather than
             # g*(1/sigma - ...) to avoid 1/sigma -> inf when line_sigmas[j]=0;

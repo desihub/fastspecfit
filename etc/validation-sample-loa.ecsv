@@ -1,0 +1,153 @@
+# %ECSV 1.0
+# ---
+# datatype:
+# - {name: SUBSET, datatype: string}
+# - {name: SURVEY, datatype: string}
+# - {name: PROGRAM, datatype: string}
+# - {name: HEALPIX, datatype: int64}
+# - {name: RA, datatype: float64}
+# - {name: DEC, datatype: float64}
+# - {name: EBV, datatype: float64}
+# - {name: NTILE, datatype: int64}
+# - {name: NTARGETS, datatype: int64}
+# meta: !!omap
+# - comments: ['Healpix pixels (nside=64, nested) of the FastSpecFit validation sample, from loa.', Written by build-mini-specprod --select
+#       with seed=1 and mintargets=500., 'SUBSET is the reason each pixel was chosen:', '  sv3: one pixel per SV3 rosette, in both sv3
+#       and main (repeat observations)', '  main: one pixel per cell of declination, E(B-V), and number of dark tiles', '  sv1: the 20
+#       sv1-dark pixels with the most targets', 'NTILE is the number of tiles, and NTARGETS is the number of targets to fit.']
+# schema: astropy-2.0
+SUBSET SURVEY PROGRAM HEALPIX RA DEC EBV NTILE NTARGETS
+sv3 sv3 dark 26967 178.594 0.597 0.0204 12 2885
+sv3 sv3 bright 26967 178.594 0.597 0.0204 11 1008
+sv3 main dark 26967 178.594 0.597 0.0204 10 2198
+sv3 main bright 26967 178.594 0.597 0.0204 6 792
+sv3 sv3 dark 9147 217.969 33.51 0.0079 12 3125
+sv3 sv3 bright 9147 217.969 33.51 0.0079 11 1128
+sv3 main dark 9147 217.969 33.51 0.0079 11 2002
+sv3 main bright 9147 217.969 33.51 0.0079 6 820
+sv3 sv3 dark 26091 209.531 5.379 0.0272 12 3000
+sv3 sv3 bright 26091 209.531 5.379 0.0272 10 1082
+sv3 main dark 26091 209.531 5.379 0.0272 9 2080
+sv3 main bright 26091 209.531 5.379 0.0272 5 793
+sv3 sv3 dark 27258 149.766 2.388 0.0207 12 3016
+sv3 sv3 bright 27258 149.766 2.388 0.0207 10 1302
+sv3 main dark 27258 149.766 2.388 0.0207 12 2294
+sv3 main bright 27258 149.766 2.388 0.0207 7 924
+sv3 sv3 dark 9340 253.125 33.51 0.0229 13 2862
+sv3 sv3 bright 9340 253.125 33.51 0.0229 11 1330
+sv3 main dark 9340 253.125 33.51 0.0229 8 2007
+sv3 main bright 9340 253.125 33.51 0.0229 5 959
+sv3 sv3 dark 26278 183.516 0.0 0.0197 12 2783
+sv3 sv3 bright 26278 183.516 0.0 0.0197 11 1267
+sv3 main dark 26278 183.516 0.0 0.0197 10 1786
+sv3 main bright 26278 183.516 0.0 0.0197 6 839
+sv3 sv3 dark 25932 219.375 -1.791 0.0429 12 2941
+sv3 sv3 bright 25932 219.375 -1.791 0.0429 11 1157
+sv3 main dark 25932 219.375 -1.791 0.0429 11 2296
+sv3 main bright 25932 219.375 -1.791 0.0429 7 902
+sv3 sv3 dark 25982 218.672 3.583 0.0381 12 2394
+sv3 sv3 bright 25982 218.672 3.583 0.0381 10 1273
+sv3 main dark 25982 218.672 3.583 0.0381 10 2025
+sv3 main bright 25982 218.672 3.583 0.0381 7 890
+sv3 sv3 dark 10402 193.359 28.631 0.0105 12 2523
+sv3 sv3 bright 10402 193.359 28.631 0.0105 10 1350
+sv3 main dark 10402 193.359 28.631 0.0105 4 702
+sv3 main bright 10402 193.359 28.631 0.0105 5 475
+sv3 sv3 dark 25964 216.562 0.597 0.0294 12 2994
+sv3 sv3 bright 25964 216.562 0.597 0.0294 11 1433
+sv3 main dark 25964 216.562 0.597 0.0294 10 2214
+sv3 main bright 25964 216.562 0.597 0.0294 6 885
+sv3 sv3 dark 9820 245.0 42.61 0.0145 12 2979
+sv3 sv3 bright 9820 245.0 42.61 0.0145 11 1658
+sv3 main dark 9820 245.0 42.61 0.0145 5 777
+sv3 main bright 9820 245.0 42.61 0.0145 6 871
+sv3 sv3 dark 9840 242.143 42.61 0.0171 12 2583
+sv3 sv3 bright 9840 242.143 42.61 0.0171 11 1323
+sv3 main dark 9840 242.143 42.61 0.0171 5 1238
+sv3 main bright 9840 242.143 42.61 0.0171 7 937
+sv3 sv3 dark 9923 236.803 44.202 0.0152 11 2807
+sv3 sv3 bright 9923 236.803 44.202 0.0152 11 887
+sv3 main dark 9923 236.803 44.202 0.0152 3 943
+sv3 main bright 9923 236.803 44.202 0.0152 7 655
+sv3 sv3 dark 28115 194.062 23.969 0.0165 11 3110
+sv3 sv3 bright 28115 194.062 23.969 0.0165 10 1164
+sv3 main dark 28115 194.062 23.969 0.0165 3 1000
+sv3 main bright 28115 194.062 23.969 0.0165 2 573
+sv3 sv3 dark 26004 212.344 -0.597 0.0442 11 3178
+sv3 sv3 bright 26004 212.344 -0.597 0.0442 10 1184
+sv3 main dark 26004 212.344 -0.597 0.0442 11 2158
+sv3 main bright 26004 212.344 -0.597 0.0442 6 851
+main main dark 36618 42.891 -16.958 0.0242 3 597
+main main bright 36618 42.891 -16.958 0.0242 2 469
+main main dark 40933 134.297 -4.78 0.021 8 1749
+main main bright 40933 134.297 -4.78 0.021 6 805
+main main dark 26263 189.844 0.597 0.0159 11 2086
+main main bright 26263 189.844 0.597 0.0159 7 861
+main main dark 25453 183.516 -8.386 0.04 3 701
+main main bright 25453 183.516 -8.386 0.04 2 518
+main main dark 17299 357.187 -10.2 0.0315 5 1267
+main main bright 17299 357.187 -10.2 0.0315 4 668
+main main dark 27068 163.125 2.986 0.047 11 1969
+main main bright 27068 163.125 2.986 0.047 6 695
+main main dark 40900 136.406 -7.783 0.0577 4 701
+main main bright 40900 136.406 -7.783 0.0577 3 281
+main main dark 31374 229.922 -1.194 0.0919 8 1628
+main main bright 31374 229.922 -1.194 0.0919 5 639
+main main dark 18002 18.984 -1.194 0.0525 9 2162
+main main bright 18002 18.984 -1.194 0.0525 6 827
+main main dark 22366 120.234 10.807 0.0239 4 756
+main main bright 22366 120.234 10.807 0.0239 4 487
+main main dark 28396 165.938 25.283 0.0163 7 1560
+main main bright 28396 165.938 25.283 0.0163 2 593
+main main dark 27505 163.828 10.807 0.0195 11 2182
+main main bright 27505 163.828 10.807 0.0195 6 980
+main main dark 19948 8.438 25.283 0.0312 3 529
+main main bright 19948 8.438 25.283 0.0312 4 488
+main main dark 19327 343.125 13.862 0.0459 6 1483
+main main bright 19327 343.125 13.862 0.0459 4 959
+main main dark 4526 137.109 20.742 0.0357 9 1506
+main main bright 4526 137.109 20.742 0.0357 7 785
+main main dark 19306 338.203 9.594 0.1016 4 969
+main main bright 19306 338.203 9.594 0.1016 5 718
+main main dark 2073 24.609 24.624 0.1143 6 923
+main main bright 2073 24.609 24.624 0.1143 4 728
+main main dark 549 33.047 14.478 0.1055 10 2004
+main main bright 549 33.047 14.478 0.1055 3 547
+main main dark 10386 198.984 28.631 0.0115 3 802
+main main bright 10386 198.984 28.631 0.0115 5 916
+main main dark 9510 256.641 35.685 0.0272 7 1700
+main main bright 9510 256.641 35.685 0.0272 7 867
+main main dark 10785 189.141 34.229 0.0162 9 2379
+main main bright 10785 189.141 34.229 0.0162 4 1000
+main main dark 8085 132.188 78.284 0.0319 3 745
+main main bright 8085 132.188 78.284 0.0319 3 432
+main main dark 9542 265.078 38.682 0.0405 5 1452
+main main bright 9542 265.078 38.682 0.0405 7 739
+main main dark 9309 256.641 31.388 0.0362 10 1945
+main main bright 9309 256.641 31.388 0.0362 5 1064
+main main dark 13452 331.875 27.953 0.0873 3 770
+main main bright 13452 331.875 27.953 0.0873 3 540
+main main dark 2140 30.937 30.692 0.0599 7 1852
+main main bright 2140 30.937 30.692 0.0599 3 649
+main main dark 6945 107.845 46.572 0.0949 9 1767
+main main bright 6945 107.845 46.572 0.0949 5 986
+sv1 sv1 dark 5320 156.094 32.09 0.0197 3 1045
+sv1 sv1 dark 5277 155.391 31.388 0.0254 3 1002
+sv1 sv1 dark 5301 153.984 32.797 0.0155 3 981
+sv1 sv1 dark 5322 155.391 32.797 0.0223 3 923
+sv1 sv1 dark 5344 154.687 33.51 0.0219 3 916
+sv1 sv1 dark 4959 143.438 32.09 0.0193 3 878
+sv1 sv1 dark 5279 154.687 32.09 0.0207 3 864
+sv1 sv1 dark 17693 37.266 -3.583 0.0305 3 861
+sv1 sv1 dark 4979 140.625 32.09 0.019 3 806
+sv1 sv1 dark 5278 153.984 31.388 0.0281 3 749
+sv1 sv1 dark 7564 145.286 64.199 0.0525 2 741
+sv1 sv1 dark 17683 36.562 -5.379 0.0265 2 740
+sv1 sv1 dark 17686 37.266 -4.78 0.0385 3 736
+sv1 sv1 dark 27259 150.469 2.986 0.023 2 721
+sv1 sv1 dark 7585 141.618 64.948 0.0688 2 717
+sv1 sv1 dark 7588 143.182 65.696 0.1534 2 713
+sv1 sv1 dark 27256 150.469 1.791 0.0192 2 702
+sv1 sv1 dark 7567 145.909 65.696 0.113 2 698
+sv1 sv1 dark 17689 35.859 -4.78 0.0254 2 693
+sv1 sv1 dark 7563 142.714 64.199 0.0501 2 682

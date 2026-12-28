@@ -1,13 +1,201 @@
+.. _changes:
+
 ==========
 Change Log
 ==========
 
-3.6.2 (not released yet)
-------------------------
+Starting with 3.7.1, version numbers follow the :ref:`versioning policy
+<versioning policy>` at the bottom of this page.
+
+4.0.0 (2026-12-27)
+------------------
+
+* Remove the ``INIT_BALMER_BROAD`` column, and do not fit broad Balmer lines
+  in the HII-region line list.
+
+* Only measure equivalent widths where the continuum signal-to-noise
+  ratio is at least 1.0, drop OI 1304 and HeII 1640 from the default
+  line list, and tie the kinematics of NV 1240 to Lya [`PR #337`_].
+
+* Add tools for validating new versions; see :ref:`validation` [`PR #336`_]:
+
+  * Define a sample of 173,000 DR2/Loa targets, and add scripts to fit it.
+  * New script ``check-fast-catalog``, which looks for unreliable emission lines and
+    suspicious values.
+  * Rewrite ``compare-fast-vacs``, which now counts the lines gained and lost and
+    lists the largest differences; its command-line options have changed.
+  * Add a ``--version`` option to all the main scripts.
+  * Document additional known issues in the DR2/v2.0 and DR1/v4.0 catalogs.
+
+* Prepare for the 4.0.0 production runs [`PR #335`_]:
+
+  * Read whole FITS tables, which makes gathering the metadata ten times faster on
+    the NERSC compute nodes.
+  * ``parse-fast-logs`` writes a full summary of the performance of a production.
+  * Update the walltime estimates in ``generate-fast-slurm``, and fix jobs with
+    overlapping files when using ``--njobs``.
+
+* Update the emission-line lists and constraints [`PR #334`_]:
+
+  * Fit SiIV+OIV] 1399 and CIII]+SiIII] 1908 as blends; add [NeIII] 3968,
+    [OI] 6364, HeI 6678, HeI 7065, and [ArIII] 7751; and fit HeII 4686 as a
+    narrow line.
+  * Fix the MgII ratio, and define every ``*_DOUBLET_RATIO`` column the same way,
+    which inverts the [OIII], [NII], and [OII] 7320,30 ratios.
+  * Allow doublets to shift as pairs in the final line-fitting pass, and update the
+    priors on the broad UV lines.
+  * Fix the units of the luminosity and continuum-flux inverse variances.
+
+* Set which emission lines are fit in the constraints file, using a single line
+  table; custom line tables and constraints files need to be updated
+  [`PR #333`_].
+* Support Legacy Surveys DR11 photometry, and clean up the uncertainties and
+  absolute magnitudes [`PR #331`_]:
+
+  * Set minimum uncertainties for ``TAUV``, ``AGE``, ``SFR``, and
+    ``DN4000_MODEL``, and always write their best-fitting values.
+  * Remove the z=1.0 DECam absolute magnitudes.
+  * New ``KCORR*_OBSBAND_*`` columns with the observed bandpass used to derive
+    each absolute magnitude.
+
+* Write the merged catalogs in HDF5 format [`PR #328`_]:
+
+  * Five catalogs (``sv``, ``special``, and ``main-{bright,dark,backup}``), each
+    divided into row-matched files; ``read_fastspecfit`` reads both formats.
+  * Round the measurements to a precision set in the data model.
+  * Remove the ``--mergeall`` options; use ``--merge-format fits`` for FITS files.
+
+* Store the smooth continuum and make the ``MODELS`` extension optional
+  [`PR #325`_]:
+
+  * New ``SMOOTHKNOTS_{B,R,Z}`` and ``SMOOTHCOEFF_{B,R,Z}`` columns.
+  * New function ``fastspecfit.models.build_models`` to build the best-fitting
+    model spectra from a catalog; only write ``MODELS`` with ``--write-models``.
+  * ``fastqa`` gets the templates, cosmology, and other non-default fitting
+    options from the catalog header; record the cosmology in the header.
+
+* Generalize the fitting modes in preparation for new ones [`PR #323`_]:
+
+  * ``read_fastspecfit`` returns an object instead of a tuple.
+  * Replace the ``RCHI2*`` columns with the chi-squared, number of data points,
+    and number of free parameters of each fit.
+  * Replace the ``fastphot`` and ``fitstack`` arguments with ``mode``, and add a
+    ``FITMODE`` header keyword.
+  * ``mpi-fastspecfit`` accepts all the fitting options, and no longer ignores
+    ``--input-seeds``, ``--nmonte 0``, and ``--seed 0``.
+  * Fix ``--input-seeds`` being assigned to the wrong objects when used with
+    ``--input-redshifts``.
+
+* Estimate most Monte Carlo uncertainties using percentiles instead of the
+  variance [`PR #322`_].
+* Remove the ``LINENAME_FLUX_LIMIT`` columns and add a public function,
+  ``fastspecfit.emlines.line_flux_error`` [`PR #320`_].
+* Allow emission lines to be negative by default, and only adopt the final
+  line-fitting pass if it significantly improves the fit [`PR #319`_].
+* Much faster velocity dispersion solver; estimate ``VDISP_IVAR`` using
+  percentiles; fix the velocity dispersion used in the QA [`PR #318`_].
+* Faster and better-converged emission-line fitting, with weak priors on the
+  line kinematics; limit the MgII doublet ratio to 1-2 [`PR #316`_].
+* Move the web-app to `moustakas/fastspecfit-webapp`_ [`PR #313`_].
+* ``LINENAME_VSHIFT`` (and the ``vshift`` bounds) are now rest-frame
+  velocities [`PR #307`_].
+
+.. _`PR #307`: https://github.com/desihub/fastspecfit/pull/307
+.. _`PR #313`: https://github.com/desihub/fastspecfit/pull/313
+.. _`PR #316`: https://github.com/desihub/fastspecfit/pull/316
+.. _`PR #318`: https://github.com/desihub/fastspecfit/pull/318
+.. _`PR #319`: https://github.com/desihub/fastspecfit/pull/319
+.. _`PR #320`: https://github.com/desihub/fastspecfit/pull/320
+.. _`PR #322`: https://github.com/desihub/fastspecfit/pull/322
+.. _`PR #323`: https://github.com/desihub/fastspecfit/pull/323
+.. _`PR #325`: https://github.com/desihub/fastspecfit/pull/325
+.. _`PR #328`: https://github.com/desihub/fastspecfit/pull/328
+.. _`PR #331`: https://github.com/desihub/fastspecfit/pull/331
+.. _`PR #333`: https://github.com/desihub/fastspecfit/pull/333
+.. _`PR #334`: https://github.com/desihub/fastspecfit/pull/334
+.. _`PR #335`: https://github.com/desihub/fastspecfit/pull/335
+.. _`PR #336`: https://github.com/desihub/fastspecfit/pull/336
+.. _`PR #337`: https://github.com/desihub/fastspecfit/pull/337
+.. _`moustakas/fastspecfit-webapp`: https://github.com/moustakas/fastspecfit-webapp
+
+3.8.0 (2026-12-22)
+------------------
+
+* Fix ``--mp`` runs which could hang forever at NERSC, and raise an
+  exception if a multiprocessing worker dies; require Python 3.10 or
+  later [`PR #312`_].
+* Fix systematic errors in the emission-line measurements, model
+  spectra, synthesized photometry, and ``DN4000`` due to masked pixels
+  [`PR #311`_].
+* Miscellaneous bug fixes [`PR #309`_]:
+
+  * Compute ``AGE`` as a light-weighted (at rest-frame 5500 Angstrom) age, as
+    documented.
+  * Compute ``FLUX_LIMIT`` as the one-sigma flux uncertainty at fixed line
+    kinematics, which was underestimated by a factor of several, and fix its
+    units (``1e-17 erg / (cm2 s)``).
+  * Add unit tests for merging catalogs.
+
+.. _`PR #309`: https://github.com/desihub/fastspecfit/pull/309
+.. _`PR #311`: https://github.com/desihub/fastspecfit/pull/311
+.. _`PR #312`: https://github.com/desihub/fastspecfit/pull/312
+
+3.7.0 (2026-12-13)
+------------------
+
+* Fix ``DN4000_IVAR`` in the camera overlaps and its overall normalization;
+  correct the camera-coadded spectrum (and thereby ``DN4000`` and
+  ``FLUX_SYNTH_*``) for Galactic extinction; do not require the MgII
+  afterburner file to update QSO redshifts [`PR #306`_].
+* New ``fastspecfit.stacking`` module for generating stacked spectra
+  [`PR #305`_]:
+
+  * Weighted-mean stacks, including their resolution matrix, in the format
+    expected by ``stackfit``.
+  * ``stackfit`` now requires a resolution matrix (``RES``) with at least 11
+    diagonals; previously, the emission-line fluxes of stacks without one
+    were underestimated by 36%.
+  * ``stackfit`` raises an exception if the input spectra have non-finite values.
+  * Document ``stackfit`` and fix the axis labels of its ``fastqa`` figures.
+
+* Optionally allow negative emission lines; fix template convolution
+  edge effects [`PR #297`_].
+* Replace the sliding-window smooth continuum with a per-camera cubic
+  B-spline with fixed knots [`PR #293`_]:
+
+  * New ``--smooth-knot-spacing`` command-line argument (default 800
+    Angstrom), which replaces ``--smooth-window`` and ``--smooth-step``.
+  * Replace the ``SMOOTHCORR_{B,R,Z}`` output columns with
+    ``DELTA_SMOOTHCHI2_{B,R,Z}``, ``DELTA_SMOOTHNDOF_{B,R,Z}``, and
+    ``SMOOTHRMS_{B,R,Z}``, and the ``SMWINDOW`` and ``SMSTEP`` header
+    keywords with ``SMKNOTS``.
+  * ``fastqa`` uses the previous algorithm for older catalogs.
+
+* Add ``--tauv-bounds`` as a new command-line argument and MC the
+  smooth-continuum correction [`PR #292`_].
+* Miscellaneous emission-line updates [`PR #289`_]:
+
+  * Rename the mislabeled ``H6`` and ``H6_BROAD`` lines (and output columns)
+    to ``H8`` and ``H8_BROAD``; older catalogs are transparently updated on
+    read.
+  * Derive the doublet-ratio output columns from the line-list and
+    constraints files rather than hard-coding them.
+  * Update the [SIII] 9069,9532 rest wavelengths.
+  * In the HII line-list, add [FeIII] 4658,4986, update the He I 5016
+    wavelength, and fit (rather than fix) the [NII], [OIII], and [OII]
+    7320,7330 doublet ratios.
+  * New ``fastqa`` options ``--cutout-width``, ``--cutout-layer``, and
+    ``--cutout-pixscale``.
 
 * New ``Loa`` and ``Iron`` VACs [`PR #281`_].
 
+.. _`PR #293`: https://github.com/desihub/fastspecfit/pull/293
+.. _`PR #292`: https://github.com/desihub/fastspecfit/pull/292
+.. _`PR #289`: https://github.com/desihub/fastspecfit/pull/289
 .. _`PR #281`: https://github.com/desihub/fastspecfit/pull/281
+.. _`PR #297`: https://github.com/desihub/fastspecfit/pull/297
+.. _`PR #305`: https://github.com/desihub/fastspecfit/pull/305
+.. _`PR #306`: https://github.com/desihub/fastspecfit/pull/306
 
 3.6.1 (2026-08-07)
 ------------------
@@ -517,3 +705,39 @@ Change Log
 
 .. _`PR #15`: https://github.com/desihub/fastspecfit/pull/15
 
+.. _versioning policy:
+
+Versioning Policy
+-----------------
+
+``FastSpecFit`` follows `semantic versioning`_ (MAJOR.MINOR.PATCH). The public
+interface includes the command-line interface, the public Python API, and the
+output data model, by which we mean the HDUs, columns, and header keywords and
+the meaning and units of each column. The public Python API is
+``fastspecfit.io.read_fastspecfit``, ``fastspecfit.models.build_models``,
+``fastspecfit.emlines.line_flux_error``, and the ``fastspecfit.stacking`` module;
+everything else in the :ref:`API documentation <api>` is for developers and can
+change in a minor release.
+
+* A patch release (e.g., 3.7.1) fixes bugs so that the code behaves as
+  documented, without adding, removing, renaming, or redefining any
+  command-line argument or output column.
+* A minor release (e.g., 3.8.0) adds backward-compatible functionality, such as
+  new columns, optional arguments, or modules, or changes an algorithm such
+  that the output values change but their meaning does not.
+* A major release (e.g., 4.0.0) makes a backward-incompatible change, such as
+  removing or renaming a command-line argument, entry point, output column, or
+  HDU; changing the meaning or units of an existing column; changing the
+  default output format; or no longer reading existing constraints or template
+  files.
+
+The exception is a fitting mode which is labeled experimental in the
+documentation: its command-line arguments and the columns and HDUs which are
+specific to that mode can change in a minor release.
+
+Releases before 3.7.1 did not always follow this policy. In particular, 3.1.1
+and 3.7.0 include backward-incompatible changes to the data model (and, in
+3.7.0, to the command-line interface), and 3.4.2 and 3.6.1 add new features in
+patch releases.
+
+.. _`semantic versioning`: https://semver.org

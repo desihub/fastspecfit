@@ -7,6 +7,9 @@ API
 .. automodule:: fastspecfit
    :members:
 
+.. automodule:: fastspecfit.compare
+   :members:
+
 .. automodule:: fastspecfit.continuum
    :members:
 
@@ -17,6 +20,9 @@ API
    :members:
 
 .. automodule:: fastspecfit.fastspecfit
+   :members:
+
+.. automodule:: fastspecfit.hdf5
    :members:
 
 .. automodule:: fastspecfit.igm
@@ -37,6 +43,15 @@ API
 .. automodule:: fastspecfit.mpi
    :members:
 
+.. automodule:: fastspecfit.models
+   :members:
+
+.. automodule:: fastspecfit.modes
+   :members:
+
+.. automodule:: fastspecfit.options
+   :members:
+
 .. automodule:: fastspecfit.photometry
    :members:
 
@@ -49,10 +64,19 @@ API
 .. automodule:: fastspecfit.singlecopy
    :members:
 
+.. automodule:: fastspecfit.stacking
+   :members:
+
 .. automodule:: fastspecfit.templates
    :members:
 
 .. automodule:: fastspecfit.util
+   :members:
+
+.. automodule:: fastspecfit.validation
+   :members:
+
+.. automodule:: fastspecfit.vdisp
    :members:
 
 .. automodule:: fastspecfit.emline_fit
@@ -68,6 +92,9 @@ API
    :members:
 
 .. automodule:: fastspecfit.emline_fit.params_mapping
+   :members:
+
+.. automodule:: fastspecfit.emline_fit.solver
    :members:
 
 .. automodule:: fastspecfit.emline_fit.sparse_rep

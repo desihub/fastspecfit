@@ -9,12 +9,89 @@ import numpy as np
 from numba import jit
 
 from fastspecfit.logger import log
+from fastspecfit.modes import MIN_SIGMA
 from fastspecfit.photometry import Photometry
-from fastspecfit.templates import Templates, VDISP_NOMINAL, VDISP_BOUNDS
+from fastspecfit.templates import VDISP_BOUNDS, TAUV_BOUNDS
 from fastspecfit.util import (
-    C_LIGHT, TINY, F32MAX, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
-    quantile, median, var2ivar, trapz_rebin, trapz_rebin_pre,
+    C_LIGHT, F32MAX, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
+    SMOOTH_KNOT_SPACING,
+    quantile, median, percentile_sigma, monte_ivar, var2ivar, trapz_rebin, trapz_rebin_pre,
     _trapz_rebin_batch, fsftime, _uid)
+
+
+def n_smooth_knots(minwave, maxwave, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
+    """Number of (unpruned) knots of the smooth-continuum spline of one camera.
+
+    Parameters
+    ----------
+    minwave, maxwave : float
+        Wavelength range in Angstroms.
+    smooth_knot_spacing : float, optional
+        Approximate spacing of the knots in Angstroms. Defaults to
+        :data:`~fastspecfit.util.SMOOTH_KNOT_SPACING`.
+
+    Returns
+    -------
+    int
+        Number of knots, including the first and last wavelength. The spline
+        has two more coefficients than knots.
+
+    """
+    return max(int(np.round((maxwave - minwave) / smooth_knot_spacing)), 1) + 1
+
+
+def eval_smooth_continuum(wave, knots, coeff):
+    r"""Evaluate the smooth continuum of one camera from its knots and
+    coefficients.
+
+    The model is a cubic B-spline, which is evaluated here (using the Cox-de
+    Boor recursion) rather than with an external library so that it can always
+    be reconstructed from the ``SMOOTHKNOTS`` and ``SMOOTHCOEFF`` columns of a
+    catalog.
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray`
+        Observed-frame wavelengths in Angstroms. The model is constant beyond
+        the first and last knot.
+    knots : :class:`numpy.ndarray`
+        Increasing knot wavelengths in Angstroms, including both ends (which
+        are not repeated). Can be padded with trailing zeros.
+    coeff : :class:`numpy.ndarray`
+        Spline coefficients, two more than the number of knots. Can be padded
+        with trailing zeros.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Smooth continuum in the units of ``coeff``; zero if there are no knots,
+        i.e., if this camera does not have a smooth continuum.
+
+    """
+    k = 3 # cubic
+
+    wave = np.asarray(wave, dtype='f8')
+    knots = np.asarray(knots, dtype='f8')
+    knots = knots[knots > 0.] # remove the padding
+    if len(knots) == 0:
+        return np.zeros_like(wave)
+    coeff = np.asarray(coeff, dtype='f8')[:len(knots) + k - 1]
+
+    # full knot vector, in which each end appears k+1 times
+    t = np.hstack((np.repeat(knots[0], k), knots, np.repeat(knots[-1], k)))
+    x = np.clip(wave, knots[0], knots[-1])
+
+    # interval of each wavelength, t[i] <= x < t[i+1]
+    i = np.clip(np.searchsorted(t, x, side='right') - 1, k, len(coeff) - 1)
+
+    d = [coeff[i - k + j] for j in range(k + 1)]
+    for r in range(1, k + 1):
+        for j in range(k, r - 1, -1):
+            lo, hi = t[i - k + j], t[i + 1 + j - r]
+            alpha = (x - lo) / (hi - lo)
+            d[j] = (1. - alpha) * d[j - 1] + alpha * d[j]
+
+    return d[k]
 
 
 class ContinuumTools(object):
@@ -30,13 +107,9 @@ class ContinuumTools(object):
         Photometric filter and band information.
     igm : :class:`fastspecfit.igm.Inoue14`
         IGM attenuation model.
-    tauv_guess : float, optional
-        Initial guess for the V-band optical depth. Defaults to 0.1.
-    vdisp_guess : float, optional
-        Initial guess for the velocity dispersion kernel in km/s.
-        Defaults to :data:`~fastspecfit.templates.VDISP_NOMINAL`.
     tauv_bounds : tuple, optional
-        Lower and upper bounds on tau(V). Defaults to (0., 2.).
+        Lower and upper bounds on tau(V); equal bounds fix tau(V). Defaults
+        to :data:`~fastspecfit.templates.TAUV_BOUNDS`.
     vdisp_bounds : tuple, optional
         Lower and upper bounds on the velocity dispersion kernel in km/s.
         Defaults to :data:`~fastspecfit.templates.VDISP_BOUNDS`.
@@ -75,8 +148,7 @@ class ContinuumTools(object):
         (set only when ``fastphot=False``).
 
     """
-    def __init__(self, data, templates, phot, igm, tauv_guess=0.1,
-                 vdisp_guess=VDISP_NOMINAL, tauv_bounds=(0., 2.),
+    def __init__(self, data, templates, phot, igm, tauv_bounds=TAUV_BOUNDS,
                  vdisp_bounds=VDISP_BOUNDS, vdisp_nbin=6,
                  fluxnorm=FLUXNORM, massnorm=MASSNORM, fastphot=False,
                  constrain_age=False):
@@ -88,9 +160,9 @@ class ContinuumTools(object):
         self.massnorm = massnorm  # stellar mass normalization factor [Msun]
         self.fluxnorm = fluxnorm  # flux normalization factor [erg/s/cm2/A]
 
-        self.tauv_guess = tauv_guess
-        self.vdisp_guess = vdisp_guess
         self.tauv_bounds = tauv_bounds
+        # Equal tauv_bounds signals a fixed (not fitted) tau(V).
+        self.fixed_tauv = (tauv_bounds[0] == tauv_bounds[1])
         self.vdisp_bounds = vdisp_bounds
         self.vdisp_grid = np.linspace(vdisp_bounds[0], vdisp_bounds[1], vdisp_nbin)
 
@@ -184,10 +256,26 @@ class ContinuumTools(object):
 
     @staticmethod
     def smooth_continuum(wave, flux, ivar, linemask, camerapix,
-                         uniqueid=0, smooth_window=75, smooth_step=125,
-                         clip_sigma=2., nminpix=15, nmaskpix=9,
-                         debug_plots=False):
+                         uniqueid=0, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+                         clip_sigma=3., maxiter=5, nminpix=15, nmaskpix=9,
+                         flux_monte=None, debug_plots=False, return_stats=False):
         """Build a smooth, nonparametric continuum spectrum.
+
+        Fit an inverse-variance weighted cubic B-spline with (approximately)
+        uniformly spaced knots to the unmasked pixels of each camera,
+        iteratively rejecting outliers. The flexibility of the model is set
+        by ``smooth_knot_spacing`` alone; it does not depend on the
+        signal-to-noise ratio of the spectrum.
+
+        A run of unmasked pixels at either end of a camera is not used if it
+        is shorter than the masked region which separates it from the rest of
+        the spectrum; the model is held constant beyond the first and last
+        pixel which is used.
+
+        The Monte Carlo realizations of the spectrum (``flux_monte``), if any,
+        are fit using the pixels and knots of the final fit to ``flux``, i.e.,
+        without rejecting outliers again. The fit is then linear in the flux,
+        so all the realizations of a camera are fit at once.
 
         Parameters
         ----------
@@ -204,30 +292,46 @@ class ContinuumTools(object):
             Per-camera start/end pixel index pairs.
         uniqueid : int or str, optional
             Object identifier used in debug plot filenames.
-        smooth_window : int, optional
-            Width of the sliding window in pixels. Defaults to 75.
-        smooth_step : int, optional
-            Step size of the sliding window in pixels. Defaults to 125.
+        smooth_knot_spacing : float, optional
+            Approximate spacing of the spline knots in Angstroms. Defaults to
+            :data:`~fastspecfit.util.SMOOTH_KNOT_SPACING`.
         clip_sigma : float, optional
-            Sigma threshold for iterative clipping. Defaults to 2.
+            Sigma threshold for iterative outlier rejection. Defaults to 3.
+        maxiter : int, optional
+            Maximum number of fitting iterations. Defaults to 5.
         nminpix : int, optional
-            Minimum number of unmasked pixels required per window. Defaults to 15.
+            Minimum number of unmasked pixels required between adjacent
+            knots (and per camera). Defaults to 15.
         nmaskpix : int, optional
             Number of pixels to mask at each camera edge. Defaults to 9.
+        flux_monte : :class:`numpy.ndarray` or None, optional
+            Monte Carlo realizations of ``flux``, ``[nmonte, npix]``.
         debug_plots : bool, optional
             If ``True``, write a QA plot to the current directory.
+        return_stats : bool, optional
+            If ``True``, also return per-camera statistics of the fit.
+            Defaults to ``False``.
 
         Returns
         -------
-        :class:`numpy.ndarray`
+        smoothcontinuum : :class:`numpy.ndarray`
             Smooth continuum spectrum that can be subtracted from ``flux``
             to produce a pure emission-line spectrum.
+        smoothcontinuum_monte : :class:`numpy.ndarray`
+            Only returned if ``flux_monte`` is given. Smooth continuum of each
+            realization, ``[nmonte, npix]``.
+        stats : :class:`dict`
+            Only returned if ``return_stats=True``. One element per camera:
+            ``dchi2``, the chi2 of the pixels used in the final spline fit
+            without minus with the smooth continuum (non-negative), and
+            ``ndof``, the number of spline coefficients. Both are zero for a
+            camera without a smooth continuum (e.g., too few unmasked pixels).
+            Also ``knots`` and ``coeff``, lists of the knots and coefficients
+            of each camera (see :func:`eval_smooth_continuum`), which are empty
+            for a camera without a smooth continuum.
 
         """
-        from numpy.lib.stride_tricks import sliding_window_view
-        from scipy.ndimage import median_filter
-        from scipy.interpolate import UnivariateSpline
-        from fastspecfit.util import sigmaclip
+        from scipy.interpolate import make_lsq_spline
 
         npix = len(wave)
         if len(linemask) != npix:
@@ -235,94 +339,180 @@ class ContinuumTools(object):
             log.critical(errmsg)
             raise ValueError(errmsg)
 
+        if smooth_knot_spacing <= 0.:
+            errmsg = f'smooth_knot_spacing must be positive; got {smooth_knot_spacing} [{uniqueid}].'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
 
-        def _smooth_percamera(camwave, camflux, camivar, camlinemask):
+        degree = 3 # cubic
+
+
+        def _trim_ends(good):
+            # Drop a run of unmasked pixels at either end of the camera if it
+            # is shorter than the masked region which separates it from the
+            # rest of the spectrum (e.g., a broad emission line near the end
+            # of the camera). Otherwise, those few (and usually noisy) pixels
+            # alone set the value of the spline at its clamped end, and the
+            # spline swings across the masked region to reach them.
+            good = good.copy()
+            for _ in range(2): # blue end, then red end
+                while True:
+                    I = np.flatnonzero(good)
+                    gaps = np.flatnonzero(np.diff(I) > 1)
+                    if len(gaps) == 0:
+                        break
+                    nrun = gaps[0] + 1                       # pixels in the end run
+                    ngap = I[gaps[0] + 1] - I[gaps[0]] - 1   # masked pixels beyond it
+                    if nrun >= ngap:
+                        break
+                    good[I[:nrun]] = False
+                good = good[::-1]
+            return good
+
+
+        def _smooth_percamera(camwave, camflux, camivar, camlinemask, camflux_monte=None):
+
+            smoothflux = np.zeros_like(camflux)
+            if camflux_monte is None:
+                smoothflux_monte = None
+            else:
+                smoothflux_monte = np.zeros_like(camflux_monte)
+            rejected = np.zeros(len(camflux), bool)
+            knotwave, knotflux, splcoeff = np.array([]), np.array([]), np.array([])
+            dchi2, ndof = 0., 0 # no smooth continuum
 
             # Mask nmaskpix (presumably noisy) pixels from the edge
             # of each per-camera spectrum.
             cammask = (camlinemask | (camivar <= 0.))
             cammask[:nmaskpix] = True
             cammask[-nmaskpix:] = True
-
-            # Build the smooth (line-free) continuum by computing statistics in a
-            # sliding window, accounting for masked pixels and trying to be smart
-            # about broad lines. See:
-            #   https://stackoverflow.com/questions/41851044/python-median-filter-for-1d-numpy-array
-            #   https://numpy.org/devdocs/reference/generated/numpy.lib.stride_tricks.sliding_window_view.html
-            wave_win = sliding_window_view(camwave, window_shape=smooth_window)
-            flux_win = sliding_window_view(camflux, window_shape=smooth_window)
-            ivar_win = sliding_window_view(camivar, window_shape=smooth_window)
-            nomask_win = sliding_window_view(np.logical_not(cammask), window_shape=smooth_window)
-
-            swave, sflux, sisig = [], [], []
-            for wwave, wflux, wivar, wnomask in zip(
-                    wave_win[::smooth_step], flux_win[::smooth_step],
-                    ivar_win[::smooth_step], nomask_win[::smooth_step]):
-
-                # If there are fewer than nminpix good pixels after all
-                # masking, discard the window.
-                umflux = wflux[wnomask]
-                if len(umflux) < nminpix:
-                    continue
-
-                cflux, _ = sigmaclip(umflux, low=clip_sigma, high=clip_sigma)
-                if len(cflux) < nminpix:
-                    continue
-
-                mn, clo, chi = quantile(cflux, (0.5, 0.25, 0.75)) # robust stats
-                sig = (chi - clo) / 1.349 # robust sigma
-
-                # One more check for crummy spectral regions.
-                if mn == 0. or sig <= 0.:
-                    continue
-
-                umwave = wwave[wnomask]
-                swave.append(np.mean(umwave))
-                sflux.append(mn)
-                sisig.append(1. / sig) # inverse sigma
-
-            swave = np.array(swave)
-            sflux = np.array(sflux)
-            sisig = np.array(sisig)
+            good = _trim_ends(np.logical_not(cammask))
 
             # corner case for very wacky spectra
-            if len(sflux) == 0:
-                smoothflux = np.zeros_like(camflux)
-            else:
-                ## remove duplicate wavelength values, which should never
-                ## happen...
-                #_, uindx = np.unique(swave, return_index=True)
-                #swave = swave[uindx]
-                #sflux = sflux[uindx]
-                #sisig = sisig[uindx]
+            if np.sum(good) < nminpix:
+                return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
 
-                # We supply estimates local inverse stddev in each window
-                # (i.e., how noisy the data is there) so that variation is
-                # down-weighted in noisier regions. Note: ext=3 means constant
-                # extrapolation.
-                if len(swave) > 3:
-                    spl_flux = UnivariateSpline(swave, sflux, w=sisig, ext=3, k=2)
-                    smoothflux = spl_flux(camwave)
-                else:
-                    smoothflux = np.zeros_like(camflux)
+            # The knots depend on the mask but not on the flux, so they are
+            # the same for every Monte Carlo realization.
+            minwave, maxwave = camwave[good][[0, -1]]
+            nknot = n_smooth_knots(minwave, maxwave, smooth_knot_spacing)
+            allknots = np.linspace(minwave, maxwave, nknot)[1:-1]
 
-                # evaluate on the original wavelength vector
+            def _prune_knots(fitwave):
+                # Drop knots until there are at least nminpix pixels between
+                # adjacent knots; the spline then bridges any masked region
+                # (e.g., a broad emission line) with a single polynomial piece.
+                counts = np.histogram(fitwave, bins=np.hstack((minwave, allknots, maxwave)))[0]
+                keep, npix = [], 0
+                for iknot in range(len(allknots)):
+                    npix += counts[iknot]
+                    if npix >= nminpix:
+                        keep.append(iknot)
+                        npix = 0
+                if (npix + counts[-1]) < nminpix and len(keep) > 0:
+                    keep.pop()
+                return allknots[keep]
+
+            camistd = np.sqrt(camivar)
+            fitmask = good.copy()
+            spl = None
+            for _ in range(maxiter):
+                usedmask = fitmask # pixels of the most recent fit
+                knots = _prune_knots(camwave[fitmask])
+                allt = np.hstack((np.repeat(minwave, degree + 1), knots,
+                                  np.repeat(maxwave, degree + 1)))
+                try:
+                    spl = make_lsq_spline(camwave[fitmask], camflux[fitmask], allt,
+                                          k=degree, w=camistd[fitmask])
+                except (ValueError, np.linalg.LinAlgError):
+                    log.warning(f'Smooth-continuum spline fit failed [{uniqueid}].')
+                    return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
+
+                # Reject outliers using a robust estimate of the scatter,
+                # which can exceed unity when the residuals are dominated by
+                # template mismatch rather than noise.
+                chi = np.zeros_like(camflux)
+                chi[good] = (camflux[good] - spl(camwave[good])) * camistd[good]
+                clo, chi_hi = quantile(chi[good], (0.25, 0.75))
+                sig = (chi_hi - clo) / 1.349 # robust sigma
+                if sig <= 0.:
+                    break
+
+                newfitmask = good & (np.abs(chi) < clip_sigma * sig)
+                if np.sum(newfitmask) < nminpix or np.all(newfitmask == fitmask):
+                    break
+                fitmask = newfitmask
+
+            # Evaluate on the original wavelength vector, with constant
+            # extrapolation.
+            smoothflux = eval_smooth_continuum(camwave, np.hstack((minwave, knots, maxwave)), spl.c)
+            if not np.all(np.isfinite(smoothflux)):
+                log.warning(f'Smooth-continuum spline is not finite [{uniqueid}].')
+                return knotwave, knotflux, splcoeff, np.zeros_like(camflux), smoothflux_monte, rejected, dchi2, ndof
 
             # very important!
-            smoothflux[(camflux == 0.) & (camivar == 0.)] = 0.
+            camgaps = (camflux == 0.) & (camivar == 0.)
+            smoothflux[camgaps] = 0.
 
-            return swave, sflux, smoothflux
+            # Fit all the realizations at once, using the pixels and knots of
+            # the final fit (i.e., without rejecting outliers again).
+            if camflux_monte is not None:
+                try:
+                    spl_monte = make_lsq_spline(camwave[usedmask], camflux_monte[:, usedmask].T,
+                                                allt, k=degree, w=camistd[usedmask])
+                except (ValueError, np.linalg.LinAlgError):
+                    log.warning(f'Smooth-continuum spline fit of the realizations failed [{uniqueid}].')
+                else:
+                    # scipy is much faster for many realizations, which are not stored
+                    smoothflux_monte = spl_monte(np.clip(camwave, minwave, maxwave)).T
+                    smoothflux_monte[:, camgaps] = 0.
+                    # no smooth continuum for a realization which is not finite
+                    smoothflux_monte[~np.all(np.isfinite(smoothflux_monte), axis=1), :] = 0.
 
-        smooth_wave, smooth_flux, smoothcontinuum = [], [], []
-        for ss, ee in camerapix:
-            smooth_wave1, smooth_flux1, smoothcontinuum1 = _smooth_percamera(
-                wave[ss:ee], flux[ss:ee], ivar[ss:ee], linemask[ss:ee])
+            knotwave = np.hstack((minwave, knots, maxwave))
+            knotflux = spl(knotwave)
+            splcoeff = spl.c
+
+            # outliers rejected from the final fit (for the QA)
+            rejected = good & ~usedmask
+
+            # Decrease in chi2 due to the smooth continuum over the pixels
+            # of the final fit, and the number of spline coefficients. The
+            # spline minimizes the chi2 of these pixels, so the decrease
+            # cannot be negative (other than from round-off).
+            chi_without = camflux[usedmask] * camistd[usedmask]
+            chi_with = (camflux[usedmask] - spl(camwave[usedmask])) * camistd[usedmask]
+            with np.errstate(over='ignore', invalid='ignore'):
+                dchi2 = np.sum(chi_without**2) - np.sum(chi_with**2)
+            # guard against round-off and against overflowing float32
+            if not (0. < dchi2 < F32MAX):
+                dchi2 = 0.
+            ndof = len(knots) + degree + 1
+
+            return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
+
+        ncam = len(camerapix)
+        stats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'knots': [], 'coeff': []}
+
+        smooth_wave, smooth_flux, smoothcontinuum, smoothcontinuum_monte, rejected = [], [], [], [], []
+        for icam, (ss, ee) in enumerate(camerapix):
+            (smooth_wave1, smooth_flux1, smooth_coeff1, smoothcontinuum1, smoothcontinuum_monte1, rejected1,
+             stats['dchi2'][icam], stats['ndof'][icam]) = _smooth_percamera(
+                 wave[ss:ee], flux[ss:ee], ivar[ss:ee], linemask[ss:ee],
+                 None if flux_monte is None else flux_monte[:, ss:ee])
+            stats['knots'].append(smooth_wave1)
+            stats['coeff'].append(smooth_coeff1)
             smooth_wave.append(smooth_wave1)
             smooth_flux.append(smooth_flux1)
             smoothcontinuum.append(smoothcontinuum1)
+            smoothcontinuum_monte.append(smoothcontinuum_monte1)
+            rejected.append(rejected1)
         smooth_wave = np.hstack(smooth_wave)
         smooth_flux = np.hstack(smooth_flux)
         smoothcontinuum = np.hstack(smoothcontinuum)
+        rejected = np.hstack(rejected)
+        if flux_monte is not None:
+            smoothcontinuum_monte = np.hstack(smoothcontinuum_monte)
 
         # Optional QA.
         if debug_plots:
@@ -333,57 +523,53 @@ class ContinuumTools(object):
             pngfile = f'qa-smooth-continuum-{uniqueid}.png'
             sns.set(context='talk', style='ticks', font_scale=0.7)
 
-            srt = np.argsort(wave)
-
             resid = flux - smoothcontinuum
             noise = np.ptp(quantile(resid[~linemask], (0.25, 0.75))) / 1.349 # robust sigma
 
-            msk = ma.array(linemask)
-            msk.mask = linemask
-            clumps_masked = ma.clump_masked(msk)
-            clumps_unmasked = ma.clump_unmasked(msk)
+            labeled = set()
+            def _label(label):
+                # label each component once
+                if label in labeled:
+                    return None
+                labeled.add(label)
+                return label
 
             fig, ax = plt.subplots(2, 1, figsize=(7, 7), sharex=True)
-            for iclump, clump in enumerate(clumps_unmasked):
-                if iclump == 0:
-                    label = 'Unmasked Flux'
-                else:
-                    label = None
-                ax[0].plot(wave[srt][clump] / 1e4, flux[srt][clump], color='grey',
-                           alpha=0.5, lw=0.5, label=label)
-            for iclump, clump in enumerate(clumps_masked):
-                if iclump == 0:
-                    label = 'Masked Flux'
-                else:
-                    label = None
-                ax[0].plot(wave[srt][clump] / 1e4, flux[srt][clump], alpha=0.3, lw=0.5,
-                           color='blue', label=label)
+
+            # Plot camera-by-camera, since the wavelengths of adjacent
+            # cameras overlap.
+            for ss, ee in camerapix:
+                camwave = wave[ss:ee] / 1e4
+                msk = ma.array(linemask[ss:ee], mask=linemask[ss:ee])
+                for clumps, color, alpha, label in [
+                        (ma.clump_unmasked(msk), 'grey', 0.5, 'Unmasked Flux'),
+                        (ma.clump_masked(msk), 'blue', 0.3, 'Masked Flux')]:
+                    for clump in clumps:
+                        ax[0].plot(camwave[clump], flux[ss:ee][clump], color=color,
+                                   alpha=alpha, lw=0.5, label=_label(label))
+                        ax[1].plot(camwave[clump], resid[ss:ee][clump], color=color,
+                                   alpha=alpha, lw=0.5)
+            if np.any(rejected):
+                ax[0].scatter(wave[rejected] / 1e4, flux[rejected], color='k', marker='x',
+                              s=10, lw=0.5, zorder=2, label='Rejected Pixels')
+                ax[1].scatter(wave[rejected] / 1e4, resid[rejected], color='k', marker='x',
+                              s=10, lw=0.5, zorder=2)
             ax[0].scatter(smooth_wave / 1e4, smooth_flux, edgecolor='k', color='orange',
                           marker='s', alpha=0.8, s=20, zorder=3,
-                          label='Smooth Data')
-            for icam, (ss, ee) in enumerate(camerapix):
-                if icam == 0:
-                    label = 'Smooth Model'
-                else:
-                    label = None
+                          label='Knots')
+            for ss, ee in camerapix:
                 ax[0].plot(wave[ss:ee] / 1e4, smoothcontinuum[ss:ee], color='red',
-                           zorder=4, ls='-', lw=2, alpha=0.6, label=label)
+                           zorder=4, ls='-', lw=2, alpha=0.6, label=_label('Smooth Model'))
 
             ax[0].set_ylim(np.min((-5. * noise, quantile(flux, 0.05))),
                            np.max((5. * noise, 1.5 * quantile(flux, 0.975))))
             ax[0].set_ylabel('Continuum-subtracted Flux\n' + \
                              r'$(10^{-17}~{\rm erg}~{\rm s}^{-1}~{\rm cm}^{-2}~\AA^{-1})$')
-            leg = ax[0].legend(fontsize=10, loc='upper left')
+            leg = ax[0].legend(fontsize=7, loc='upper left', ncol=3, columnspacing=1.,
+                               handletextpad=0.4, borderpad=0.3, labelspacing=0.3)
             for line in leg.get_lines():
                 line.set_linewidth(2)
 
-            #ax[1].plot(wave[srt] / 1e4, resid[srt], alpha=0.75, lw=0.5)
-            for clump in clumps_unmasked:
-                ax[1].plot(wave[srt][clump] / 1e4, resid[srt][clump], color='grey',
-                           alpha=0.5, lw=0.5)
-            for clump in clumps_masked:
-                ax[1].plot(wave[srt][clump] / 1e4, resid[srt][clump], alpha=0.3,
-                           lw=0.5, color='blue')
             ax[1].axhline(y=0, color='k', ls='--', lw=2)
             ax[1].set_ylim(np.min((-5. * noise, quantile(resid, 0.05))),
                            np.max((5. * noise, 1.5 * quantile(resid, 0.975))))
@@ -397,7 +583,13 @@ class ContinuumTools(object):
             plt.close()
             log.info(f'Wrote {pngfile}')
 
-        return smoothcontinuum
+        out = (smoothcontinuum, )
+        if flux_monte is not None:
+            out += (smoothcontinuum_monte, )
+        if return_stats:
+            out += (stats, )
+
+        return out[0] if len(out) == 1 else out
 
 
     @staticmethod
@@ -676,7 +868,7 @@ class ContinuumTools(object):
 
 
     def build_stellar_continuum(self, templateflux, templatecoeff,
-                                tauv, vdisp=None, conv_pre=None,
+                                tauv, vdisp=None,
                                 dust_emission=True):
 
         """Build a stellar continuum model.
@@ -695,9 +887,6 @@ class ContinuumTools(object):
             Velocity dispersion in km/s. If `None`, do not convolve to the
             specified velocity dispersion (usually because `templateflux` has
             already been smoothed to some nominal value).
-        conv_pre: :class:`tuple` or None
-            Optional preprocessing data to accelerate template convolution with vdisp
-            (may be present only if vdisp is not None).
         dust_emission : :class:`bool`
             Model impact of infrared dust emission spectrum. Energy-balance is used
             to compute the normalization of this spectrum.
@@ -708,34 +897,12 @@ class ContinuumTools(object):
             Full-wavelength, native-resolution, observed-frame model spectrum.
 
         """
-        if conv_pre is None or vdisp > Templates.MAX_PRE_VDISP:
-            # Compute the weighted sum of the templates.
-            contmodel = templatecoeff.dot(templateflux)
+        # Compute the weighted sum of the templates.
+        contmodel = templatecoeff.dot(templateflux)
 
-            # Optionally convolve to the desired velocity dispersion.
-            if vdisp is not None:
-                contmodel = self.templates.convolve_vdisp(contmodel, vdisp)
-        else:
-            # if conv_pre is present, it contains flux values for non-convolved
-            # regions of template fluxes, plus FTs of tempaltes for convolved
-            # region.  Both must be combined using template coefficients.
-            flux_lohi, ft_flux_mid, fft_len = conv_pre
-
-            # Compute the weighted sum of the templates.
-            cont_lohi   = templatecoeff.dot(flux_lohi)
-            ft_cont_mid = templatecoeff.dot(ft_flux_mid)
-
-            # Convolve to the desired velocity dispersion. Use the vdisp
-            # convolution that takes precomputed FT of flux for convolved
-            # region.
-            flux_len = templateflux.shape[1]
-            contmodel = self.templates.convolve_vdisp_from_pre(
-                cont_lohi, ft_cont_mid, flux_len, fft_len, vdisp)
-
-            # sanity check for debugging
-            #contmodel0 = templateflux.dot(templatecoeff)
-            #contmodel0 = self.templates.convolve_vdisp(contmodel0, vdisp)
-            #print("DIFF ", np.max(np.abs(contmodel - contmodel0)))
+        # Optionally convolve to the desired velocity dispersion.
+        if vdisp is not None:
+            contmodel = self.templates.convolve_vdisp(contmodel, vdisp)
 
         # [3] - Apply dust attenuation; ToDo: allow age-dependent
         # attenuation. Also compute the bolometric luminosity before and after
@@ -896,71 +1063,16 @@ class ContinuumTools(object):
         return Photometry.get_photflam(maggies, effwave)
 
 
-    def _stellar_objective(self, params, templateflux, dust_emission,
-                           fit_vdisp, conv_pre, objflam, objflamistd,
-                           specflux, specistd, synthphot, synthspec):
-        """Objective function for fitting a stellar continuum.
-
-        """
-        assert (synthphot or synthspec), "request for empty residuals!"
-
-        if fit_vdisp:
-            tauv, vdisp = params[:2]
-            templatecoeff = params[2:]
-        else:
-            tauv = params[0]
-            vdisp = None
-            templatecoeff = params[1:]
-
-        fullmodel = self.build_stellar_continuum(
-            templateflux, templatecoeff, tauv=tauv,
-            vdisp=vdisp, conv_pre=conv_pre,
-            dust_emission=dust_emission)
-
-        # save the full model each time we compute the objective;
-        # after optimization, the final full model will be
-        # saved here. (And yes, it works even if we are using
-        # finite-differencing; the last computation of the
-        # objective occurs after the last computation of the
-        # Jacobian in least_squares().)
-        self.optimizer_saved_contmodel = fullmodel
-
-        # Compute residuals versus provided spectroscopy
-        # and/or photometry. Allocate a residual array
-        # big enough to hold whatever we compute.
-        spec_reslen = len(specflux) if synthspec else 0
-        phot_reslen = len(objflam)  if synthphot else 0
-        resid = np.empty(spec_reslen + phot_reslen)
-        resid_split = spec_reslen
-
-        if synthspec:
-            modelflux = self.continuum_to_spectroscopy(fullmodel)
-            spec_resid = resid[:resid_split]
-            np.subtract(modelflux, specflux, spec_resid)
-            spec_resid *= specistd
-
-        if synthphot:
-            modelflam = self.continuum_to_photometry(fullmodel)
-            phot_resid = resid[resid_split:]
-            np.subtract(modelflam, objflam, phot_resid)
-            phot_resid *= objflamistd
-
-        return resid
-
-
     def _fit_stellar_continuum_varpro(self, templateflux, tauv_bounds,
                                       dust_emission, synthphot, synthspec,
                                       objflam, objflamistd, specflux, specistd):
         """Fit stellar continuum via variable projection (VARPRO).
 
-        Handles all ``fit_vdisp=False`` cases (photometry-only,
-        spectroscopy-only, or combined).  For fixed ``tauv``, the full model
+        Handles photometry-only, spectroscopy-only, or combined fits.  For fixed ``tauv``, the full model
         (including energy-balance dust emission) is linear in the template
         coefficients, so the inner problem reduces to non-negative least
         squares.  The outer problem is a scalar bounded minimization over
-        ``tauv`` solved with Brent's method (~10-15 function evaluations),
-        replacing the TRF optimizer that otherwise finite-differences over
-        all ``ntemplates + 1`` parameters.
+        ``tauv`` solved with Brent's method (~10-15 function evaluations).
 
         Spectroscopic and photometric residuals are stacked in that order,
         matching the ``split`` convention used by
@@ -1049,13 +1161,18 @@ class ContinuumTools(object):
                 return np.inf
             return np.sum((Psi @ coeff - b) ** 2)
 
-        import warnings
-        with warnings.catch_warnings():
-            warnings.filterwarnings('ignore', category=RuntimeWarning,
-                                    module='scipy.optimize')
-            result = minimize_scalar(objective, bounds=tauv_bounds, method='bounded',
-                                     options={'xatol': 1e-4})
-        tauv = result.x
+        if tauv_bounds[0] == tauv_bounds[1]:
+            # Fixed tauv: the problem is linear in the coefficients, so the
+            # single solve below is the full solution.
+            tauv = tauv_bounds[0]
+        else:
+            import warnings
+            with warnings.catch_warnings():
+                warnings.filterwarnings('ignore', category=RuntimeWarning,
+                                        module='scipy.optimize')
+                result = minimize_scalar(objective, bounds=tauv_bounds, method='bounded',
+                                         options={'xatol': 1e-4})
+            tauv = result.x
 
         # One explicit final solve at the optimum so that coeff, phi, and
         # the residuals are mutually consistent regardless of Brent's
@@ -1073,36 +1190,24 @@ class ContinuumTools(object):
         return tauv, self.templates.vdisp_nominal_kernel, coeff, resid
 
 
-    def fit_stellar_continuum(self, templateflux, fit_vdisp=False, conv_pre=None,
-                              vdisp_guess=None, tauv_guess=None, vdisp_bounds=None,
-                              tauv_bounds=None, coeff_guess=None, dust_emission=True,
+    def fit_stellar_continuum(self, templateflux, tauv_bounds=None, dust_emission=True,
                               objflam=None, objflamistd=None, specflux=None,
-                              specistd=None, synthphot=False, synthspec=False,
-                              ftol=1e-6, xtol=1e-10):
-        """Fit a stellar continuum using bounded non-linear least-squares.
+                              specistd=None, synthphot=False, synthspec=False):
+        """Fit a stellar continuum at fixed velocity dispersion.
+
+        We solve for the V-band optical depth, tau(V), and the non-negative
+        template coefficients using variable projection (see
+        :meth:`_fit_stellar_continuum_varpro`). To solve for the velocity
+        dispersion, see :class:`fastspecfit.vdisp.VdispSolver`.
 
         Parameters
         ----------
         templateflux : :class:`numpy.ndarray` [ntemplate, npix]
-            Grid of input (model) spectra.
-        fit_vdisp : :class:`bool`
-            If `True`, solve for the velocity dispersion;
-            if `False`, use a nominal dispersion.
-        conv_pre : :class:`tuple` of None
-            If not None, preprocessing data for convolving templateflux
-            with vdisp values.  (Occurs only if fit_vdisp is True.)
-        vdisp_guess : :class:`float`
-            Guess for scalar value of the velocity dispersion if fitting.
-        tauv_guess : :class:`float`
-            Guess scalar value of the dust optical depth.
-        coeff_guess : :class:`numpy.ndarray` [ntemplates]
-            Guess of the template coefficients.
-        vdisp_bounds : :class:`tuple`
-            Two-element list of minimum and maximum allowable values of the
-            velocity dispersion; only used if `fit_vdisp=True`.
+            Grid of input (model) spectra, already convolved to the desired
+            velocity dispersion.
         tauv_bounds : :class:`tuple`
             Two-element list of minimum and maximum allowable values of the
-            V-band optical depth, tau(V).
+            V-band optical depth, tau(V); equal values fix tau(V).
         dust_emission : :class:`bool`
             Model impact of infrared dust emission spectrum. Energy-balance is used
             to compute the normalization of this spectrum.
@@ -1113,121 +1218,43 @@ class ContinuumTools(object):
         specflux : :class:`numpy.ndarray` [nwave]
             Observed-frame spectrum in 10**-17 erg/s/cm2/A corresponding to
             `specwave` (used if fitting spectroscopy).
-        specfluxistd : :class:`numpy.ndarray` [nwave]
+        specistd : :class:`numpy.ndarray` [nwave]
             Sqrt of inverse variance of the observed-frame spectrum
             (used if fitting spectroscopy).
         synthphot: :class:`bool`
             True iff fitting objective includes object photometry.
         synthspec: :class:`bool`
             True iff fitting objective includes observed spectrum.
-        ftol : float, optional
-            Relative tolerance on the cost function for convergence.
-            Defaults to ``1e-6``; pass a looser value (e.g. ``1e-3``) when
-            only a relative chi2 ranking is needed (e.g. the vdisp scan).
-        xtol : float, optional
-            Relative tolerance on the parameter step for convergence.
-            Defaults to ``1e-10``; pass a looser value (e.g. ``1e-5``) when
-            only a relative chi2 ranking is needed.
 
         Returns
         -------
         tauv : :class:`float`
             Maximum-likelihood V-band optical depth.
         vdisp : :class:`float`
-            Maximum-likelihood velocity dispersion in km/s, or
-            nominal velocity if it was not fitted.
+            Nominal velocity dispersion kernel in km/s.
         templatecoeff : :class:`numpy.ndarray` [ntemplate]
             Column vector of maximum-likelihood template coefficients.
         resid: :class:`numpy.ndarray`
             Vector of residuals at final parameter values.
 
-        Notes
-        -----
-        This method supports several different fitting 'modes', depending on the
-        whether vdisp is fitted or left nominal, and whether the caller requests
-        fitting a model against spectroscopy, photometry, or both.
-
-        In all cases, we solve for dust attenuation via the tau(V) parameter and
-        we also include IGM attenuation.
-
         """
-        from scipy.optimize import least_squares
+        if not (synthphot or synthspec):
+            errmsg = 'Must fit photometry, spectroscopy, or both.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
 
-        if tauv_guess is None:
-            tauv_guess = self.tauv_guess
-        if vdisp_guess is None:
-            vdisp_guess = self.vdisp_guess
         if tauv_bounds is None:
             tauv_bounds = self.tauv_bounds
-        if vdisp_bounds is None:
-            vdisp_bounds = self.vdisp_bounds
 
-        if not fit_vdisp and (synthphot or synthspec):
-            return self._fit_stellar_continuum_varpro(
-                templateflux, tauv_bounds, dust_emission, synthphot, synthspec,
-                objflam, objflamistd, specflux, specistd)
-
-        ntemplates = templateflux.shape[0]
-
-        # Unpack the input data to infer the fitting "mode" and the objective
-        # function.
-        farg = {
-            'templateflux':  templateflux,
-            'dust_emission': dust_emission,
-            'fit_vdisp':     fit_vdisp,
-            'conv_pre':      conv_pre,
-            'objflam':       objflam,
-            'objflamistd':   objflamistd,
-            'specflux':      specflux,
-            'specistd':      specistd,
-            'synthphot':     synthphot,
-            'synthspec':     synthspec,
-        }
-
-        if coeff_guess is None:
-            coeff_guess = np.ones(ntemplates)
-        else:
-            if len(coeff_guess) != ntemplates:
-                errmsg = 'Mismatching dimensions between coeff_guess and ntemplates!'
-                log.critical(errmsg)
-                raise ValueError(errmsg)
-
-        coeff_bounds = (0., 1e6)
-
-        if fit_vdisp:
-            initial_guesses = np.array((tauv_guess, vdisp_guess))
-            bounds = [tauv_bounds, vdisp_bounds]
-        else:
-            initial_guesses = np.array((tauv_guess,))
-            bounds = [tauv_bounds]
-
-        initial_guesses = np.concatenate((initial_guesses, coeff_guess))
-        bounds = bounds + [coeff_bounds] * ntemplates
-        #xscale = np.hstack(([0.1, 50.], np.ones(ntemplates) * 1e-1))
-
-        # NB: `x_scale` has been set to `jac` here to help with the numerical
-        # convergence. There may be faster ways, of course...
-        fit_info = least_squares(self._stellar_objective, initial_guesses, kwargs=farg,
-                                 bounds=tuple(zip(*bounds)), method='trf',
-                                 tr_solver='exact', tr_options={'regularize': True},
-                                 x_scale='jac', max_nfev=5000, ftol=ftol, xtol=xtol)#, verbose=2)
-        bestparams = fit_info.x
-        resid      = fit_info.fun
-
-        if fit_vdisp:
-            tauv, vdisp = bestparams[:2]
-            templatecoeff = bestparams[2:]
-        else:
-            tauv = bestparams[0]
-            templatecoeff = bestparams[1:]
-            vdisp = self.templates.vdisp_nominal_kernel
-
-        return tauv, vdisp, templatecoeff, resid
+        return self._fit_stellar_continuum_varpro(
+            templateflux, tauv_bounds, dust_emission, synthphot, synthspec,
+            objflam, objflamistd, specflux, specistd)
 
 
     def stellar_continuum_chi2(self, resid, ncoeff, vdisp_fitted,
-                               split=0, ndof_spec=0, ndof_phot=0):
-        """Compute the reduced spectroscopic and/or photometric chi2.
+                               split=0, ndof_spec=0, ndof_phot=0,
+                               tauv_fitted=True):
+        """Compute the spectroscopic and/or photometric chi2.
 
         Parameters
         ----------
@@ -1241,54 +1268,37 @@ class ContinuumTools(object):
             Index separating spectroscopic and photometric residuals.
             Defaults to 0.
         ndof_spec : int, optional
-            Number of spectroscopic degrees of freedom. Defaults to 0.
+            Number of spectroscopic data points. Defaults to 0.
         ndof_phot : int, optional
-            Number of photometric degrees of freedom. Defaults to 0.
+            Number of photometric data points. Defaults to 0.
+        tauv_fitted : bool, optional
+            ``True`` if tau(V) was a free parameter. Defaults to ``True``.
 
         Returns
         -------
-        rchi2_spec : float
-            Reduced chi2 for the spectroscopy.
-        rchi2_phot : float
-            Reduced chi2 for the photometry.
-        rchi2_tot : float
-            Reduced chi2 for the combined fit.
+        :class:`dict`
+            Fit statistics, keyed by the names of the output columns:
+            ``CHI2_CONT`` (spectroscopy plus photometry), ``CHI2_PHOT``
+            (photometry), ``NDATA_CONT`` and ``NDATA_PHOT`` (number of data
+            points), and ``NFREE_CONT`` (number of free parameters).
 
         """
-        # tauv is always a free parameter
-        nfree = ncoeff + 1 + int(vdisp_fitted)
+        resid_spec, resid_phot = resid[:split], resid[split:]
+        chi2_spec = resid_spec.dot(resid_spec) if ndof_spec > 0 else 0.
+        chi2_phot = resid_phot.dot(resid_phot) if ndof_phot > 0 else 0.
 
-        def _get_rchi2(chi2, ndof, nfree):
-            """Guard against ndof=nfree."""
-            if ndof > nfree:
-                return chi2 / (ndof - nfree)
-            else:
-                return chi2 / ndof # ???
-
-        if ndof_spec > 0:
-            resid_spec = resid[:split]
-            chi2_spec = resid_spec.dot(resid_spec)
-            rchi2_spec = _get_rchi2(chi2_spec, ndof_spec, nfree)
-        else:
-            chi2_spec = 0.
-            rchi2_spec = 0.
-
-        if ndof_phot > 0:
-            resid_phot = resid[split:]
-            chi2_phot = resid_phot.dot(resid_phot)
-            rchi2_phot = _get_rchi2(chi2_phot, ndof_phot, nfree)
-        else:
-            chi2_phot = 0.
-            rchi2_phot = 0.
-
-        rchi2_tot = _get_rchi2(chi2_spec + chi2_phot, ndof_spec + ndof_phot, nfree)
-
-        return rchi2_spec, rchi2_phot, rchi2_tot
+        return {
+            'CHI2_CONT': chi2_spec + chi2_phot,
+            'CHI2_PHOT': chi2_phot,
+            'NDATA_CONT': ndof_spec + ndof_phot,
+            'NDATA_PHOT': ndof_phot,
+            'NFREE_CONT': ncoeff + int(tauv_fitted) + int(vdisp_fitted),
+        }
 
 
 def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
                             vdisp=None, fluxnorm=FLUXNORM, massnorm=MASSNORM,
-                            dust_emission=True):
+                            dust_emission=True, nebular=True):
 
     r"""Build a stellar continuum model from template coefficients.
 
@@ -1326,6 +1336,9 @@ def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
     dust_emission : bool, optional
         If ``True``, add the energy-balance infrared dust emission spectrum.
         Defaults to ``True``.
+    nebular : bool, optional
+        If ``True``, include the nebular emission lines of the templates, as
+        when fitting photometry but not spectra. Defaults to ``True``.
 
     Returns
     -------
@@ -1344,7 +1357,7 @@ def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
     zfactors *= fluxnorm * massnorm * (10. / (1e6 * dlum))**2 / (1. + redshift)
 
     # Compute the weighted sum of the templates.
-    contmodel = coeff.dot(templates.flux)
+    contmodel = coeff.dot(templates.flux if nebular else templates.flux_nolines)
 
     # Optionally convolve to the desired velocity dispersion.
     if vdisp is not None:
@@ -1451,7 +1464,7 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
     if ndof_phot == 0:
         log.info('All photometry is masked.')
         coeff = np.zeros(nage) # nage not nsed
-        rchi2_phot = 0.
+        fitstats = {}
         sedmodel = np.zeros(len(templates.wave))
         sedmodel_nolines = np.zeros(len(templates.wave))
         dn4000_model = 0.
@@ -1472,9 +1485,8 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
 
         def do_fit(objflam):
             tauv, _, coeff, resid = CTools.fit_stellar_continuum(
-                templates.flux_nomvdisp[agekeep, :], fit_vdisp=False,
-                objflam=objflam, objflamistd=objflamistd, synthphot=True,
-                synthspec=False)
+                templates.flux_nomvdisp[agekeep, :], objflam=objflam,
+                objflamistd=objflamistd, synthphot=True, synthspec=False)
 
             if np.all(coeff == 0.):
                 if not _warned_zero_coeff_fp[0]:
@@ -1499,14 +1511,14 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
         (tauv, coeff, sedmodel, sedmodel_nolines, dn4000_model, resid) = do_fit(objflam)
 
         if np.all(coeff == 0.):
-            rchi2_phot = 0.
+            fitstats = {}
         else:
-            _, rchi2_phot, _ = CTools.stellar_continuum_chi2(
+            fitstats = CTools.stellar_continuum_chi2(
                 resid, ncoeff=len(coeff), vdisp_fitted=False,
-                ndof_phot=ndof_phot)
+                ndof_phot=ndof_phot, tauv_fitted=not CTools.fixed_tauv)
 
         log.info(fsftime('fit_fastphot', time.time()-t0,
-                         context=f'nage={nage}, rchi2_phot={rchi2_phot:.1f}, ndof={ndof_phot:.0f}'))
+                         context=f'nage={nage}, chi2_phot={fitstats.get("CHI2_PHOT", 0.):.1f}, ndof={ndof_phot:.0f}'))
 
         # Monte Carlo to get tauv_ivar and coeff_monte.
         if nmonte > 0:
@@ -1521,9 +1533,14 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
             (tauv_monte, coeff_monte, sedmodel_monte, sedmodel_nolines_monte,
              dn4000_model_monte, _) = tuple(zip(*res))
 
-            with np.errstate(invalid='ignore'):
-                tauv_ivar = var2ivar(np.nanvar(tauv_monte))
-                dn4000_model_ivar = var2ivar(np.nanvar(dn4000_model_monte))
+            # Use the variance (not percentiles) for tauv because many
+            # realizations can be near, but not exactly at, the lower bound. A
+            # fixed tauv is not measured, so it has no uncertainty.
+            min_sigma = MIN_SIGMA['stellar']
+            tauv_ivar = 0. if CTools.fixed_tauv else monte_ivar(
+                tauv_monte, min_sigma=min_sigma['TAUV'], use_std=True)
+            dn4000_model_ivar = monte_ivar(
+                dn4000_model_monte, min_sigma=min_sigma['DN4000_MODEL'])
 
             msg = []
             for label, units, val, val_ivar in zip(
@@ -1541,7 +1558,7 @@ def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
             tauv_ivar = 0.
             dn4000_model_ivar = 0.
 
-    return (coeff, coeff_monte, rchi2_phot, tauv, tauv_monte, tauv_ivar, vdisp,
+    return (coeff, coeff_monte, fitstats, tauv, tauv_monte, tauv_ivar, vdisp,
             dn4000_model, dn4000_model_ivar, sedmodel, sedmodel_monte,
             sedmodel_nolines, sedmodel_nolines_monte)
 
@@ -1598,11 +1615,8 @@ def vdisp_by_chi2scan(CTools, templates, uniqueid, specflux, specwave,
         input_templateflux_nolines = templates.convolve_vdisp(
             templates.flux_nolines[agekeep, :], vdisp1)
         tauv1, _, coeff, resid1 = CTools.fit_stellar_continuum(
-            input_templateflux_nolines, fit_vdisp=False, conv_pre=None,
-            #tauv_bounds=(0., 2.),
-            specflux=specflux, specistd=specistd*fitmask,
-            dust_emission=False, synthspec=True,
-            ftol=1e-3, xtol=1e-5)
+            input_templateflux_nolines, specflux=specflux,
+            specistd=specistd*fitmask, dust_emission=False, synthspec=True)
         chi2grid[iv] = resid1.dot(resid1)
         tauvgrid[iv] = tauv1
 
@@ -1694,8 +1708,7 @@ def _continuum_nominal_vdisp(CTools, templates, specflux, specwave,
 
     """
     tauv, vdisp, coeff, resid = CTools.fit_stellar_continuum(
-        templates.flux_nolines_nomvdisp[agekeep, :], fit_vdisp=False,
-        conv_pre=None, specflux=specflux, specistd=specistd,
+        templates.flux_nolines_nomvdisp[agekeep, :], specflux=specflux, specistd=specistd,
         dust_emission=False, synthspec=True)
     contmodel = CTools.optimizer_saved_contmodel.copy() # copy needed??
 
@@ -1709,7 +1722,7 @@ def _continuum_nominal_vdisp(CTools, templates, specflux, specwave,
 
 def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFAULT,
                        rng=None, uniqueid=0, no_smooth_continuum=False,
-                       debug_plots=False):
+                       debug_plots=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
     """Jointly fit the stellar continuum to spectroscopy and broadband photometry.
 
     Parameters
@@ -1733,6 +1746,9 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         Defaults to ``False``.
     debug_plots : bool, optional
         If ``True``, write QA plots to the current directory.
+    smooth_knot_spacing : float, optional
+        Approximate knot spacing of the smooth-continuum spline in Angstroms.
+        Defaults to :data:`~fastspecfit.util.SMOOTH_KNOT_SPACING`.
 
     Returns
     -------
@@ -1741,7 +1757,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         See source for the full unpacking order.
 
     """
-    from fastspecfit.util import find_minima, minfit
+    from fastspecfit.vdisp import VdispSolver
 
     data = CTools.data
     phot = CTools.phot
@@ -1824,7 +1840,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             logmstar = np.log10(CTools.massnorm * masstot)
             a, b = templates.vdisp_sigma_relation
             vdisp_stars = 10.**(a + b * (logmstar - 11.))
-            vdisp_kernel = float(np.sqrt(max(0., vdisp_stars**2 - templates.SIGMA_C3K**2)))
+            vdisp_kernel = templates.vdisp_kernel(vdisp_stars)
             vdisp_kernel = float(np.clip(vdisp_kernel, *templates.vdisp_bounds))
             return vdisp_kernel, logmstar
         return templates.vdisp_nominal_kernel, None
@@ -1885,20 +1901,15 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         else:
             # ...otherwise fit for the maximum likelihood value.
 
-            def do_fit_vdisp(specflux):
-                tauv, vdisp, coeff, resid = CTools.fit_stellar_continuum(
-                    templates.flux_nolines[agekeep, :], fit_vdisp=True,
-                    conv_pre=input_conv_pre_nolines, specflux=specflux,
-                    specistd=specistd*fitmask, dust_emission=False, synthspec=True)
-                age = coeff.dot(templates.info['age']) / np.sum(coeff) / 1e9 # luminosity-weighted [Gyr]
-                return (tauv, vdisp, coeff, age, resid)
+            solver = VdispSolver(CTools, templates.flux_nolines[agekeep, :], specistd*fitmask)
 
-            input_conv_pre_nolines = templates.conv_pre_select(
-                templates.conv_pre_nolines, agekeep)
+            def get_age(coeff):
+                """Light-weighted age [Gyr]."""
+                agelum = templates.agelum[agekeep]
+                return coeff.dot(agelum * templates.info['age'][agekeep]) / coeff.dot(agelum) / 1e9
 
-            (tauv, vdisp, coeff, age, resid) = do_fit_vdisp(specflux)
-
-            contmodel = CTools.optimizer_saved_contmodel
+            tauv, vdisp, _ = solver.solve(specflux)
+            coeff, contmodel, _ = solver.model(specflux, tauv, vdisp)
 
             # Get the templates, coefficients, and model at the derived vdisp.
             input_templateflux = templates.convolve_vdisp(
@@ -1909,18 +1920,18 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             # Monte Carlo to get vdisp_ivar (and the diagnostic plot, if
             # requested).
             if specflux_monte is not None:
-                res = [do_fit_vdisp(sf) for sf in specflux_monte]
-                (tauv_monte, vdisp_monte, _, age_monte, _) = tuple(zip(*res))
+                (tauv_monte, vdisp_monte, coeff_monte) = tuple(zip(*map(solver.solve, specflux_monte)))
 
-                with np.errstate(invalid='ignore'):
-                    vdisp_ivar = var2ivar(np.nanvar(vdisp_monte))
+                vdisp_sigma = percentile_sigma(vdisp_monte)
+                vdisp_ivar = var2ivar(vdisp_sigma, sigma=True)
 
                 if debug_plots and vdisp_ivar > 0.:
                     from fastspecfit.qa import _corner_plot
 
+                    age = get_age(coeff)
+                    age_monte = [get_age(coeff1) for coeff1 in coeff_monte]
                     tauv_sigma = np.nanstd(tauv_monte)
                     age_sigma = np.nanstd(age_monte)
-                    vdisp_sigma = np.nanstd(vdisp_monte)
 
                     truths = [vdisp, tauv, age]
                     sigmas = [vdisp_sigma, tauv_sigma, age_sigma]
@@ -1983,8 +1994,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 
     def do_fit_full(objflam, specflux):
         tauv, _, coeff, resid = CTools.fit_stellar_continuum(
-            input_templateflux, fit_vdisp=False, conv_pre=None,
-            objflam=objflam, objflamistd=objflamistd,
+            input_templateflux, objflam=objflam, objflamistd=objflamistd,
             specflux=specflux*median_apercorr,
             specistd=specistd/median_apercorr,
             synthphot=True, synthspec=True)
@@ -2004,7 +2014,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
             sedmodel = CTools.optimizer_saved_contmodel
             sedmodel_nolines = CTools.build_stellar_continuum(
                 input_templateflux_nolines, coeff, tauv=tauv,
-                vdisp=None, conv_pre=None, dust_emission=False)
+                vdisp=None, dust_emission=False)
             desimodel_nolines = CTools.continuum_to_spectroscopy(sedmodel_nolines)
 
             # Get DN(4000).
@@ -2018,16 +2028,16 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         do_fit_full(objflam, specflux)
 
     if np.all(coeff == 0.):
-        rchi2_cont = 0.
-        rchi2_phot = 0.
+        fitstats = {}
     else:
-        _, rchi2_phot, rchi2_cont = CTools.stellar_continuum_chi2(
-        resid, ncoeff=nage, vdisp_fitted=False, split=len(specflux),
-        ndof_spec=ndof_cont, ndof_phot=ndof_phot)
+        fitstats = CTools.stellar_continuum_chi2(
+            resid, ncoeff=nage, vdisp_fitted=False, split=len(specflux),
+            ndof_spec=ndof_cont, ndof_phot=ndof_phot,
+            tauv_fitted=not CTools.fixed_tauv)
 
     log.debug(fsftime('fit_fastspec', time.time()-t0,
-                      context=f'nage={nage}, rchi2_cont={rchi2_cont:.1f}, ndof_cont={ndof_cont:.0f}, '
-                              f'rchi2_phot={rchi2_phot:.1f}, ndof_phot={ndof_phot:.0f}'))
+                      context=f'nage={nage}, chi2_cont={fitstats.get("CHI2_CONT", 0.):.1f}, ndof_cont={ndof_cont:.0f}, '
+                              f'chi2_phot={fitstats.get("CHI2_PHOT", 0.):.1f}, ndof_phot={ndof_phot:.0f}'))
 
     if specflux_monte is not None:
         res = [do_fit_full(*args) for args in zip(objflam_monte, specflux_monte)]
@@ -2037,9 +2047,12 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 
         continuummodel_monte = np.vstack(desimodel_nolines_monte)
 
-        with np.errstate(invalid='ignore'):
-            tauv_ivar = var2ivar(np.nanvar(tauv_monte))
-            dn4000_model_ivar = var2ivar(np.nanvar(dn4000_model_monte))
+        # use the variance for tauv; see continuum_fastphot
+        min_sigma = MIN_SIGMA['stellar']
+        tauv_ivar = 0. if CTools.fixed_tauv else monte_ivar(
+            tauv_monte, min_sigma=min_sigma['TAUV'], use_std=True)
+        dn4000_model_ivar = monte_ivar(
+            dn4000_model_monte, min_sigma=min_sigma['DN4000_MODEL'])
     else:
         coeff_monte = None
         tauv_monte = None
@@ -2058,40 +2071,84 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     # Get the smooth continuum.
     t0 = time.time()
 
-    smoothstats = np.zeros(len(data['camerapix']))
+    # Per-camera statistics of the smooth continuum; all zero for a camera
+    # without one.
+    ncam = len(data['camerapix'])
+    smoothstats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'rms': np.zeros(ncam),
+                   'knots': [np.array([])] * ncam, 'coeff': [np.array([])] * ncam}
 
     if np.all(coeff == 0.) or no_smooth_continuum:
         smoothcontinuum = np.zeros_like(specwave)
+        smoothcontinuum_monte = None
     else:
-        # Need to be careful we don't pass a large negative residual
-        # where there are gaps in the data.
-        residuals = specflux * median_apercorr - desimodel_nolines
-        I = ((specflux == 0.) & (specivar == 0.))
-        residuals[I] = 0.
+        gaps = ((specflux == 0.) & (specivar == 0.))
 
-        smoothcontinuum = CTools.smooth_continuum(
+        # Need to be careful we don't pass a large negative residual where
+        # there are gaps in the data.
+        residuals = specflux * median_apercorr - desimodel_nolines
+        residuals[gaps] = 0.
+
+        # Also fit the smooth continuum of each realization so that its
+        # uncertainty is propagated into the emission-line fitting.
+        if specflux_monte is not None:
+            residuals_monte = specflux_monte * median_apercorr - continuummodel_monte
+            residuals_monte[:, gaps] = 0.
+        else:
+            residuals_monte = None
+
+        out = CTools.smooth_continuum(
             specwave, residuals, specivar / median_apercorr**2,
             slinemask, uniqueid=data['uniqueid'],
-            camerapix=data['camerapix'], debug_plots=debug_plots)
+            camerapix=data['camerapix'], smooth_knot_spacing=smooth_knot_spacing,
+            flux_monte=residuals_monte, debug_plots=debug_plots, return_stats=True)
 
+        if residuals_monte is not None:
+            smoothcontinuum, smoothcontinuum_monte, stats = out
+            # mirror the nominal fit: no smooth continuum without a stellar
+            # continuum
+            for imonte in range(nmonte):
+                if not np.any(coeff_monte[imonte] != 0.):
+                    smoothcontinuum_monte[imonte, :] = 0.
+        else:
+            smoothcontinuum, stats = out
+            smoothcontinuum_monte = None
+        smoothstats['dchi2'][:] = stats['dchi2']
+        smoothstats['ndof'][:] = stats['ndof']
+        smoothstats['knots'] = stats['knots']
+        smoothstats['coeff'] = stats['coeff']
+
+        # RMS of the smooth continuum relative to the median stellar
+        # continuum, over all the pixels with data (including the pixels in
+        # the emission-line mask). Only measured if this camera has a smooth
+        # continuum and a positive stellar continuum.
         for icam, (ss, ee) in enumerate(data['camerapix']):
-            I = ((specflux[ss:ee] != 0.) & (specivar[ss:ee] != 0.) & (smoothcontinuum[ss:ee] != 0.))
-            if np.count_nonzero(I) > 3: # require three good pixels to compute the mean
-                smoothstats[icam] = median(smoothcontinuum[ss:ee][I] / specflux[ss:ee][I])
+            if smoothstats['ndof'][icam] == 0:
+                continue
+            I = specivar_nolinemask[ss:ee] > 0.
+            if np.count_nonzero(I) > 3:
+                norm = median(desimodel_nolines[ss:ee][I])
+                if np.isfinite(norm) and norm > 0.:
+                    with np.errstate(over='ignore', invalid='ignore'):
+                        rms = np.sqrt(np.mean(smoothcontinuum[ss:ee][I]**2)) / norm
+                    # a tiny stellar continuum must not overflow float32 [%]
+                    if 100. * rms < F32MAX:
+                        smoothstats['rms'][icam] = rms
 
     log.debug(fsftime('smooth_continuum', time.time()-t0))
 
-    return (coeff, coeff_monte, rchi2_cont, rchi2_phot, median_apercorr, apercorrs,
+    return (coeff, coeff_monte, fitstats, median_apercorr, apercorrs,
             tauv, tauv_monte, tauv_ivar, vdisp, vdisp_ivar, dn4000, dn4000_ivar,
             dn4000_model, dn4000_model_ivar, sedmodel, sedmodel_nolines,
             desimodel_nolines, smoothcontinuum, smoothstats, specflux_monte,
-            sedmodel_monte, sedmodel_nolines_monte, continuummodel_monte)
+            sedmodel_monte, sedmodel_nolines_monte, continuummodel_monte,
+            smoothcontinuum_monte)
 
 
 def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                       nmonte=NMONTE_DEFAULT, seed=1, constrain_age=False,
                       no_smooth_continuum=False, fitstack=False,
-                      fastphot=False, debug_plots=False, vdisp_nbin=6):
+                      fastphot=False, debug_plots=False, vdisp_nbin=6,
+                      tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
     """Fit the non-negative stellar continuum of a single spectrum.
 
     Parameters
@@ -2102,6 +2159,12 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
     vdisp_nbin : int, optional
         Number of grid points for the velocity dispersion chi2 scan.
         Defaults to 6.
+    tauv_bounds : tuple, optional
+        Lower and upper bounds on tau(V); equal bounds fix tau(V). Defaults
+        to :data:`~fastspecfit.templates.TAUV_BOUNDS`.
+    smooth_knot_spacing : float, optional
+        Approximate knot spacing of the smooth-continuum spline in Angstroms.
+        Defaults to :data:`~fastspecfit.util.SMOOTH_KNOT_SPACING`.
 
     Returns
     -------
@@ -2146,9 +2209,8 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
 
     # Instantiate the continuum tools class.
     CTools = ContinuumTools(data, templates, phot, igm, fastphot=fastphot,
-                            vdisp_guess=templates.vdisp_nominal_kernel,
                             vdisp_bounds=templates.vdisp_bounds,
-                            vdisp_nbin=vdisp_nbin,
+                            vdisp_nbin=vdisp_nbin, tauv_bounds=tauv_bounds,
                             fluxnorm=FLUXNORM, constrain_age=constrain_age)
 
     # Instantiate the random-number generator.
@@ -2159,20 +2221,21 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
 
     if fastphot:
         # Photometry-only fitting.
-        (coeff, coeff_monte, rchi2_phot, tauv, tauv_monte, tauv_ivar, vdisp, dn4000_model,
+        (coeff, coeff_monte, fitstats, tauv, tauv_monte, tauv_ivar, vdisp, dn4000_model,
          dn4000_model_ivar, sedmodel, sedmodel_monte, sedmodel_nolines, sedmodel_nolines_monte) = \
             continuum_fastphot(redshift, objflam, objflamivar, CTools,
                                uniqueid=data['uniqueid'], debug_plots=debug_plots,
                                nmonte=nmonte, rng=rng)
     else:
-        (coeff, coeff_monte, rchi2_cont, rchi2_phot, median_apercorr, apercorrs,
+        (coeff, coeff_monte, fitstats, median_apercorr, apercorrs,
          tauv, tauv_monte, tauv_ivar, vdisp, vdisp_ivar, dn4000, dn4000_ivar,
          dn4000_model, dn4000_model_ivar, sedmodel, sedmodel_nolines, continuummodel,
          smoothcontinuum, smoothstats, specflux_monte, sedmodel_monte,
-         sedmodel_nolines_monte, continuummodel_monte) = \
+         sedmodel_nolines_monte, continuummodel_monte, smoothcontinuum_monte) = \
              continuum_fastspec(redshift, objflam, objflamivar, CTools,
                                 nmonte=nmonte, rng=rng, uniqueid=data['uniqueid'],
-                                debug_plots=debug_plots, no_smooth_continuum=no_smooth_continuum)
+                                debug_plots=debug_plots, no_smooth_continuum=no_smooth_continuum,
+                                smooth_knot_spacing=smooth_knot_spacing)
 
         data['apercorr'] = median_apercorr # needed for the line-fitting
 
@@ -2180,27 +2243,38 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         for icam, cam in enumerate(np.atleast_1d(data['cameras'])):
             fastfit[f'SNR_{cam.upper()}'] = data['snr'][icam]
 
-        msg = ['Smooth continuum correction:']
-        for cam, corr in zip(np.atleast_1d(data['cameras']), smoothstats):
-            fastfit[f'SMOOTHCORR_{cam.upper()}'] = corr * 100. # [%]
-            msg.append(f'{cam}={100.*corr:.3f}%')
+        # Cameras without data are not in data['cameras'], so their columns
+        # stay at zero.
+        msg = ['Smooth continuum (delta-chi2, ndof, rms):']
+        for icam, cam in enumerate(np.atleast_1d(data['cameras'])):
+            dchi2, ndof, rms = smoothstats['dchi2'][icam], smoothstats['ndof'][icam], smoothstats['rms'][icam]
+            fastfit[f'DELTA_SMOOTHCHI2_{cam.upper()}'] = dchi2
+            fastfit[f'DELTA_SMOOTHNDOF_{cam.upper()}'] = ndof
+            fastfit[f'SMOOTHRMS_{cam.upper()}'] = 100. * rms # [%]
+            # zero-padded; divide out the aperture correction, as for the
+            # smooth continuum itself (below)
+            knots, splcoeff = smoothstats['knots'][icam], smoothstats['coeff'][icam]
+            fastfit[f'SMOOTHKNOTS_{cam.upper()}'][:len(knots)] = knots
+            fastfit[f'SMOOTHCOEFF_{cam.upper()}'][:len(splcoeff)] = splcoeff / median_apercorr
+            msg.append(f'{cam}=({dchi2:.1f}, {ndof}, {100.*rms:.3f}%)')
         log.info(' '.join(msg))
 
     #result['Z'] = redshift
     specphot['SEED'] = seed
     specphot['COEFF'][CTools.agekeep] = coeff
-    specphot['RCHI2_PHOT'] = rchi2_phot
+    # zero if there is no fit; photometry-only modes do not have *CHI2_CONT
+    for col, val in fitstats.items():
+        if col in specphot.value.dtype.names:
+            specphot[col] = val
     vdisp_intrinsic = np.sqrt(vdisp**2 + templates.SIGMA_C3K**2)
     specphot['VDISP'] = vdisp_intrinsic
-    if 0. < dn4000_model_ivar < F32MAX:
-        specphot['DN4000_MODEL'] = dn4000_model
+    # Always write the best-fitting value; an inverse variance of zero means that
+    # it was not measured.
+    specphot['DN4000_MODEL'] = dn4000_model
+    if dn4000_model != 0. and dn4000_model_ivar < F32MAX:
         specphot['DN4000_MODEL_IVAR'] = dn4000_model_ivar
-    elif coeff_monte is None:
-        specphot['DN4000_MODEL'] = dn4000_model
 
     if not fastphot:
-        specphot['RCHI2_CONT'] = rchi2_cont
-
         # add the initial line-masking parameters to the output table
         fastfit['INIT_SIGMA_UV'] = data['linesigma_broad']
         fastfit['INIT_SIGMA_NARROW'] = data['linesigma_narrow']
@@ -2208,7 +2282,6 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         fastfit['INIT_VSHIFT_UV'] = data['linevshift_broad']
         fastfit['INIT_VSHIFT_NARROW'] = data['linevshift_narrow']
         fastfit['INIT_VSHIFT_BALMER'] = data['linevshift_balmer_broad']
-        fastfit['INIT_BALMER_BROAD'] = data['balmerbroad']
 
         fastfit['APERCORR'] = median_apercorr
         for iband, band in enumerate(phot.synth_bands):
@@ -2222,6 +2295,10 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         else:
             specphot['VDISP_IVAR'] = 0.
 
+    # no observed bandpass (zero is a valid index), e.g., if there is no fit
+    for band, shift in zip(phot.absmag_bands, phot.band_shift):
+        specphot[f'KCORR{int(10*shift):02d}_OBSBAND_{band.upper()}'] = -1
+
     # Compute K-corrections, rest-frame quantities, and physical properties.
     if not np.all(coeff == 0.):
 
@@ -2230,7 +2307,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                 redshift, data['dmodulus'], CTools.ztemplatewave,
                 sedmodel)
 
-            kcorr, absmag, ivarabsmag, synth_bestmaggies = phot.kcorr_and_absmag(
+            kcorr, absmag, ivarabsmag, synth_bestmaggies, obsband = phot.kcorr_and_absmag(
                 data['photometry']['nanomaggies'].value,
                 data['photometry']['nanomaggies_ivar'].value,
                 redshift, data['dmodulus'], data['photsys'],
@@ -2242,15 +2319,16 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                 debug_plots=debug_plots)
 
             return (synth_absmag, synth_maggies_rest, kcorr, absmag,
-                    ivarabsmag, synth_bestmaggies, lums, cfluxes)
+                    ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes)
 
-        (synth_absmag, synth_maggies_rest, kcorr, absmag, ivarabsmag, synth_bestmaggies, lums, cfluxes) = \
+        (synth_absmag, synth_maggies_rest, kcorr, absmag, ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes) = \
             do_kcorr(sedmodel, sedmodel_nolines, debug_plots=debug_plots)
 
         for iband, (band, shift) in enumerate(zip(phot.absmag_bands, phot.band_shift)):
             band = band.upper()
             shift = int(10*shift)
             specphot[f'KCORR{shift:02d}_{band}'] = kcorr[iband] # * u.mag
+            specphot[f'KCORR{shift:02d}_OBSBAND_{band}'] = obsband[iband]
             specphot[f'ABSMAG{shift:02d}_{band}'] = absmag[iband] # * u.mag
             specphot[f'ABSMAG{shift:02d}_SYNTH_{band}'] = synth_absmag[iband] # * u.mag
             specphot[f'ABSMAG{shift:02d}_IVAR_{band}'] = ivarabsmag[iband] # / (u.mag**2)
@@ -2266,41 +2344,36 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         for ikey, key in enumerate(cfluxeskeys):
             specphot[key] = cfluxes[ikey]
 
-        # Get the variance via Monte Carlo.
+        # Get the inverse variances via Monte Carlo.
         if sedmodel_monte is not None:
             res = [do_kcorr(sm, snm, False) for sm, snm in zip(sedmodel_monte, sedmodel_nolines_monte)]
-            (synth_absmag_monte, _, _, _, _, _, lums_monte, cfluxes_monte) = tuple(zip(*res))
+            (synth_absmag_monte, _, _, _, _, _, _, lums_monte, cfluxes_monte) = tuple(zip(*res))
 
-            with np.errstate(invalid='ignore'):
-                synth_absmag_var = np.var(synth_absmag_monte, axis=0)
-            for band, shift, var in zip(phot.absmag_bands, phot.band_shift, synth_absmag_var):
-                if var > TINY:
+            for band, shift, ivar in zip(phot.absmag_bands, phot.band_shift, monte_ivar(synth_absmag_monte)):
+                if 0. < ivar < F32MAX:
                     band = band.upper()
                     shift = int(10*shift)
-                    specphot[f'ABSMAG{shift:02d}_SYNTH_IVAR_{band}'] = 1. / var
+                    specphot[f'ABSMAG{shift:02d}_SYNTH_IVAR_{band}'] = ivar
 
-            with np.errstate(invalid='ignore'):
-                lums_var = np.var(lums_monte, axis=0)
-            for lumkey, var in zip(lumskeys, lums_var):
-                if var > TINY:
-                    specphot[f'{lumkey}_IVAR'] = 1. / var
+            for lumkey, ivar in zip(lumskeys, monte_ivar(lums_monte)):
+                if 0. < ivar < F32MAX:
+                    specphot[f'{lumkey}_IVAR'] = ivar
 
-            with np.errstate(invalid='ignore'):
-                cfluxes_var = np.var(cfluxes_monte, axis=0)
-            for cfluxkey, var in zip(cfluxeskeys, cfluxes_var):
-                if var > TINY:
-                    specphot[f'{cfluxkey}_IVAR'] = 1. / var
+            for cfluxkey, ivar in zip(cfluxeskeys, monte_ivar(cfluxes_monte)):
+                if 0. < ivar < F32MAX:
+                    specphot[f'{cfluxkey}_IVAR'] = ivar
 
         # get the SPS properties
         def _get_sps_properties(coeff):
             tinfo = templates.info[CTools.agekeep]
             mstars = tinfo['mstar'] # [current mass in stars, Msun]
+            agelum = templates.agelum[CTools.agekeep] # [flux density near 5500 A]
             masstot = coeff.dot(mstars)
             coefftot = np.sum(coeff)
             if masstot > 0. and coefftot > 0.:
                 logmstar = np.log10(CTools.massnorm * masstot)
                 zzsun = np.log10(coeff.dot(mstars * 10.**tinfo['zzsun']) / masstot) # mass-weighted
-                age = coeff.dot(tinfo['age']) / coefftot / 1e9           # luminosity-weighted [Gyr]
+                age = coeff.dot(agelum * tinfo['age']) / coeff.dot(agelum) / 1e9 # light-weighted at 5500 A [Gyr]
                 #age = coeff.dot(mstars * tinfo['age']) / masstot / 1e9  # mass-weighted [Gyr]
                 if 'dt' in tinfo.colnames:
                     sfr_dt = 100e6  # [yr]
@@ -2315,11 +2388,9 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             return age, zzsun, logmstar, sfr
 
         age, zzsun, logmstar, sfr = _get_sps_properties(coeff)
-        if 0. < tauv_ivar < F32MAX:
-            specphot['TAUV'] = tauv
+        specphot['TAUV'] = tauv
+        if tauv_ivar < F32MAX:
             specphot['TAUV_IVAR'] = tauv_ivar
-        elif coeff_monte is None:
-            specphot['TAUV'] = tauv
         specphot['AGE'] = age
         specphot['ZZSUN'] = zzsun
         specphot['LOGMSTAR'] = logmstar
@@ -2329,21 +2400,26 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             res = [_get_sps_properties(c) for c in coeff_monte]
             age_monte, zzsun_monte, logmstar_monte, sfr_monte = tuple(zip(*res))
 
-            for val_monte, col in zip([age_monte, zzsun_monte, logmstar_monte, sfr_monte],
-                                      ['AGE_IVAR', 'ZZSUN_IVAR', 'LOGMSTAR_IVAR', 'SFR_IVAR']):
-                with np.errstate(invalid='ignore'):
-                    val_ivar = var2ivar(np.nanvar(val_monte))
+            min_sigma = MIN_SIGMA['stellar']
+            for col, val_monte, min_sigma1 in (
+                    ('AGE', age_monte, min_sigma['AGE']),
+                    ('ZZSUN', zzsun_monte, 0.),
+                    ('LOGMSTAR', logmstar_monte, 0.),
+                    ('SFR', sfr_monte, min_sigma['SFR'] * 10.**logmstar)):
+                # Like tauv, the age and SFR can pile up near a lower limit.
+                val_ivar = monte_ivar(val_monte, min_sigma=min_sigma1,
+                                      use_std=col in ('AGE', 'SFR'))
                 if val_ivar < F32MAX:
-                    specphot[col] = val_ivar
+                    specphot[f'{col}_IVAR'] = val_ivar
 
             # optional debugging plot
             if debug_plots:
                 from fastspecfit.qa import _corner_plot
 
-                zzsun_sigma = np.nanstd(zzsun_monte)
+                zzsun_sigma = percentile_sigma(zzsun_monte)
                 tauv_sigma = np.nanstd(tauv_monte)
                 sfr_sigma = np.nanstd(sfr_monte)
-                logmstar_sigma = np.nanstd(logmstar_monte)
+                logmstar_sigma = percentile_sigma(logmstar_monte)
                 age_sigma = np.nanstd(age_monte)
 
                 truths = [zzsun, tauv, sfr, logmstar, age]
@@ -2388,12 +2464,15 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
     log.debug(fsftime('continuum_specfit', time.time()-tall))
 
     if fastphot:
-        return sedmodel, None, None, None
+        return sedmodel, None, None, None, None
     else:
         # divide out the aperture correction
         continuummodel /= median_apercorr
         smoothcontinuum /= median_apercorr
         if continuummodel_monte is not None:
             continuummodel_monte /= median_apercorr
+        if smoothcontinuum_monte is not None:
+            smoothcontinuum_monte /= median_apercorr
 
-        return continuummodel, smoothcontinuum, continuummodel_monte, specflux_monte
+        return (continuummodel, smoothcontinuum, continuummodel_monte,
+                smoothcontinuum_monte, specflux_monte)

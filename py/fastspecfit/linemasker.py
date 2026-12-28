@@ -115,7 +115,7 @@ class LineMasker(object):
         linemask = np.zeros_like(wave, bool) # True - affected by possible emission line
         linenames = linetable['name'].value
 
-        zlinewaves = linetable['restwave'].value * (1. + redshift + linevshifts / C_LIGHT)
+        zlinewaves = linetable['restwave'].value * (1. + redshift) * (1. + linevshifts / C_LIGHT)
         linesigmas[(linesigmas > 0.) * (linesigmas < minlinesigma)] = minlinesigma
         linesigmas_ang = linesigmas * zlinewaves / C_LIGHT # [km/s --> Angstrom]
 
@@ -195,7 +195,6 @@ class LineMasker(object):
                 else:
                     errmsg = f'Unable to measure the continuum pixels for line {linename}'
                     log.critical(errmsg)
-                    import pdb ; pdb.set_trace()
                     raise ValueError(errmsg)
 
         else:
@@ -318,7 +317,7 @@ class LineMasker(object):
                        initsigma_broad=None, initsigma_narrow=None,
                        initsigma_balmer_broad=None, initvshift_broad=None,
                        initvshift_narrow=None, initvshift_balmer_broad=None,
-                       niter=2, nsigma_mask=5., debug_plots=False,
+                       niter=2, nsigma_mask=5., refit=True, debug_plots=False,
                        return_patchfit=False):
         """Generate a mask which identifies pixels impacted by emission lines.
 
@@ -359,6 +358,14 @@ class LineMasker(object):
         nsigma_mask : :class:`float`, optional
             Half-width of the final line mask in units of the line sigma.
             Default is 5.
+        refit : :class:`bool`, optional
+            If ``False``, do not fit the lines in patches; instead, build the
+            mask from the input line-widths and velocity shifts, all six of
+            which are required. Use this option to reproduce the mask of a
+            previous fit from its final line-widths and velocity shifts. The
+            signal-to-noise ratio of each line is then measured from ``flux``
+            and not from the line-subtracted residuals, so marginally detected
+            weak lines can differ from the original mask. Default is ``True``.
         debug_plots : :class:`bool`, optional
             If ``True``, write per-patch and per-line diagnostic PNG files.
             Default is ``False``.
@@ -499,6 +506,8 @@ class LineMasker(object):
                         initial_linevshift_narrow=0.,
                         initial_linevshift_balmer_broad=0.,
                     )
+                    # keep the prior fixed when iterating
+                    prior_mean = initial_guesses.copy()
 
                 # fit!
                 linefit, contfit = EMFit.optimize(linemodel, initial_guesses,
@@ -506,7 +515,7 @@ class LineMasker(object):
                                                   flux, weights, redshift,
                                                   resolution_matrix, camerapix,
                                                   continuum_patches=continuum_patches,
-                                                  ftol=1e-3, xtol=1e-5)
+                                                  prior_mean=prior_mean)
 
                 # Update the initial guesses as well as linesigmas and
                 # linevshifts (for linepix_and_contpix, at the top of the
@@ -543,8 +552,8 @@ class LineMasker(object):
                     linesnrs[lineindx] = lineamps[lineindx] / noise
 
             # Derive the final linesigmas and linevshifts, and the maximum S/N
-            # of each type of line. If the line isn't well-measured, drop the
-            # S/N condition.
+            # of each type of line. If no lines are well-measured, adopt the
+            # initial values.
             strong = linesnrs > minsnr
             Ifree = linefit[EMFit.line_table['params'][:, ParamType.SIGMA]]['free']
             isBroad = EMFit.isBroad * Ifree * strong
@@ -552,19 +561,20 @@ class LineMasker(object):
             isBalmerBroad = EMFit.isBalmerBroad * Ifree * strong
 
             if np.any(isBroad):
-                linesigma_broad = np.atleast_1d(linesigmas[isBroad])[0] # all values should be the same
-                linevshift_broad = np.atleast_1d(linevshifts[isBroad])[0]
-                maxsnr_broad = np.max(linesnrs[isBroad])
+                # The broad lines have independent kinematics but share one
+                # mask, so adopt the width of the best-detected line, but not
+                # one smaller than the initial width: if the mask is too narrow
+                # for any of the lines, their wings are absorbed by the smooth
+                # continuum. For the same reason, do not shift the mask.
+                best = np.where(isBroad)[0][np.argmax(linesnrs[isBroad])]
+                linesigma_broad = max(linesigmas[best], initsigma_broad)
+                linevshift_broad = initvshift_broad
+                maxsnr_broad = linesnrs[best]
             else:
+                linesigma_broad = initsigma_broad
+                linevshift_broad = initvshift_broad
                 isBroad = EMFit.isBroad * Ifree
-                if np.any(isBroad):
-                    linesigma_broad = np.atleast_1d(linesigmas[isBroad])[0]
-                    linevshift_broad = np.atleast_1d(linevshifts[isBroad])[0]
-                    maxsnr_broad = np.max(linesnrs[isBroad])
-                else:
-                    linesigma_broad = initsigma_broad # 0.
-                    linevshift_broad = initvshift_broad
-                    maxsnr_broad = 0.
+                maxsnr_broad = np.max(linesnrs[isBroad]) if np.any(isBroad) else 0.
 
             if np.any(isNarrow):
                 # Use max across narrow groups: with separate forbidden/Balmer
@@ -573,15 +583,10 @@ class LineMasker(object):
                 linevshift_narrow = np.atleast_1d(linevshifts[isNarrow])[0]
                 maxsnr_narrow = np.max(linesnrs[isNarrow])
             else:
+                linesigma_narrow = initsigma_narrow
+                linevshift_narrow = initvshift_narrow
                 isNarrow = EMFit.isNarrow * Ifree
-                if np.any(isNarrow):
-                    linesigma_narrow = np.max(linesigmas[isNarrow])
-                    linevshift_narrow = np.atleast_1d(linevshifts[isNarrow])[0]
-                    maxsnr_narrow = np.max(linesnrs[isNarrow])
-                else:
-                    linesigma_narrow = initsigma_narrow
-                    linevshift_narrow = initvshift_narrow
-                    maxsnr_narrow = 0.
+                maxsnr_narrow = np.max(linesnrs[isNarrow]) if np.any(isNarrow) else 0.
 
             if np.any(isBalmerBroad):
                 linesigma_balmer_broad = np.atleast_1d(linesigmas[isBalmerBroad])[0]
@@ -720,6 +725,12 @@ class LineMasker(object):
 
 
         # main function begins here
+        if not refit and None in (initsigma_broad, initsigma_narrow, initsigma_balmer_broad,
+                                  initvshift_broad, initvshift_narrow, initvshift_balmer_broad):
+            errmsg = 'All the initial line-widths and velocity shifts are required when refit=False.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+
         if initsigma_broad is None:
             initsigma_broad = 3000.
         if initsigma_narrow is None:
@@ -768,53 +779,66 @@ class LineMasker(object):
             linewaves = linetable_inrange['restwave'][I] * (1. + redshift)
             pivotwave = 0.5 * (np.min(linewaves) + np.max(linewaves)) # midpoint
             continuum_patches['pivotwave'][ipatch] = pivotwave
-            # is there a broad Balmer line on this patch?
-            continuum_patches['balmerbroad'][ipatch] = np.any(EMFit.isBalmerBroad_noHelium_Strong[EMFit.line_in_range][I])
+            # is there a (strong) broad-model line on this patch?
+            continuum_patches['balmerbroad'][ipatch] = np.any(EMFit.isBroadModel_Strong[EMFit.line_in_range][I])
 
-        # Need to pass copies of continuum_patches and patchMap because they can
-        # get modified dynamically by fit_patches.
-        linefit_nobroad, contfit_nobroad, residuals_nobroad, linesigmas_nobroad, linevshifts_nobroad, maxsnrs_nobroad, patchfit_nobroad = \
-            fit_patches(continuum_patches.copy(), patchMap.copy(),
-                        linemodel_nobroad, testBalmerBroad=False,
-                        debug_plots=debug_plots, suffix='nobroad',
-                        modelname='narrow lines only',
-                        return_patchfit=return_patchfit)
-
-        # Only fit with broad Balmer lines if at least one patch contains a
-        # broad line.
-        B = contfit_nobroad['balmerbroad']
-        if np.any(B):
-            linefit_broad, contfit_broad, residuals_broad, linesigmas_broad, linevshifts_broad, maxsnrs_broad, patchfit_broad = \
+        if refit:
+            # Need to pass copies of continuum_patches and patchMap because they can
+            # get modified dynamically by fit_patches.
+            linefit_nobroad, contfit_nobroad, residuals_nobroad, linesigmas_nobroad, linevshifts_nobroad, maxsnrs_nobroad, patchfit_nobroad = \
                 fit_patches(continuum_patches.copy(), patchMap.copy(),
-                            linemodel_broad, testBalmerBroad=True,
-                            debug_plots=debug_plots, suffix='broad',
-                            modelname='narrow+broad lines',
+                            linemodel_nobroad, testBalmerBroad=False,
+                            debug_plots=debug_plots, suffix='nobroad',
+                            modelname='narrow lines only',
                             return_patchfit=return_patchfit)
 
-            # if a broad Balmer line is well-detected, take its linewidth
-            if maxsnrs_broad[2] > minsnr_balmer_broad:
-                log.debug(f'Adopting broad Balmer-line masking: S/N(broad Balmer) ' + \
-                          f'{maxsnrs_broad[2]:.1f} > {minsnr_balmer_broad:.1f}')
-                residuals = residuals_broad
-                finalsigma_broad, finalsigma_narrow, finalsigma_balmer_broad = linesigmas_broad
-                finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = linevshifts_broad
-                maxsnr_broad, maxsnr_narrow, maxsnr_balmer_broad = maxsnrs_broad
-                patchfit = patchfit_broad
+            # Only fit with broad Balmer lines if at least one patch contains a
+            # broad line.
+            B = contfit_nobroad['balmerbroad']
+            if np.any(B):
+                linefit_broad, contfit_broad, residuals_broad, linesigmas_broad, linevshifts_broad, maxsnrs_broad, patchfit_broad = \
+                    fit_patches(continuum_patches.copy(), patchMap.copy(),
+                                linemodel_broad, testBalmerBroad=True,
+                                debug_plots=debug_plots, suffix='broad',
+                                modelname='narrow+broad lines',
+                                return_patchfit=return_patchfit)
+
+                # if a broad Balmer line is well-detected, take its linewidth
+                if maxsnrs_broad[2] > minsnr_balmer_broad:
+                    log.debug(f'Adopting broad Balmer-line masking: S/N(broad Balmer) ' + \
+                              f'{maxsnrs_broad[2]:.1f} > {minsnr_balmer_broad:.1f}')
+                    residuals = residuals_broad
+                    finalsigma_broad, finalsigma_narrow, finalsigma_balmer_broad = linesigmas_broad
+                    finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = linevshifts_broad
+                    maxsnr_broad, maxsnr_narrow, maxsnr_balmer_broad = maxsnrs_broad
+                    patchfit = patchfit_broad
+                else:
+                    log.debug(f'Adopting narrow Balmer-line masking: S/N(broad Balmer) ' + \
+                              f'{maxsnrs_broad[2]:.1f} < {minsnr_balmer_broad:.1f}')
+                    residuals = residuals_nobroad
+                    finalsigma_broad, finalsigma_narrow, finalsigma_balmer_broad = linesigmas_nobroad
+                    finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = linevshifts_nobroad
+                    maxsnr_broad, maxsnr_narrow, maxsnr_balmer_broad = maxsnrs_nobroad
+                    patchfit = patchfit_nobroad
             else:
-                log.debug(f'Adopting narrow Balmer-line masking: S/N(broad Balmer) ' + \
-                          f'{maxsnrs_broad[2]:.1f} < {minsnr_balmer_broad:.1f}')
+                log.debug(f'Adopting narrow Balmer-line masking: no Balmer lines in wavelength range.')
                 residuals = residuals_nobroad
                 finalsigma_broad, finalsigma_narrow, finalsigma_balmer_broad = linesigmas_nobroad
                 finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = linevshifts_nobroad
                 maxsnr_broad, maxsnr_narrow, maxsnr_balmer_broad = maxsnrs_nobroad
                 patchfit = patchfit_nobroad
+
+            balmerbroad = np.any(contfit_nobroad['balmerbroad'])
         else:
-            log.debug(f'Adopting narrow Balmer-line masking: no Balmer lines in wavelength range.')
-            residuals = residuals_nobroad
-            finalsigma_broad, finalsigma_narrow, finalsigma_balmer_broad = linesigmas_nobroad
-            finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = linevshifts_nobroad
-            maxsnr_broad, maxsnr_narrow, maxsnr_balmer_broad = maxsnrs_nobroad
-            patchfit = patchfit_nobroad
+            # Adopt the input line-widths and velocity shifts, and measure the
+            # signal-to-noise ratio of each line from the flux.
+            residuals = flux
+            finalsigma_broad, finalsigma_narrow, finalsigma_balmer_broad = \
+                initsigma_broad, initsigma_narrow, initsigma_balmer_broad
+            finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = \
+                initvshift_broad, initvshift_narrow, initvshift_balmer_broad
+            balmerbroad = np.any(continuum_patches['balmerbroad'])
+            patchfit = None
 
         log.debug(f'Masking line-widths: broad {finalsigma_broad:.0f} km/s; narrow {finalsigma_narrow:.0f} km/s; ' + \
                   f'broad Balmer {finalsigma_balmer_broad:.0f} km/s.')
@@ -854,7 +878,7 @@ class LineMasker(object):
 
             linenames = list(pix['linepix'].keys())
             zlinewaves = EMFit.line_table[EMFit.line_in_range]['restwave'] * \
-                (1. + redshift + linevshifts[EMFit.line_in_range] / C_LIGHT)
+                (1. + redshift) * (1. + linevshifts[EMFit.line_in_range] / C_LIGHT)
             linesigmas_ang = linesigmas[EMFit.line_in_range] * zlinewaves / C_LIGHT
             nline = len(linenames)
 
@@ -974,7 +998,7 @@ class LineMasker(object):
             'linevshift_broad': finalvshift_broad,
             'linevshift_narrow': finalvshift_narrow,
             'linevshift_balmer_broad': finalvshift_balmer_broad, # updated value
-            'balmerbroad': np.any(contfit_nobroad['balmerbroad']), # True = one or more broad Balmer line in range
+            'balmerbroad': balmerbroad, # True = one or more broad Balmer line in range
             'coadd_linepix': linepix,
         }
 

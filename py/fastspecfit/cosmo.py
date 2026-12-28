@@ -335,6 +335,12 @@ class FlatLambdaCDM(object):
             return np.array(age)
 
 
+# name of the default cosmology (TabulatedDESI) in the output header
+DEFAULT_COSMOLOGY = 'DESI'
+
+# default matter density parameter of the flatLCDM model
+DEFAULT_OMEGA_M = 0.3
+
 # names of alternate (non-default) cosmology models selectable from the
 # command line; extend alongside build_cosmology() when adding a new model
 COSMOLOGY_MODELS = ('flatLCDM',)

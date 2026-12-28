@@ -29,30 +29,29 @@ Then, load the package on top of the standard DESI software stack::
 To load specific tagged versions, replace ``main`` with the desired
 release, for example::
 
-  source /dvs_ro/cfs/cdirs/desi/software/desi_environment.sh 26.3
-  module load fastspecfit/3.4.3
+  source /dvs_ro/cfs/cdirs/desi/software/desi_environment.sh 26.12
+  module load fastspecfit/4.0.0
 
 Development Checkout
 ~~~~~~~~~~~~~~~~~~~~
 
 To work with a local git clone of ``FastSpecFit`` at NERSC, first load the
-DESI software stack as above (without loading the ``fastspecfit`` module), then
-run the following **once** after cloning or after each ``git pull``::
+DESI software stack and the ``fastspecfit`` module as above. The module sets the
+paths to the templates and photometry. Then, put your clone ahead of the
+installed version::
 
-  pip install --no-deps -e /path/to/fastspecfit
-
-This registers the CLI entry points (``fastspec``, ``fastphot``, etc.) in the
-active conda environment and generates the ``_version.py`` file that records the
-correct package version in output file headers. The ``--no-deps`` flag skips
-reinstalling dependencies already provided by the DESI software stack.
-
-Alternatively, in some cases it may be necessary to bypass the *pip
-install* step and manually add ``FastSpecFit`` to your ``PYTHONPATH``
-and ``PATH`` via::
-
-  export PYTHONPATH=/path/to/fastspecfit/py:${PYTHONPATH}
   export PATH=/path/to/fastspecfit/bin:${PATH}
+  export PYTHONPATH=/path/to/fastspecfit/py:${PYTHONPATH}
 
+Finally, generate the ``_version.py`` file, which records the package version in
+the headers of the output files. Repeat this step after each ``git pull``::
+
+  cd /path/to/fastspecfit
+  python -m setuptools_scm --force-write-version-files
+
+We do not recommend ``pip install -e`` at NERSC. The DESI software stack is
+read-only, so *pip* installs into ``${HOME}/.local`` instead, which can affect
+your other Python environments.
 
 JupyterHub
 ~~~~~~~~~~
@@ -73,6 +72,12 @@ Or, to use the latest tagged release, do::
 
 Then select the *FastSpecFit Main* or *FastSpecFit Latest* kernel from the
 JupyterHub launcher.
+
+To use a specific tagged version or a local git clone instead, copy one of these
+files to a new directory (e.g., ``fastspecfit-dev``), change ``display_name``,
+and replace ``main`` or ``latest`` with the version (e.g., ``4.0.0``) or the full
+path to the clone. Only versions which are installed in the current DESI
+software stack are available; use ``module avail fastspecfit`` to list them.
 
 .. _laptop installation:
 

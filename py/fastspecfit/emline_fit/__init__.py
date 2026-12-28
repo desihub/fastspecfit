@@ -5,4 +5,6 @@ from .interface import (
     find_peak_amplitudes_and_fluxes as EMLine_find_peak_amplitudes_and_fluxes,
 )
 
+from .solver import VarProSolver as EMLine_Solver
+
 from .params_mapping import ParamsMapping as EMLine_ParamsMapping

@@ -194,6 +194,45 @@ class Resolution(object):
         return self.rows
 
 
+    def gaps(self):
+        """Identify the pixels with no resolution data, i.e., where every element
+        of the corresponding row of R is zero (typically because the pixel is
+        masked; see https://github.com/desihub/desispec/issues/1389).
+
+        Returns
+        -------
+        gaps : :class:`numpy.ndarray` of bool, shape (dim,)
+            ``True`` for pixels with no resolution data.
+
+        """
+        rowsum = np.empty(self.shape[0], dtype=self.data0.dtype)
+        self._matvec(np.abs(self.data0), np.ones_like(rowsum), rowsum)
+        return rowsum == 0.
+
+
+    def interpolate_gaps(self):
+        """Linearly interpolate the rows of R over any pixels with no resolution data.
+
+        Use for rendering models, not for fitting.
+
+        Returns
+        -------
+        res : :class:`Resolution`
+            New object, or ``self`` if there are no gaps to interpolate over.
+
+        """
+        gaps = self.gaps()
+        if not np.any(gaps) or np.all(gaps):
+            return self
+
+        rows = _mat_torows(self.data0)
+        bad, good = np.where(gaps)[0], np.where(~gaps)[0]
+        for row in rows:
+            row[bad] = np.interp(bad, good, row[good])
+
+        return Resolution(_mat_tocolumns(rows))
+
+
     def dot(self, v, out=None):
         """Multiply the raw resolution matrix R by vector ``v``.
 

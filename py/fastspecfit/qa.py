@@ -3,14 +3,16 @@ fastspecfit.qa
 ==============
 
 """
-import os, time
+import os, re, sys, time
 import numpy as np
 
 from fastspecfit.logger import log
-from fastspecfit.templates import Templates
+from fastspecfit.modes import get_mode
+from fastspecfit.options import add_model_options, add_version_option, infer_model_options
 from fastspecfit.singlecopy import sc_data
-from fastspecfit.util import MPPool
-from fastspecfit.cosmo import COSMOLOGY_MODELS, build_cosmology
+from fastspecfit.util import MPPool, SMOOTH_KNOT_SPACING
+from fastspecfit.cosmo import build_cosmology
+from fastspecfit.templates import VDISP_NOMINAL
 
 # Sticky per-process flag: once the Legacy Survey viewer is found
 # unreachable, stop retrying it for every subsequent object in this process
@@ -152,6 +154,8 @@ def format_niceline(line):
             return r'OI $\lambda1304$'
         case 'siliv_1396':
             return r'SiIV $\lambda1396$'
+        case 'siliv_oiv_1399':
+            return r'SiIV/OIV] $\lambda1399$'
         case 'civ_1549':
             return r'CIV $\lambda1549$'
         case 'heii_1640':
@@ -162,6 +166,8 @@ def format_niceline(line):
             return r'SiIII] $\lambda1892$'
         case 'ciii_1908':
             return r'CIII] $\lambda1908$'
+        case 'ciii_siliii_1908':
+            return r'CIII]/SiIII] $\lambda1908$'
         case 'mgii_2796':
             return r'MgII $\lambda2796$'
         case 'mgii_2803':
@@ -176,10 +182,10 @@ def format_niceline(line):
             return r'[OII] $\lambda3729$'
         case 'neiii_3869':
             return r'[NeIII] $\lambda3869$'
-        case 'h6':
-            return r'H$6$'
-        case 'h6_broad':
-            return r'H$6_{b}$'
+        case 'h8':
+            return r'H$8$'
+        case 'h8_broad':
+            return r'H$8_{b}$'
         case 'hepsilon':
             return r'H$\epsilon$'
         case 'hepsilon_broad':
@@ -333,18 +339,13 @@ def _compute_line_stats(EMFit, fastspec, data, redshift, snrcut=1.5):
     linetable = EMFit.line_table[EMFit.line_in_range]
 
     narrow_stats, broad_stats, uv_stats = [], [], []
-    for name, isbroad, isbalmer in linetable.iterrows('name', 'isbroad', 'isbalmer'):
+    for name, role in linetable.iterrows('name', 'role'):
         linesnr = fastspec[f'{name.upper()}_AMP'] * np.sqrt(fastspec[f'{name.upper()}_AMP_IVAR'])
-        linez = redshift + fastspec[f'{name.upper()}_VSHIFT'] / C_LIGHT
+        linez = (1. + redshift) * (1. + fastspec[f'{name.upper()}_VSHIFT'] / C_LIGHT) - 1.
         linesigma = fastspec[f'{name.upper()}_SIGMA']
         if linesnr > snrcut:
-            if isbroad:
-                if isbalmer:
-                    broad_stats.append((linesigma, linez))
-                else:
-                    uv_stats.append((linesigma, linez))
-            else:
-                narrow_stats.append((linesigma, linez))
+            stats = {'narrow': narrow_stats, 'broad': uv_stats, 'broad_balmer': broad_stats}[role]
+            stats.append((linesigma, linez))
 
     line_stats = Table()
     for groupname, stats in zip(['NARROW', 'BROAD', 'UV'],
@@ -402,11 +403,11 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
         UV line entries.
 
     """
-    from fastspecfit.util import C_LIGHT
+    from fastspecfit.util import C_LIGHT, reduced_chi2
 
     leg = {
         'z': '$z={:.7f}$'.format(redshift),
-        'rchi2_phot': r'$\chi^{2}_{\nu,\mathrm{phot}}=$'+r'${:.2f}$'.format(specphot['RCHI2_PHOT']),
+        'rchi2_phot': r'$\chi^{2}_{\nu,\mathrm{phot}}=$'+r'${:.2f}$'.format(reduced_chi2(specphot, 'PHOT')),
         'dn4000_model': r'$D_{n}(4000)_{\mathrm{model}}=$'+r'${:.3f}$'.format(specphot['DN4000_MODEL']),
     }
 
@@ -458,9 +459,9 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg['vdisp'] = r'$\sigma_{{star}}={:.0f}\pm{:.0f}$ km/s'.format(
                 specphot['VDISP'], 1./np.sqrt(specphot['VDISP_IVAR']))
         else:
-            leg['vdisp'] = r'$\sigma_{{star}}={:g}$ km/s'.format(specphot['VDISP'])
-        leg['rchi2'] = r'$\chi^{2}_{\nu,\mathrm{specphot}}$='+'{:.2f}'.format(specphot['RCHI2'])
-        leg['rchi2_cont'] = r'$\chi^{2}_{\nu,\mathrm{cont}}$='+'{:.2f}'.format(specphot['RCHI2_CONT'])
+            leg['vdisp'] = r'$\sigma_{{star}}={:.0f}$ km/s'.format(specphot['VDISP'])
+        leg['rchi2'] = r'$\chi^{2}_{\nu,\mathrm{specphot}}$='+'{:.2f}'.format(reduced_chi2(specphot))
+        leg['rchi2_cont'] = r'$\chi^{2}_{\nu,\mathrm{cont}}$='+'{:.2f}'.format(reduced_chi2(specphot, 'CONT'))
 
     if not fitstack:
         if redshift != metadata['Z_RR']:
@@ -476,15 +477,17 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg_uv['ewlya'] = r'EW(Ly$\alpha$)'+r'$={:.1f}$'.format(fastspec['LYALPHA_EW'])+r' $\AA$'
         if 'CIV_1549_AMP' in fastspec.colnames and fastspec['CIV_1549_AMP']*np.sqrt(fastspec['CIV_1549_AMP_IVAR']) > snrcut:
             leg_uv['ewciv'] = r'EW(CIV)'+r'$={:.1f}$'.format(fastspec['CIV_1549_EW'])+r' $\AA$'
-        if 'CIII_1908_AMP' in fastspec.colnames and fastspec['CIII_1908_AMP']*np.sqrt(fastspec['CIII_1908_AMP_IVAR']) > snrcut:
-            leg_uv['ewciii'] = r'EW(CIII])'+r'$={:.1f}$'.format(fastspec['CIII_1908_EW'])+r' $\AA$'
+        for line, label in (('CIII_SILIII_1908', 'CIII]/SiIII]'), ('CIII_1908', 'CIII]')):
+            if f'{line}_AMP' in fastspec.colnames and fastspec[f'{line}_AMP']*np.sqrt(fastspec[f'{line}_AMP_IVAR']) > snrcut:
+                leg_uv['ewciii'] = f'EW({label})'+r'$={:.1f}$'.format(fastspec[f'{line}_EW'])+r' $\AA$'
         if 'MGII_2796_AMP' in fastspec.colnames and (
                 fastspec['MGII_2796_AMP']*np.sqrt(fastspec['MGII_2796_AMP_IVAR']) > snrcut or
                 fastspec['MGII_2803_AMP']*np.sqrt(fastspec['MGII_2803_AMP_IVAR']) > snrcut):
             leg_uv['ewmgii'] = r'EW(MgII)'+r'$={:.1f}$'.format(fastspec['MGII_2796_EW']+fastspec['MGII_2803_EW'])+r' $\AA$'
-            leg_uv['mgii_doublet'] = r'MgII $\lambda2796/\lambda2803={:.3f}$'.format(fastspec['MGII_DOUBLET_RATIO'])
+            if fastspec['MGII_DOUBLET_RATIO_IVAR'] > 0: # zero if the ratio is fixed
+                leg_uv['mgii_doublet'] = r'MgII $\lambda2796/\lambda2803={:.3f}$'.format(fastspec['MGII_DOUBLET_RATIO'])
 
-        leg_broad['linerchi2'] = r'$\chi^{2}_{\nu,\mathrm{line}}=$'+r'${:.2f}$'.format(specphot['RCHI2_LINE'])
+        leg_broad['linerchi2'] = r'$\chi^{2}_{\nu,\mathrm{line}}=$'+r'${:.2f}$'.format(reduced_chi2(specphot, 'LINE'))
         leg_broad['deltachi2'] = r'$\Delta\chi^{2}_{\mathrm{nobroad}}=$'+r'${:.0f}$'.format(fastspec['DELTA_LINECHI2'])
         leg_broad['deltandof'] = r'$\Delta\nu_{\mathrm{nobroad}}=$'+r'${:.0f}$'.format(fastspec['DELTA_LINENDOF'])
 
@@ -534,13 +537,14 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg_narrow['sii_doublet'] = r'[SII] $\lambda6731/\lambda6716={:.3f}$'.format(fastspec['SII_DOUBLET_RATIO'])
 
         if line_stats is not None:
+            dvfactor = C_LIGHT / (1. + redshift) # rest-frame velocity [km/s]
             if line_stats['NARROW_Z'][0] != redshift:
                 if line_stats['NARROW_ZRMS'][0] > 0:
                     leg['dv_narrow'] = r'$\Delta v_{\mathrm{narrow}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['NARROW_Z'][0]-redshift), C_LIGHT*line_stats['NARROW_ZRMS'][0])
+                        dvfactor*(line_stats['NARROW_Z'][0]-redshift), dvfactor*line_stats['NARROW_ZRMS'][0])
                 else:
                     leg['dv_narrow'] = r'$\Delta v_{\mathrm{narrow}}=$'+r'${:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['NARROW_Z'][0]-redshift))
+                        dvfactor*(line_stats['NARROW_Z'][0]-redshift))
             if line_stats['NARROW_SIGMA'][0] != 0.0:
                 if line_stats['NARROW_SIGMARMS'][0] > 0:
                     leg['sigma_narrow'] = r'$\sigma_{\mathrm{narrow}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(
@@ -551,10 +555,10 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             if line_stats['UV_Z'][0] != redshift:
                 if line_stats['UV_ZRMS'][0] > 0:
                     leg_uv['dv_uv'] = r'$\Delta v_{\mathrm{UV}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['UV_Z'][0]-redshift), C_LIGHT*line_stats['UV_ZRMS'][0])
+                        dvfactor*(line_stats['UV_Z'][0]-redshift), dvfactor*line_stats['UV_ZRMS'][0])
                 else:
                     leg_uv['dv_uv'] = r'$\Delta v_{\mathrm{UV}}=$'+r'${:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['UV_Z'][0]-redshift))
+                        dvfactor*(line_stats['UV_Z'][0]-redshift))
             if line_stats['UV_SIGMA'][0] != 0.0:
                 if line_stats['UV_SIGMARMS'][0] > 0:
                     leg_uv['sigma_uv'] = r'$\sigma_{\mathrm{UV}}$'+r'$={:.0f}\pm{:.0f}$ km/s'.format(
@@ -565,10 +569,10 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             if line_stats['BROAD_Z'][0] != redshift:
                 if line_stats['BROAD_ZRMS'][0] > 0:
                     leg_broad['dv_broad'] = r'$\Delta v_{\mathrm{broad}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['BROAD_Z'][0]-redshift), C_LIGHT*line_stats['BROAD_ZRMS'][0])
+                        dvfactor*(line_stats['BROAD_Z'][0]-redshift), dvfactor*line_stats['BROAD_ZRMS'][0])
                 else:
                     leg_broad['dv_broad'] = r'$\Delta v_{\mathrm{broad}}=$'+r'${:.0f}$ km/s'.format(
-                        C_LIGHT*(line_stats['BROAD_Z'][0]-redshift))
+                        dvfactor*(line_stats['BROAD_Z'][0]-redshift))
             if line_stats['BROAD_SIGMA'][0] != 0.0:
                 if line_stats['BROAD_SIGMARMS'][0] > 0:
                     leg_broad['sigma_broad'] = r'$\sigma_{\mathrm{broad}}=$'+r'${:.0f}\pm{:.0f}$ km/s'.format(
@@ -640,8 +644,112 @@ def _build_sed_model(CTools, templates, specphot, metadata, phot,
     return sedwave[indx], sedmodel[indx], sedphot, phot_tbl
 
 
+def _smooth_continuum_legacy(wave, flux, ivar, linemask, camerapix,
+                              smooth_window=75, smooth_step=125,
+                              clip_sigma=2., nminpix=15, nmaskpix=9):
+    """Build the smooth continuum using the legacy sliding-window algorithm.
+
+    This is the algorithm used by ``fastspec`` before the fixed-knot spline
+    of :meth:`fastspecfit.continuum.ContinuumTools.smooth_continuum`. It is
+    only retained so that QA can be generated from older catalogs (i.e.,
+    catalogs without the ``SMKNOTS`` primary-header keyword).
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray`
+        Observed-frame wavelength array in Angstroms.
+    flux : :class:`numpy.ndarray`
+        Spectrum corresponding to ``wave``.
+    ivar : :class:`numpy.ndarray`
+        Inverse variance spectrum corresponding to ``flux``.
+    linemask : :class:`numpy.ndarray` of bool
+        Boolean mask where ``True`` marks pixels possibly affected by
+        emission lines.
+    camerapix : array-like
+        Per-camera start/end pixel index pairs.
+    smooth_window : :class:`int`, optional
+        Width of the sliding window in pixels. Defaults to 75.
+    smooth_step : :class:`int`, optional
+        Step size of the sliding window in pixels. Defaults to 125.
+    clip_sigma : :class:`float`, optional
+        Sigma threshold for iterative clipping. Defaults to 2.
+    nminpix : :class:`int`, optional
+        Minimum number of unmasked pixels required per window. Defaults to 15.
+    nmaskpix : :class:`int`, optional
+        Number of pixels to mask at each camera edge. Defaults to 9.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Smooth continuum spectrum.
+
+    """
+    from numpy.lib.stride_tricks import sliding_window_view
+    from scipy.interpolate import UnivariateSpline
+    from fastspecfit.util import sigmaclip, quantile
+
+    def _smooth_percamera(camwave, camflux, camivar, camlinemask):
+
+        if smooth_window > len(camwave):
+            return np.zeros_like(camflux)
+
+        # Mask nmaskpix (presumably noisy) pixels from the edge
+        # of each per-camera spectrum.
+        cammask = (camlinemask | (camivar <= 0.))
+        cammask[:nmaskpix] = True
+        cammask[-nmaskpix:] = True
+
+        wave_win = sliding_window_view(camwave, window_shape=smooth_window)
+        flux_win = sliding_window_view(camflux, window_shape=smooth_window)
+        nomask_win = sliding_window_view(np.logical_not(cammask), window_shape=smooth_window)
+
+        swave, sflux, sisig = [], [], []
+        for wwave, wflux, wnomask in zip(
+                wave_win[::smooth_step], flux_win[::smooth_step],
+                nomask_win[::smooth_step]):
+
+            # If there are fewer than nminpix good pixels after all
+            # masking, discard the window.
+            umflux = wflux[wnomask]
+            if len(umflux) < nminpix:
+                continue
+
+            cflux, _ = sigmaclip(umflux, low=clip_sigma, high=clip_sigma)
+            if len(cflux) < nminpix:
+                continue
+
+            mn, clo, chi = quantile(cflux, (0.5, 0.25, 0.75)) # robust stats
+            sig = (chi - clo) / 1.349 # robust sigma
+
+            # One more check for crummy spectral regions.
+            if mn == 0. or sig <= 0.:
+                continue
+
+            swave.append(np.mean(wwave[wnomask]))
+            sflux.append(mn)
+            sisig.append(1. / sig) # inverse sigma
+
+        # Note: ext=3 means constant extrapolation.
+        if len(swave) > 3:
+            spl_flux = UnivariateSpline(swave, sflux, w=sisig, ext=3, k=2)
+            smoothflux = spl_flux(camwave)
+        else:
+            smoothflux = np.zeros_like(camflux)
+
+        # very important!
+        smoothflux[(camflux == 0.) & (camivar == 0.)] = 0.
+
+        return smoothflux
+
+    smoothcontinuum = [_smooth_percamera(wave[ss:ee], flux[ss:ee], ivar[ss:ee], linemask[ss:ee])
+                       for ss, ee in camerapix]
+
+    return np.hstack(smoothcontinuum)
+
+
 def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
-                           fitstack, no_smooth_continuum, emline_snrmin, redshift):
+                           fitstack, no_smooth_continuum, emline_snrmin, redshift,
+                           smooth_knot_spacing=SMOOTH_KNOT_SPACING, smooth_legacy=None):
     """Reconstruct per-camera continuum and emission-line spectral models.
 
     Parameters
@@ -666,6 +774,13 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
         Minimum line S/N for the emission-line model.
     redshift : :class:`float`
         Object redshift.
+    smooth_knot_spacing : :class:`float`, optional
+        Approximate knot spacing of the smooth-continuum spline in Angstroms.
+    smooth_legacy : :class:`tuple` or None, optional
+        If not ``None``, the ``(window, step)`` in pixels of the legacy
+        sliding-window smooth-continuum algorithm, which is used in lieu of
+        the fixed-knot spline (for catalogs without the ``SMKNOTS``
+        primary-header keyword). Default is ``None``.
 
     Returns
     -------
@@ -680,7 +795,7 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
 
     contmodel = CTools.build_stellar_continuum(
         templates.flux_nolines, specphot['COEFF'],
-        vdisp=specphot['VDISP'], conv_pre=templates.conv_pre_nolines,
+        vdisp=templates.vdisp_kernel(specphot['VDISP']),
         tauv=specphot['TAUV'])
     _desicontinuum = CTools.continuum_to_spectroscopy(contmodel, interp=True)
     desicontinuum = [_desicontinuum[campix[0]:campix[1]] / apercorr
@@ -696,10 +811,17 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
 
     if np.all(specphot['COEFF'] == 0.) or no_smooth_continuum:
         fullsmoothcontinuum = np.zeros_like(fullwave)
+    elif smooth_legacy is not None:
+        smooth_window, smooth_step = smooth_legacy
+        fullsmoothcontinuum = _smooth_continuum_legacy(
+            fullwave, np.hstack(desiresiduals), np.hstack(data['ivar']),
+            np.hstack(data['linemask']), camerapix=data['camerapix'],
+            smooth_window=smooth_window, smooth_step=smooth_step)
     else:
         fullsmoothcontinuum = CTools.smooth_continuum(
             fullwave, np.hstack(desiresiduals), np.hstack(data['ivar']),
-            np.hstack(data['linemask']), camerapix=data['camerapix'])
+            np.hstack(data['linemask']), camerapix=data['camerapix'],
+            smooth_knot_spacing=smooth_knot_spacing)
 
     desismoothcontinuum = [fullsmoothcontinuum[campix[0]:campix[1]]
                            for campix in data['camerapix']]
@@ -721,7 +843,7 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
     }
 
 
-def _fetch_cutout(metadata, outdir, pngfile, layer, pixscale):
+def _fetch_cutout(metadata, outdir, pngfile, layer, pixscale, width_arcsec=30.):
     """Download and load a Legacy Survey viewer cutout image.
 
     Parameters
@@ -736,6 +858,8 @@ def _fetch_cutout(metadata, outdir, pngfile, layer, pixscale):
         Legacy Survey viewer layer (e.g. ``'ls-dr9'``).
     pixscale : :class:`float`
         Pixel scale in arcsec per pixel.
+    width_arcsec : :class:`float`, optional
+        Cutout width in arcsec. Default is 30.
 
     Returns
     -------
@@ -753,7 +877,7 @@ def _fetch_cutout(metadata, outdir, pngfile, layer, pixscale):
     from astropy.wcs import WCS
     import matplotlib.image as mpimg
 
-    width = int(30 / pixscale)
+    width = int(width_arcsec / pixscale)
     height = int(width / 1.3)
 
     hdr = fits.Header()
@@ -785,7 +909,8 @@ def _fetch_cutout(metadata, outdir, pngfile, layer, pixscale):
         time.sleep(random.uniform(0, 2))
 
         url = ('https://www.legacysurvey.org/viewer/jpeg-cutout?ra=' +
-               f'{metadata["RA"]}&dec={metadata["DEC"]}&width={width}&height={height}&layer={layer}')
+               f'{metadata["RA"]}&dec={metadata["DEC"]}&width={width}&height={height}'
+               f'&pixscale={pixscale}&layer={layer}')
         log.info(url)
 
         timeout = 15
@@ -823,7 +948,59 @@ def _fetch_cutout(metadata, outdir, pngfile, layer, pixscale):
     return img, wcs, width, height
 
 
-def _setup_figure(fastphot, fitstack, wcs):
+def _wrap_title(title, maxlen=24):
+    """Split the title of an emission-line panel into lines which fit."""
+    lines, length = [''], 0
+    labels = title.split('+')
+    for ilabel, label in enumerate(labels):
+        if ilabel < len(labels) - 1:
+            label += '+'
+        # count each symbol, e.g., \lambda, as one character
+        n = len(re.sub(r'\\[a-z]+', 'x', label).replace('$', ''))
+        if length > 0 and length + n > maxlen:
+            lines.append('')
+            length = 0
+        lines[-1] += label
+        length += n
+    return '\n'.join(lines)
+
+
+def _spread_labels(pos, minsep):
+    """Shift label positions, as little as possible, so they do not overlap.
+
+    Parameters
+    ----------
+    pos : array-like
+        Label positions.
+    minsep : :class:`float`
+        Minimum separation, in the units of ``pos``.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Shifted positions, in the order of ``pos``.
+
+    """
+    pos = np.asarray(pos, dtype=float)
+    order = np.argsort(pos, kind='stable')
+
+    # Merge overlapping labels into evenly spaced blocks, each centered on the
+    # mean position of its labels.
+    blocks = [] # [center, number of labels]
+    for x in pos[order]:
+        blocks.append([x, 1])
+        while len(blocks) > 1:
+            (x1, n1), (x2, n2) = blocks[-2:]
+            if x2 - x1 >= minsep * (n1 + n2) / 2:
+                break
+            blocks[-2:] = [[(n1 * x1 + n2 * x2) / (n1 + n2), n1 + n2]]
+
+    newpos = np.empty_like(pos)
+    newpos[order] = [x + (i - (n - 1) / 2) * minsep for x, n in blocks for i in range(n)]
+    return newpos
+
+
+def _setup_figure(fastphot, fitstack, wcs, nline=0):
     """Create the QA figure and gridspec layout.
 
     Parameters
@@ -835,6 +1012,8 @@ def _setup_figure(fastphot, fitstack, wcs):
     wcs : :class:`astropy.wcs.WCS` or None
         WCS projection for the cutout axes; ``None`` when ``fitstack`` is
         ``True``.
+    nline : :class:`int`, optional
+        Number of emission-line panels; rows are added if there are many.
 
     Returns
     -------
@@ -860,20 +1039,22 @@ def _setup_figure(fastphot, fitstack, wcs):
         specax = None
         nlinecols = 0
     elif fitstack:
-        fig = plt.figure(figsize=(24, 14))
-        gs = fig.add_gridspec(6, 9)
+        nlinecols = 4
+        nrows = max(6, int(np.ceil(nline / nlinecols)))
+        fig = plt.figure(figsize=(24, 14 * nrows / 6))
+        gs = fig.add_gridspec(nrows, 9)
         cutax = None
         sedax = None
         specax = fig.add_subplot(gs[0:4, 0:5])
-        nlinecols = 4
     else:
-        height_ratios = np.hstack(([1.0]*3, 0.25, [1.0]*6))
-        fig = plt.figure(figsize=(24, 18))
-        gs = fig.add_gridspec(10, 8, height_ratios=height_ratios)
+        nlinecols = 3
+        nrows = max(6, int(np.ceil(nline / nlinecols)))
+        height_ratios = np.hstack(([1.0]*3, 0.25, [1.0]*nrows))
+        fig = plt.figure(figsize=(24, 18 * (nrows + 3.25) / 9.25))
+        gs = fig.add_gridspec(nrows + 4, 8, height_ratios=height_ratios)
         cutax = fig.add_subplot(gs[0:3, 5:8], projection=wcs)
         sedax = fig.add_subplot(gs[0:3, 0:5])
         specax = fig.add_subplot(gs[4:8, 0:5])
-        nlinecols = 3
 
     return fig, gs, cutax, sedax, specax, nlinecols
 
@@ -883,8 +1064,11 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
                maxphotwave=35., emline_snrmin=0.0, nsmoothspec=1,
                init_sigma_uv=None, init_sigma_narrow=None, init_sigma_balmer=None,
                init_vshift_uv=None, init_vshift_narrow=None,
-               init_vshift_balmer=None, fastphot=False, fitstack=False,
-               inputz=False, no_smooth_continuum=False, outdir=None, outprefix=None):
+               init_vshift_balmer=None, refit_linemask=True, uncertainty_floor=0.01,
+               mode='fastspec', inputz=False, no_smooth_continuum=False,
+               smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+               smooth_legacy=None, outdir=None, outprefix=None,
+               cutout_width=30., cutout_layer=None, cutout_pixscale=None):
     """Generate a QA figure for a single object.
 
     Prepares the spectrum data and then calls :func:`qa_fastspec` to produce
@@ -914,48 +1098,94 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
         Minimum emission-line S/N for display. Default is 0.
     nsmoothspec : :class:`int`, optional
         Boxcar smoothing width for the displayed spectrum. Default is 1.
-    fastphot : :class:`bool`, optional
-        If ``True``, generate photometry-only QA. Default is ``False``.
-    fitstack : :class:`bool`, optional
-        If ``True``, process a stacked spectrum. Default is ``False``.
+    init_sigma_uv, init_sigma_narrow, init_sigma_balmer : :class:`float` or None, optional
+        Line-widths in km/s adopted by the emission-line mask of the original
+        fit; only used if ``refit_linemask=False``.
+    init_vshift_uv, init_vshift_narrow, init_vshift_balmer : :class:`float` or None, optional
+        Corresponding velocity shifts in km/s.
+    refit_linemask : :class:`bool`, optional
+        If ``True``, rebuild the emission-line mask exactly as in the original
+        fit, by refitting the lines from the default initial line-widths. If
+        ``False``, build the mask from the six ``init_*`` values without
+        refitting, which is faster but only approximately reproduces the
+        original mask. Default is ``True``.
+    uncertainty_floor : :class:`float`, optional
+        Minimum fractional uncertainty used in the original fit. Default is
+        0.01.
+    mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Default is ``'fastspec'``.
     inputz : :class:`bool`, optional
         If ``True``, use the input redshift. Default is ``False``.
     no_smooth_continuum : :class:`bool`, optional
         If ``True``, do not smooth the continuum model. Default is ``False``.
+    smooth_knot_spacing : :class:`float`, optional
+        Approximate knot spacing of the smooth-continuum spline in Angstroms.
+    smooth_legacy : :class:`tuple` or None, optional
+        If not ``None``, the ``(window, step)`` in pixels of the legacy
+        sliding-window smooth-continuum algorithm, which is used in lieu of
+        the fixed-knot spline (for catalogs without the ``SMKNOTS``
+        primary-header keyword). Default is ``None``.
     outdir : :class:`str` or None, optional
         Output directory for the PNG figure.
     outprefix : :class:`str` or None, optional
         Optional filename prefix.
+    cutout_width : :class:`float`, optional
+        Width of the image cutout in arcsec. Default is 30.
+    cutout_layer : :class:`str` or None, optional
+        Legacy Survey viewer layer; ``None`` uses the layer from the
+        photometric information file.
+    cutout_pixscale : :class:`float` or None, optional
+        Cutout pixel scale in arcsec per pixel; ``None`` uses the pixel scale
+        from the photometric information file.
 
     """
     from fastspecfit.io import one_spectrum, one_stacked_spectrum
 
-    if fitstack:
-        one_stacked_spectrum(data, metadata, synthphot=False)
+    mode = get_mode(mode)
+    fastphot = not mode.fit_spectra
+
+    if mode.stacked:
+        one_stacked_spectrum(data, metadata)
     else:
-        one_spectrum(data, metadata, fastphot=fastphot,
-                     init_sigma_uv=init_sigma_uv,
-                     init_sigma_narrow=init_sigma_narrow,
-                     init_sigma_balmer=init_sigma_balmer,
-                     init_vshift_uv=init_vshift_uv,
-                     init_vshift_narrow=init_vshift_narrow,
-                     init_vshift_balmer=init_vshift_balmer)
+        # To reproduce the emission-line mask (and, therefore, the smooth
+        # continuum) of the original fit, refit the lines from the default
+        # initial line-widths, just like fastspec; do not start from the
+        # final line-widths of the original fit, which leads to a different
+        # mask.
+        if refit_linemask:
+            one_spectrum(data, metadata, fastphot=fastphot,
+                         uncertainty_floor=uncertainty_floor)
+        else:
+            one_spectrum(data, metadata, fastphot=fastphot,
+                         uncertainty_floor=uncertainty_floor,
+                         refit_linemask=False,
+                         init_sigma_uv=init_sigma_uv,
+                         init_sigma_narrow=init_sigma_narrow,
+                         init_sigma_balmer=init_sigma_balmer,
+                         init_vshift_uv=init_vshift_uv,
+                         init_vshift_narrow=init_vshift_narrow,
+                         init_vshift_balmer=init_vshift_balmer)
 
     qa_fastspec(data, sc_data.templates, metadata, specphot,
                 fastfit, coadd_type=coadd_type,
                 spec_wavelims=(minspecwave, maxspecwave),
                 phot_wavelims=(minphotwave, maxphotwave),
                 no_smooth_continuum=no_smooth_continuum,
+                smooth_knot_spacing=smooth_knot_spacing,
+                smooth_legacy=smooth_legacy,
                 emline_snrmin=emline_snrmin, nsmoothspec=nsmoothspec,
-                fastphot=fastphot, fitstack=fitstack,
-                outprefix=outprefix, outdir=outdir, inputz=inputz)
+                mode=mode, outprefix=outprefix, outdir=outdir, inputz=inputz,
+                cutout_width=cutout_width, cutout_layer=cutout_layer,
+                cutout_pixscale=cutout_pixscale)
 
 
 def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 coadd_type='healpix', spec_wavelims=(3550, 9900),
-                phot_wavelims=(0.1, 35), fastphot=False, fitstack=False,
-                outprefix=None, no_smooth_continuum=False, emline_snrmin=0.0,
-                nsmoothspec=1, outdir=None, inputz=None):
+                phot_wavelims=(0.1, 35), mode='fastspec',
+                outprefix=None, no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+                smooth_legacy=None, emline_snrmin=0.0,
+                nsmoothspec=1, outdir=None, inputz=None, cutout_width=30.,
+                cutout_layer=None, cutout_pixscale=None):
     """Generate and write a QA figure for one fitted object.
 
     Produces a multi-panel PNG showing the observed spectrum, best-fit
@@ -983,14 +1213,19 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     phot_wavelims : tuple of float, optional
         ``(min, max)`` photometric wavelength range in microns. Default is
         ``(0.1, 35)``.
-    fastphot : :class:`bool`, optional
-        If ``True``, generate photometry-only QA. Default is ``False``.
-    fitstack : :class:`bool`, optional
-        If ``True``, this is a stacked spectrum. Default is ``False``.
+    mode : :class:`str` or :class:`~fastspecfit.modes.FitMode`, optional
+        Fitting mode. Default is ``'fastspec'``.
     outprefix : :class:`str` or None, optional
         Optional prefix for the output filename.
     no_smooth_continuum : :class:`bool`, optional
         If ``True``, do not smooth the continuum model. Default is ``False``.
+    smooth_knot_spacing : :class:`float`, optional
+        Approximate knot spacing of the smooth-continuum spline in Angstroms.
+    smooth_legacy : :class:`tuple` or None, optional
+        If not ``None``, the ``(window, step)`` in pixels of the legacy
+        sliding-window smooth-continuum algorithm, which is used in lieu of
+        the fixed-knot spline (for catalogs without the ``SMKNOTS``
+        primary-header keyword). Default is ``None``.
     emline_snrmin : :class:`float`, optional
         Minimum emission-line S/N ratio for display. Default is 0.
     nsmoothspec : :class:`int`, optional
@@ -1000,6 +1235,14 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         Output directory; defaults to the current directory.
     inputz : :class:`bool` or None, optional
         If ``True``, use the input redshift rather than the fitted one.
+    cutout_width : :class:`float`, optional
+        Width of the image cutout in arcsec. Default is 30.
+    cutout_layer : :class:`str` or None, optional
+        Legacy Survey viewer layer; ``None`` uses the layer from the
+        photometric information file.
+    cutout_pixscale : :class:`float` or None, optional
+        Cutout pixel scale in arcsec per pixel; ``None`` uses the pixel scale
+        from the photometric information file.
 
     """
     from scipy.ndimage import median_filter
@@ -1018,6 +1261,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
     import seaborn as sns
     sns.set(context='talk', style='ticks', font_scale=1.3)#, rc=rc)
+
+    mode = get_mode(mode)
+    fastphot, fitstack = not mode.fit_spectra, mode.stacked
 
     if fitstack:
         col2 = [colors.to_hex(col) for col in ['purple']]
@@ -1058,16 +1304,20 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         dlum = data['dluminosity']
 
     pngfile = get_qa_filename(metadata, coadd_type, outprefix=outprefix,
-                              outdir=outdir, fastphot=fastphot)
+                              outdir=outdir, mode=mode)
 
-    if hasattr(phot, 'viewer_layer'):
+    if cutout_layer is not None:
+        layer = cutout_layer
+    elif hasattr(phot, 'viewer_layer'):
         layer = phot.viewer_layer
     elif hasattr(phot, 'legacysurveydr'):
         layer = f'ls-{phot.legacysurveydr}'
     else:
         layer = 'ls-dr9'
 
-    if hasattr(phot, 'viewer_pixscale'):
+    if cutout_pixscale is not None:
+        pixscale = cutout_pixscale
+    elif hasattr(phot, 'viewer_pixscale'):
         pixscale = phot.viewer_pixscale
     else:
         pixscale = 0.262 # [arcsec/pixel]
@@ -1091,13 +1341,15 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     if not fastphot:
         specmodels = _build_spectral_models(
             CTools, EMFit, data, fastspec, specphot, templates, fitstack,
-            no_smooth_continuum, emline_snrmin, redshift)
+            no_smooth_continuum, emline_snrmin, redshift,
+            smooth_knot_spacing=smooth_knot_spacing,
+            smooth_legacy=smooth_legacy)
         fullwave = specmodels['fullwave']
         apercorr = specmodels['apercorr']
 
     if not fitstack:
         img, wcs, width, height = _fetch_cutout(
-            metadata, outdir, pngfile, layer, pixscale)
+            metadata, outdir, pngfile, layer, pixscale, width_arcsec=cutout_width)
     else:
         wcs = None
 
@@ -1112,7 +1364,8 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     bbox2 = dict(boxstyle='round', facecolor='lightgray', alpha=0.7)
 
     # Set up the figure
-    fig, gs, cutax, sedax, specax, nlinecols = _setup_figure(fastphot, fitstack, wcs)
+    fig, gs, cutax, sedax, specax, nlinecols = _setup_figure(
+        fastphot, fitstack, wcs, nline=0 if fastphot else len(set(linetable['plotgroup'])))
 
     # ---- Viewer cutout panel ----
     if not fitstack:
@@ -1388,7 +1641,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         minwaves, maxwaves, meanwaves, deltawaves, sigmas, linenames, _linenames = [], [], [], [], [], [], []
         for plotgroup in set(linetable['plotgroup']):
             I = np.where(plotgroup == linetable['plotgroup'])[0]
-            linename = linetable['nicename'][I[0]].replace('-', ' ')
+            linename = linetable['nicename'][I[0]].replace('-$', ' $')
             linenames.append(linename)
             _linenames.append(linetable['nicename'][I[0]])
             minwaves.append(np.min(linetable['restwave'][I]))
@@ -1403,18 +1656,17 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 if plotsig < 50:
                     plotsig = 50.
             else:
-                if np.any(linetable['isbroad'][I]):
-                    if np.any(linetable['isbalmer'][I]):
-                        plotsig = line_stats['BROAD_SIGMA']
+                if 'broad_balmer' in linetable['role'][I]:
+                    plotsig = line_stats['BROAD_SIGMA']
+                    if plotsig < 50:
+                        plotsig = line_stats['NARROW_SIGMA']
                         if plotsig < 50:
-                            plotsig = line_stats['NARROW_SIGMA']
-                            if plotsig < 50:
-                                plotsig = plotsig_default
-                                #plotsig = plotsig_default_broad
-                    else:
-                        plotsig = line_stats['UV_SIGMA']
-                        if plotsig < 50:
-                            plotsig = plotsig_default_broad
+                            plotsig = plotsig_default
+                            #plotsig = plotsig_default_broad
+                elif 'broad' in linetable['role'][I]:
+                    plotsig = line_stats['UV_SIGMA']
+                    if plotsig < 50:
+                        plotsig = plotsig_default_broad
                 else:
                     plotsig = line_stats['NARROW_SIGMA']
                     if plotsig < 50:
@@ -1434,24 +1686,23 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             _linenames = np.hstack(_linenames)[srt]
 
             # Add the linenames to the spectrum plot.
+            speclabels = []
             for meanwave, linename, _linename in zip(meanwaves*(1+redshift), linenames, _linenames):
                 #print(meanwave, ymax_spec)
                 if meanwave > spec_wavelims[0] and meanwave < spec_wavelims[1]:
                     if '1640' in linename or 'AlIII' in linename:
-                        # separate HeII 1640 from CIV 1549 and AlIII 1857 from SiIII] 1892 and CIII] 1908
-                        for oneline, thislinename in zip(linetable[linetable['nicename'] == _linename], _linename.split('+')):
-                            thislinename = thislinename.replace('-', ' ')
-                            if 'CIII]'  in thislinename:
-                                thislinename = thislinename+'\n'
-                            specax.text(oneline['restwave']*(1+redshift)/1e4, spec_ymax*0.97, thislinename,
-                                        ha='center', va='top', rotation=270, fontsize=12, alpha=0.5)
+                        # separate HeII 1640 from CIV 1549 and AlIII 1857 from CIII]/SiIII] 1908
+                        for oneline in linetable[linetable['nicename'] == _linename]:
+                            speclabels.append((oneline['restwave']*(1+redshift), oneline['label'].replace('-$', ' $')))
                     else:
-                        if '4363' in linename:
-                            thislinename = linename+'\n'
-                        else:
-                            thislinename = linename
-                        specax.text(meanwave/1e4, spec_ymax*0.97, thislinename, ha='center', va='top',
-                                    rotation=270, fontsize=12, alpha=0.5)
+                        speclabels.append((meanwave, linename))
+
+            if speclabels:
+                labelwaves, labels = zip(*speclabels)
+                minsep = 0.014 * (spec_wavelims[1] - spec_wavelims[0]) # roughly the height of the text
+                for labelwave, label in zip(_spread_labels(labelwaves, minsep), labels):
+                    specax.text(labelwave/1e4, spec_ymax*0.97, label.replace('--', '\u2013'), ha='center',
+                                va='top', rotation=270, fontsize=12, alpha=0.5)
 
             removelabels = np.ones(nline, bool)
             line_ymin, line_ymax = np.zeros(nline)+1e6, np.zeros(nline)-1e6
@@ -1481,6 +1732,13 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
                 wmin = (minwave - deltawave) * (1+redshift) - 5 * sig * minwave * (1.+redshift) / C_LIGHT
                 wmax = (maxwave + deltawave) * (1+redshift) + 5 * sig * maxwave * (1.+redshift) / C_LIGHT
+
+                # Set the flux range using the pixels near these lines, not
+                # those of a stronger line at the edge of the panel.
+                ywmin = minwave * (1+redshift) * (1. - 3 * sig / C_LIGHT)
+                ywmax = maxwave * (1+redshift) * (1. + 3 * sig / C_LIGHT)
+
+                title = _wrap_title(linename.replace('--', '\u2013'), maxlen=20 if fitstack else 24) # narrower panels
 
                 # iterate over cameras
                 for icam in range(len(data['cameras'])): # iterate over cameras
@@ -1525,6 +1783,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         #xx.axhline(y=0, color='gray', ls='--')
 
                         # get the robust range
+                        yindx = indx[(emlinewave[indx] > ywmin) * (emlinewave[indx] < ywmax)]
+                        if len(yindx) > 1:
+                            indx = yindx
                         sigflux = np.std(emlineflux[indx])
                         filtflux = median_filter(emlineflux[indx], 3, mode='nearest')
 
@@ -1537,7 +1798,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         if np.max(filtflux) > _line_ymax:
                             _line_ymax = np.max(filtflux)
                         if np.min(emlinemodel[indx]) < _line_ymin:
-                            _line_ymin = 0.8 * np.min(emlinemodel[indx])
+                            _line_ymin = 1.4 * np.min(emlinemodel[indx])
                         if _line_ymax > line_ymax[iax]:
                             line_ymax[iax] = _line_ymax
                         if _line_ymin < line_ymin[iax]:
@@ -1547,14 +1808,17 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         xx.set_xlim(wmin/1e4, wmax/1e4)
 
                     if icam == 0: # only label once
-                        if 'AlIII' in linename:
-                            _line = linename.split('+')
-                            linename = '+'.join(_line[:2])+'+\n'+_line[2] # more space
-                        xx.text(0.03, 0.94, linename, ha='left', va='top',
+                        xx.text(0.03, 0.94, title, ha='left', va='top',
                                 transform=xx.transAxes, fontsize=11)
+                        # mark the position of each line
+                        for restwave in set(linetable['restwave'][linetable['nicename'] == _linename]):
+                            xx.axvline(restwave * (1+redshift) / 1e4, ymin=0.03, ymax=0.11, color='k', lw=1, alpha=0.7)
 
                     xx.tick_params(axis='x', labelsize=16)
                     xx.tick_params(axis='y', labelsize=16)
+
+                # make room for the title
+                line_ymax[iax] += 0.15 * title.count('\n') * (line_ymax[iax] - line_ymin[iax])
 
             for iax, xx in enumerate(ax):
                 if removelabels[iax]:
@@ -1591,7 +1855,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
             ulpos = ax[0].get_position()
             lpos = ax[nline-1].get_position()
-            urpos = ax[2].get_position()
+            urpos = ax[min(nlinecols, len(ax))-1].get_position()
             xpos = (urpos.x1 - ulpos.x0) / 2 + ulpos.x0# + 0.03
 
             ypos = lpos.y0 - 0.04
@@ -1665,13 +1929,14 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             fig.text(0.647, 0.925, '\n'.join(target), ha='left', va='bottom',
                      fontsize=fontsize2, linespacing=1.4)
 
-        # add some key results about the object at the bottom of the figure
-
+        # Add some key results about the object a fixed distance (in inches)
+        # below the spectrum; the figure height depends on the number of
+        # emission-line panels.
         if fitstack:
-            #toppos, startpos, deltapos = 0.21, 0.04, 0.13
-            toppos, leftpos, rightpos, adjust = 0.27, 0.05, 0.62, 0.01
+            offset, leftpos, rightpos, adjust = 1.51, 0.05, 0.62, 0.01
         else:
-            toppos, leftpos, rightpos, adjust = 0.21, 0.03, 0.62, 0.01
+            offset, leftpos, rightpos, adjust = 1.15, 0.03, 0.62, 0.01
+        toppos = specax.get_position().y0 - offset / fig.get_figheight()
 
         nbox = 2 + 1*bool(leg_narrow) + bool(leg_broad)
         boxpos = np.arange(nbox) * (rightpos - leftpos)/nbox + leftpos
@@ -1765,9 +2030,10 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
 def parse(options=None):
     """Parse input arguments for the ``fastqa`` command."""
-    import sys, argparse
+    import argparse
 
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    add_version_option(parser)
 
     io_group = parser.add_argument_group('Positional arguments and output')
     io_group.add_argument('fastfitfile', nargs=1, help='Full path to fastspec or fastphot fitting results.')
@@ -1797,20 +2063,10 @@ def parse(options=None):
     data_group.add_argument('--specprod', type=str, default=None, help="""Optional override of the on-disk spectroscopic
         production directory name under --redux_dir, when it differs from the SPECPROD recorded in the fastspecfit
         output file (e.g., a relocated or "mini" production tree).""")
-    data_group.add_argument('--mapdir', type=str, default=None, help='Optional directory name for the dust maps.')
-    data_group.add_argument('--fphotodir', type=str, default=None, help='Top-level location of the source photometry.')
-    data_group.add_argument('--fphotofile', type=str, default=None, help='Photometric information file.')
 
-    model_group = parser.add_argument_group('Physical model')
-    model_group.add_argument('--templates', type=str, default=None, help='Optional full path and filename to the templates.')
-    model_group.add_argument('--templateversion', type=str, default=Templates.DEFAULT_TEMPLATEVERSION, help='Template version number.')
-    model_group.add_argument('--imf', type=str, default=Templates.DEFAULT_IMF, help='Initial mass function.')
-    model_group.add_argument('--emlinesfile', type=str, default=None, help='Emission line parameter file.')
-    model_group.add_argument('--constraintsfile', type=str, default=None, help='Emission line constraints file.')
-    model_group.add_argument('--cosmology', type=str, default=None, choices=COSMOLOGY_MODELS,
-                        help='Use an alternate cosmology model instead of the tabulated DESI fiducial cosmology.')
-    model_group.add_argument('--omega-m', type=float, default=0.3,
-                        help='Matter density parameter; only used with --cosmology flatLCDM (h is fixed at 1).')
+    # By default, use the same model as the fitting; see infer_model_options.
+    add_model_options(parser)
+    parser.set_defaults(templateversion=None, imf=None, omega_m=None)
 
     plot_group = parser.add_argument_group('Plot options')
     plot_group.add_argument('--emline-snrmin', type=float, default=0.0, help='Minimum emission-line S/N to be displayed.')
@@ -1819,6 +2075,11 @@ def parse(options=None):
     plot_group.add_argument('--maxspecwave', type=float, default=9900., help='Maximum spectral wavelength (Angstrom).')
     plot_group.add_argument('--minphotwave', type=float, default=0.1, help='Minimum photometric wavelength (micron).')
     plot_group.add_argument('--maxphotwave', type=float, default=35., help='Maximum photometric wavelength (micron).')
+    plot_group.add_argument('--cutout-width', type=float, default=30., help='Width of the image cutout (arcsec).')
+    plot_group.add_argument('--cutout-layer', type=str, default=None, help="""Legacy Survey viewer layer for the image cutout
+        (default: taken from the photometric information file).""")
+    plot_group.add_argument('--cutout-pixscale', type=float, default=None, help="""Pixel scale of the image cutout (arcsec/pixel;
+        default: taken from the photometric information file).""")
 
     parallel_group = parser.add_argument_group('Parallelism')
     parallel_group.add_argument('--mp', type=int, default=1, help='Number of multiprocessing processes per MPI rank or node.')
@@ -1832,6 +2093,45 @@ def parse(options=None):
 
     return args
 
+def _get_redrockfile(meta, coadd_type, redux_dir, specprod=None):
+    """Build the full path to the redrock file of one object.
+
+    Parameters
+    ----------
+    meta : :class:`astropy.table.Row`
+        Row of the METADATA table.
+    coadd_type : str
+        Type of coadd.
+    redux_dir : str
+        Full path to the DESI spectroscopic reduction outputs.
+    specprod : str or None, optional
+        Production directory name, if different from ``meta['SPECPROD']``.
+
+    Returns
+    -------
+    str
+        Full path to the redrock file.
+
+    """
+    proddir = os.path.join(redux_dir, specprod or meta['SPECPROD'])
+
+    if coadd_type in ('healpix', 'uniqpix'):
+        subdir, col = ('healpix', 'HEALPIX') if coadd_type == 'healpix' else ('spectra', 'UNIQPIX')
+        survey, program, pixel = meta['SURVEY'], meta['PROGRAM'], meta[col]
+        return os.path.join(proddir, subdir, survey, program, str(pixel // 100), str(pixel),
+                            f'redrock-{survey}-{program}-{pixel}.fits')
+
+    tile, night, petal = str(meta['TILEID']), str(meta['NIGHT']), meta['FIBER'] // 500
+    if coadd_type == 'perexp':
+        subdir, suffix = f'{meta["EXPID"]:08d}', f'exp{meta["EXPID"]:08d}'
+    elif coadd_type == 'cumulative':
+        subdir, suffix = night, f'thru{night}'
+    else:
+        subdir, suffix = night, night
+    return os.path.join(proddir, 'tiles', coadd_type, tile, subdir,
+                        f'redrock-{petal}-{tile}-{suffix}.fits')
+
+
 def fastqa(args=None, comm=None):
     """Entry point for the ``fastqa`` CLI: read fitting results and generate QA figures.
 
@@ -1843,7 +2143,6 @@ def fastqa(args=None, comm=None):
         MPI communicator for parallel execution.
 
     """
-    import fitsio
     from astropy.table import Table
     from fastspecfit.io import (DESISpectra, get_qa_filename,
                                 read_fastspecfit, select)
@@ -1869,13 +2168,14 @@ def fastqa(args=None, comm=None):
 
     # NB: read_fastspecfit does not use any of the single-copy structures
     # allocated below.
-    metadata, specphot, fastfit, coadd_type, fastphot = \
-        read_fastspecfit(args.fastfitfile[0])
+    catalog = read_fastspecfit(args.fastfitfile[0])
+    metadata, specphot, fastfit = catalog.meta, catalog.specphot, catalog.fastfit
+    coadd_type, mode = catalog.coadd_type, catalog.mode
+    fastphot = fastfit is None
 
-    if coadd_type == 'custom' and args.redrockfiles is None:
-        errmsg = 'redrockfiles input is required if coadd_type==custom'
-        log.critical(errmsg)
-        raise IOError(errmsg)
+    if coadd_type in ('custom', 'stacked') and args.redrockfiles is None:
+        log.critical(f'--redrockfiles is required if coadd_type=={coadd_type}')
+        sys.exit(1)
 
     # parse the targetids optional input
     if args.targetids:
@@ -1904,7 +2204,7 @@ def fastqa(args=None, comm=None):
         healpixels=healpixels, tiles=args.tile, nights=args.night)
 
     pngfile = get_qa_filename(metadata, coadd_type, outprefix=args.outprefix,
-                              outdir=args.outdir, fastphot=fastphot)
+                              outdir=args.outdir, mode=mode)
 
     if args.outdir:
         if not os.path.isdir(args.outdir):
@@ -1925,13 +2225,50 @@ def fastqa(args=None, comm=None):
             log.info('Done making all QA files!')
             return 0
 
+    # Make sure all the redrock files exist before doing any work.
+    if args.redrockfiles is not None:
+        redrockfiles = {redrockfile: None for redrockfile in args.redrockfiles}
+    else:
+        allfiles = np.array([_get_redrockfile(meta, coadd_type, args.redux_dir, args.specprod)
+                             for meta in metadata])
+        redrockfiles = {redrockfile: np.where(allfiles == redrockfile)[0]
+                        for redrockfile in np.unique(allfiles)}
+
+    missing = [redrockfile for redrockfile in redrockfiles if not os.path.isfile(redrockfile)]
+    if missing:
+        log.critical(f'{len(missing)}/{len(redrockfiles)} redrock file(s) not found, e.g., {missing[0]}; '
+                     'set the correct path via --redrockfiles, --redux_dir, or the '
+                     '$DESI_SPECTRO_REDUX environment variable.')
+        sys.exit(1)
+
     log.info(f'Building QA for {len(metadata)} objects.')
 
+    # Unless specified, get the templates, cosmology, etc., from the header.
+    hdr = catalog.header
+    try:
+        infer_model_options(args, hdr)
+    except FileNotFoundError:
+        sys.exit(1) # exit without a traceback
+
     # check for various header cards
-    hdr = fitsio.read_header(args.fastfitfile[0])
     inputz = False
     no_smooth_continuum = False
     ignore_photometry = False
+    # Catalogs without SMKNOTS predate the fixed-knot smooth continuum; use
+    # the legacy sliding-window algorithm (and its parameters) for those.
+    if 'SMKNOTS' in hdr:
+        smooth_knot_spacing = hdr['SMKNOTS']
+        smooth_legacy = None
+    else:
+        smooth_knot_spacing = SMOOTH_KNOT_SPACING
+        smooth_legacy = (hdr['SMWINDOW'] if 'SMWINDOW' in hdr else 75,
+                         hdr['SMSTEP'] if 'SMSTEP' in hdr else 125)
+        if 'NOSCORR' in hdr and not hdr['NOSCORR']:
+            log.info(f'Using the legacy smooth-continuum algorithm (window, step)={smooth_legacy}.')
+
+    uncertainty_floor = hdr['UFLOOR'] if 'UFLOOR' in hdr else 0.01
+    vdisp_nominal = hdr['VDISPNOM'] if 'VDISPNOM' in hdr else VDISP_NOMINAL
+    use_quasarnet = bool(hdr['USEQNET']) if 'USEQNET' in hdr else True
 
     if 'INPUTZ' in hdr and hdr['INPUTZ']:
         inputz = True
@@ -1945,8 +2282,7 @@ def fastqa(args=None, comm=None):
         'emlines_file':      args.emlinesfile,
         'constraints_file':  args.constraintsfile,
         'fphotofile':        args.fphotofile,
-        'fastphot':          fastphot,
-        'fitstack':          coadd_type == 'stacked',
+        'mode':              mode,
         'ignore_photometry': ignore_photometry,
         'template_file':     args.templates,
         'template_version':  args.templateversion,
@@ -1954,6 +2290,7 @@ def fastqa(args=None, comm=None):
         'log_verbose':       False,
         'mapdir':            args.mapdir,
         'cosmology':         build_cosmology(args.cosmology, args),
+        'vdisp_nominal':     vdisp_nominal,
     }
 
     sc_data.initialize(**init_sc_args)
@@ -1967,10 +2304,6 @@ def fastqa(args=None, comm=None):
 
     # if multiprocessing, create a pool of worker processes
     # and initialize single-copy objects in each worker
-    if args.mp > 1 and not 'NERSC_HOST' in os.environ:
-        import multiprocessing
-        multiprocessing.set_start_method('fork')
-
     mp_pool = MPPool(args.mp,
                      initializer=_qa_worker_init,
                      init_argdict=dict(cutout_unreachable=_cutout_unreachable, **init_sc_args))
@@ -1985,11 +2318,11 @@ def fastqa(args=None, comm=None):
     Spec = DESISpectra(phot=sc_data.photometry, cosmo=sc_data.cosmology,
                        redux_dir=args.redux_dir, fphotodir=args.fphotodir)
 
-    def _wrap_qa(redrockfile, indx=None, fitstack=False):
+    def _wrap_qa(redrockfile, indx=None):
         if indx is None:
             indx = np.arange(len(metadata))
 
-        if fitstack:
+        if mode.stacked:
             stackids = metadata['STACKID'][indx]
             data, meta = Spec.read_stacked([redrockfile, ], stackids=stackids)
 
@@ -2002,11 +2335,21 @@ def fastqa(args=None, comm=None):
             else:
                 input_redshifts = None
 
-            Spec.gather_metadata(redrockfiles=[redrockfile, ], targetids=targetids,
-                                 input_redshifts=input_redshifts,
-                                 redrockfile_prefix=args.redrockfile_prefix,
-                                 specfile_prefix=args.specfile_prefix,
-                                 qnfile_prefix=args.qnfile_prefix)
+            try:
+                # do not drop any objects (e.g., if they were fit using --zmin)
+                zmin = min(1e-3, np.min(metadata['Z'][indx]) - 1e-6)
+                Spec.gather_metadata(redrockfiles=[redrockfile, ], targetids=targetids,
+                                     input_redshifts=input_redshifts, zmin=zmin,
+                                     use_quasarnet=use_quasarnet,
+                                     redrockfile_prefix=args.redrockfile_prefix,
+                                     specfile_prefix=args.specfile_prefix,
+                                     qnfile_prefix=args.qnfile_prefix)
+            except FileNotFoundError as err:
+                log.critical(err)
+                sys.exit(1) # exit without a traceback
+            if len(Spec.specfiles) == 0:
+                log.critical(f'No spectra found for the objects in {args.fastfitfile[0]} using {redrockfile}')
+                sys.exit(1)
             data, meta = Spec.read(sc_data.photometry, fastphot=fastphot)
 
             minspecwave = args.minspecwave
@@ -2034,12 +2377,17 @@ def fastqa(args=None, comm=None):
                 'maxphotwave':         args.maxphotwave,
                 'emline_snrmin':       args.emline_snrmin,
                 'nsmoothspec':         args.nsmoothspec,
-                'fastphot':            fastphot,
-                'fitstack':            fitstack,
+                'mode':                mode,
                 'inputz':              inputz,
+                'uncertainty_floor':   uncertainty_floor,
                 'no_smooth_continuum': no_smooth_continuum,
+                'smooth_knot_spacing': smooth_knot_spacing,
+                'smooth_legacy':       smooth_legacy,
                 'outdir':              args.outdir,
                 'outprefix':           args.outprefix,
+                'cutout_width':        args.cutout_width,
+                'cutout_layer':        args.cutout_layer,
+                'cutout_pixscale':     args.cutout_pixscale,
             }
             if not fastphot:
                 qaargs1.update({'fastfit': fastfit[indx[igal]]})
@@ -2060,100 +2408,8 @@ def fastqa(args=None, comm=None):
         for _ in mp_pool.starmap(desiqa_one, qaargs): pass
 
     t0 = time.time()
-    if coadd_type == 'healpix':
-        if args.redrockfiles is not None:
-            for redrockfile in args.redrockfiles:
-                _wrap_qa(redrockfile)
-        else:
-            allspecprods = metadata['SPECPROD'].data
-            allsurveys = metadata['SURVEY'].data
-            allprograms = metadata['PROGRAM'].data
-            allpixels = metadata['HEALPIX'].data
-            for specprod in set(allspecprods):
-                for survey in set(allsurveys):
-                    for program in set(allprograms):
-                        for pixel in set(allpixels):
-                            indx = np.where((specprod == allspecprods) * (survey == allsurveys) *
-                                            (program == allprograms) * (pixel == allpixels))[0]
-                            if len(indx) == 0:
-                                continue
-                            redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'healpix', str(survey), str(program), str(pixel // 100),
-                                                       str(pixel), 'redrock-{}-{}-{}.fits'.format(survey, program, pixel))
-                            _wrap_qa(redrockfile, indx)
-    elif coadd_type == 'uniqpix':
-        if args.redrockfiles is not None:
-            for redrockfile in args.redrockfiles:
-                _wrap_qa(redrockfile)
-        else:
-            allspecprods = metadata['SPECPROD'].data
-            allsurveys = metadata['SURVEY'].data
-            allprograms = metadata['PROGRAM'].data
-            allpixels = metadata['UNIQPIX'].data
-            for specprod in set(allspecprods):
-                for survey in set(allsurveys):
-                    for program in set(allprograms):
-                        for pixel in set(allpixels):
-                            indx = np.where((specprod == allspecprods) * (survey == allsurveys) *
-                                            (program == allprograms) * (pixel == allpixels))[0]
-                            if len(indx) == 0:
-                                continue
-                            redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'spectra', str(survey), str(program), str(pixel // 100),
-                                                       str(pixel), 'redrock-{}-{}-{}.fits'.format(survey, program, pixel))
-                            _wrap_qa(redrockfile, indx)
-    elif coadd_type == 'custom':
-        for redrockfile in args.redrockfiles:
-            _wrap_qa(redrockfile)
-    elif coadd_type == 'stacked':
-        for redrockfile in args.redrockfiles:
-            _wrap_qa(redrockfile, fitstack=True)
-    else:
-        if args.redrockfiles is not None:
-            for redrockfile in args.redrockfiles:
-                _wrap_qa(redrockfile)
-        else:
-            allspecprods = metadata['SPECPROD'].data
-            alltiles = metadata['TILEID'].astype(str).data
-            allnights = metadata['NIGHT'].astype(str).data
-            allpetals = metadata['FIBER'].data // 500
-            if coadd_type == 'cumulative':
-                for specprod in set(allspecprods):
-                    for tile in set(alltiles):
-                        for petal in set(allpetals):
-                            indx = np.where((specprod == allspecprods) * (tile == alltiles) * (petal == allpetals))[0]
-                            if len(indx) == 0:
-                                #log.warning('No object found with tileid={} and petal={}!'.format(
-                                #    tile, petal))
-                                continue
-                            redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'tiles', 'cumulative', str(tile), allnights[indx[0]],
-                                                       'redrock-{}-{}-thru{}.fits'.format(petal, tile, allnights[indx[0]]))
-                            _wrap_qa(redrockfile, indx)
-            elif coadd_type == 'pernight':
-                for specprod in set(allspecprods):
-                    for night in set(allnights):
-                        for tile in set(alltiles):
-                            for petal in set(allpetals):
-                                indx = np.where((specprod == allspecprods) * (night == allnights) *
-                                                (tile == alltiles) * (petal == allpetals))[0]
-                                if len(indx) == 0:
-                                    continue
-                                redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'tiles', 'pernight', str(tile), str(night),
-                                                           'redrock-{}-{}-{}.fits'.format(petal, tile, night))
-                                _wrap_qa(redrockfile, indx)
-            elif coadd_type == 'perexp':
-                allexpids = metadata['EXPID'].data
-                for specprod in set(allspecprods):
-                    for night in set(allnights):
-                        for expid in set(allexpids):
-                            for tile in set(alltiles):
-                                for petal in set(allpetals):
-                                    indx = np.where((specprod == allspecprods) * (night == allnights) *
-                                                    (expid == allexpids) * (tile == alltiles) *
-                                                    (petal == allpetals))[0]
-                                    if len(indx) == 0:
-                                        continue
-                                    redrockfile = os.path.join(args.redux_dir, args.specprod or specprod, 'tiles', 'perexp', str(tile), '{:08d}'.format(expid),
-                                                               'redrock-{}-{}-exp{:08d}.fits'.format(petal, tile, expid))
-                                    _wrap_qa(redrockfile, indx)
+    for redrockfile, indx in redrockfiles.items():
+        _wrap_qa(redrockfile, indx)
 
     log.debug('QA for everything took: {:.2f} sec'.format(time.time()-t0))
 

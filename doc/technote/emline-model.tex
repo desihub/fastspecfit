@@ -20,7 +20,7 @@
 \title{FastSpecFit Emission-Line Model}
 \author{John Moustakas%
   \thanks{Emission-line model derivations and implementation assisted by
-    Claude Code (Claude Sonnet 4.6, Anthropic).}}
+    Claude Code (Claude Sonnet 4.6, Opus 5.5, and Opus 5.6; Anthropic).}}
 \date{\today}
 
 
@@ -63,9 +63,9 @@ log-$\lambda$ units (dimensionless).
 \paragraph{Line center.}
 The observed center is determined by the rest-frame wavelength
 $\lambda_{\mathrm{rest}}$, the spectroscopic redshift $z$ (fixed from
-Redrock), and a residual velocity shift $\Delta v$ (km\,s$^{-1}$):
+Redrock), and a residual rest-frame velocity shift $\Delta v$ (km\,s$^{-1}$):
 \begin{equation}
-  \lstar \;=\; \lambda_{\mathrm{rest}}\,\bigl(1 + z + \Delta v/\C\bigr)
+  \lstar \;=\; \lambda_{\mathrm{rest}}\,(1 + z)\,\bigl(1 + \Delta v/\C\bigr)
   \;\equiv\; \lambda_{\mathrm{rest}} \cdot \text{line\_shift}.
   \label{eq:lstar}
 \end{equation}
@@ -198,8 +198,8 @@ by the pre-convolution and its peak is suppressed relative to a broad line.
 Equation~\eqref{eq:model} is evaluated only over pixels within
 $\pm N_\sigma\,\seff$ of the line center (with $N_\sigma = 5$ in
 \textsc{FastSpecFit}); pixels outside this range are set to zero.  The
-complete spectrum model is the sum of all line profiles plus the per-patch
-affine continuum pedestal.
+complete emission-line model is the sum of all line profiles, projected
+through $\W$ (equation~\ref{eq:deconv}).
 
 \subsection{Comparison to the earlier bin-integration approach}
 \label{ssec:comparison}
@@ -226,15 +226,14 @@ bias.
 \section{Analytic Jacobian}
 \label{sec:jacobian}
 
-The emission-line optimizer (\texttt{scipy.optimize.least\_squares}) requires
-the Jacobian of the \emph{pre-convolved} model $F_j$ with respect to the
+The emission-line solver (Section~\ref{sec:solver}) requires the Jacobian of the \emph{pre-convolved} model $F_j$ with respect to the
 three per-line parameters $(A,\, \Delta v,\, s)$.  We define the shorthand
 \begin{align}
   g_j &\;\equiv\; A\,\frac{\sigma}{\seff}\,
        \exp\!\left(-\frac{x_j^2}{2\seff^2}\right)
        \;=\; \text{amp\_eff}\times\text{gauss}, \\[4pt]
   \iota &\;\equiv\; \seff^{-2}, \\[4pt]
-  \text{line\_shift} &\;\equiv\; 1 + z + \Delta v/\C.
+  \text{line\_shift} &\;\equiv\; (1 + z)\,(1 + \Delta v/\C).
 \end{align}
 The Jacobian rows for pixel $j$ are derived below; they are nonzero only
 within the support region $|x_j| < N_\sigma\,\seff$.
@@ -258,12 +257,13 @@ The dependence on $\Delta v$ enters through $\ln\lstar =
 \ln(\lambda_{\rm rest} \cdot \text{line\_shift})$, so
 \begin{equation}
   \frac{\partial \ln\lstar}{\partial \Delta v}
-  \;=\; \frac{1}{\C\cdot\text{line\_shift}},
+  \;=\; \frac{1}{\C + \Delta v},
   \qquad
   \frac{\partial x_j}{\partial \Delta v}
-  \;=\; -\frac{1}{\C\cdot\text{line\_shift}}.
+  \;=\; -\frac{1}{\C + \Delta v}.
   \label{eq:dlnl_dv}
 \end{equation}
+independent of redshift.
 There is a secondary dependence through $\sGl = \sG/\lstar$, but its
 contribution to $\partial F_j/\partial \Delta v$ is of order
 $\sGl^2\,(1-x_j^2/\seff^2)/x_j \sim 10^{-5}$ relative to the primary term
@@ -272,13 +272,9 @@ and is neglected.  The primary result is
   \frac{\partial F_j}{\partial \Delta v}
   \;=\; \frac{\partial F_j}{\partial x_j}\cdot
         \frac{\partial x_j}{\partial \Delta v}
-  \;=\; \frac{g_j\,x_j\,\iota}{\C\cdot\text{line\_shift}}.
+  \;=\; \frac{g_j\,x_j\,\iota}{\C + \Delta v}.
   \label{eq:dF_dv}
 \end{equation}
-
-%\noindent\textit{Note:} using $1/\C$ in place of
-%$1/(\C\cdot\text{line\_shift})$ introduces a systematic error of order $z$
-%at all redshifts (e.g.\ 10\% at $z=0.1$) and must be avoided.
 
 \subsection{Line width: \texorpdfstring{$\partial F_j/\partial s$}{dF/ds}}
 \label{ssec:dFds}
@@ -356,7 +352,7 @@ Amplitude    & $A$   &
   $g_j / A$
   \\
 Velocity shift & $\Delta v$ (km\,s$^{-1}$) &
-  $g_j\,x_j\,\iota\;/\;(\C\cdot\text{line\_shift})$
+  $g_j\,x_j\,\iota\;/\;(\C + \Delta v)$
   \\
 Line width   & $s$ (km\,s$^{-1}$) &
   $(A/\seff\C)\cdot\text{gauss}\cdot
@@ -365,11 +361,107 @@ Line width   & $s$ (km\,s$^{-1}$) &
 \bottomrule
 \end{tabular}
 \caption{Jacobian of the pre-convolved model $F_j$ with respect to the
-  three per-line parameters. Here $\iota\equiv\seff^{-2}$,
-  $g_j = (A\sigma/\seff)\,e^{-x_j^2/(2\seff^2)}$, and
-  $\text{line\_shift}=1+z+v/\C$.}
+  three per-line parameters. Here $\iota\equiv\seff^{-2}$ and
+  $g_j = (A\sigma/\seff)\,e^{-x_j^2/(2\seff^2)}$.}
 \label{tab:jacobian}
 \end{table}
+
+
+\section{Fitting Algorithm}
+\label{sec:solver}
+
+All the emission-line fits---the initial fit used to mask the lines, the
+primary fits, the final pass (Section~\ref{ssec:final_pass}), and the Monte
+Carlo realizations---use the same solver (\texttt{emline\_fit/solver.py}).
+
+\subsection{Variable projection}
+\label{ssec:varpro}
+
+At fixed line kinematics $\boldsymbol{\theta}$ (i.e., the free velocity shifts
+and widths), the model is linear in the line amplitudes and in the slopes and
+intercepts of the local continuum patches used during line-masking.  We
+therefore iterate only on $\boldsymbol{\theta}$ and solve for the linear
+parameters $\mathbf{a}$ exactly, subject to their bounds, at every
+step (variable projection; Golub \& Pereyra 1973).  The function
+minimized is
+\begin{equation}
+  \boxed{
+  \chi^2_{\mathrm{tot}}(\boldsymbol{\theta})
+  \;=\;
+  \min_{\mathbf{a}}\,
+  \sum_i w_i^2\,\bigl[d_i - m_i(\boldsymbol{\theta},\mathbf{a})\bigr]^2
+  \;+\;
+  \sum_k \frac{(\theta_k - \theta_{k,0})^2}{\varsigma_k^2},
+  }
+  \label{eq:objective}
+\end{equation}
+where $d_i$ and $m_i$ are the observed and model spectra, $w_i$ is the square
+root of the inverse variance, and the last term is the prior described in
+Section~\ref{ssec:priors}.
+
+\paragraph{Doublet ratios.}
+A doublet whose amplitude ratio is free but bounded,
+$r_{\min} \leq A_2/A_1 \leq r_{\max}$, is also linear, because
+\begin{equation}
+  (A_1,\,A_2) \;=\; a_1\,(1,\,r_{\min}) \;+\; a_2\,(1,\,r_{\max}),
+  \qquad a_1\,a_2 \geq 0,
+  \label{eq:doublet}
+\end{equation}
+spans exactly the allowed range of ratios.  If the solution has coefficients of
+opposite sign, the ratio is at one of its limits, and we adopt the better of the
+two solutions with $a_1=0$ or $a_2=0$.
+
+\paragraph{Signed amplitudes.}
+By default, the bounds on the amplitudes are symmetric about zero, so emission
+lines can be negative.  If the amplitudes were required to be non-negative, the
+noise realizations of an undetected line would pile up at zero, which biases its
+mean flux high and its uncertainty low.  With signed amplitudes, the fluxes of
+undetected lines scatter around zero.  The two lines of a doublet with a free
+ratio always have the same sign.  A significantly negative line usually indicates
+absorption or a problem with the continuum model.  Non-negative amplitudes can be
+restored with \texttt{allow\_negative:~false} in the constraints file.
+
+\paragraph{Iterations.}
+The kinematic parameters are updated with a bounded Levenberg--Marquardt
+algorithm, using the analytic Jacobian of Section~\ref{sec:jacobian}
+multiplied by $\W$ and the weights.  Each step is computed jointly for the
+kinematic and linear parameters, but only the change in the kinematics is
+used; the linear parameters are then solved for again.  Because the profiles
+are only approximately linear in the kinematics, a single step can change a
+velocity shift by at most 0.5, and a width by at most 0.3, times the line
+width (or 50\,km\,s$^{-1}$, if larger).  Both the steps and the linear solution
+are bounded quadratic problems, which are solved with an active-set algorithm
+(Stark \& Parker 1995) using the normal equations, whose size is the number of
+parameters rather than the number of pixels.  The fit has converged when
+$\chi^2_{\mathrm{tot}}$ improves by a fraction of less than $10^{-6}$ or when
+no kinematic parameter changes by more than $10^{-4}$\,km\,s$^{-1}$.
+
+\subsection{Priors on the line kinematics}
+\label{ssec:priors}
+
+The kinematics of an undetected line are not constrained by the data, so
+without additional information they can wander to their bounds.  We therefore
+include weak Gaussian priors on the velocity shifts and widths, with mean
+$\theta_{k,0}$ and standard deviation $\varsigma_k$
+(equation~\ref{eq:objective}).  The standard deviations are set for each
+kinematic group (Section~\ref{sec:kinematics}) by the optional \texttt{prior}
+key in the constraints file; by default, they are
+\begin{itemize}
+  \item \textbf{narrow lines}: 100\,km\,s$^{-1}$ in both $\Delta v$ and $s$;
+  \item \textbf{broad Balmer lines}: 500\,km\,s$^{-1}$ in
+    $\Delta v$ and 1000\,km\,s$^{-1}$ in $s$;
+  \item \textbf{broad UV lines}: 1000\,km\,s$^{-1}$ in both $\Delta v$ and $s$.
+\end{itemize}
+The priors are centered on the initial values of the parameters, which come
+from the line-masking step, with two exceptions.  The prior on the widths of the
+broad UV lines is centered on 2000\,km\,s$^{-1}$, because their initial width
+is at least 3000\,km\,s$^{-1}$, which is larger than typical.  The priors on the
+parameters freed in the final pass are centered on the best-fitting value of
+their kinematic group.  The Monte Carlo realizations use the same priors as the
+adopted fit.  A well-detected line is hardly affected, but the velocity shifts
+and widths of undetected lines (and their uncertainties) mostly reflect the
+prior.  The reported $\chi^2$ values, and those used to choose between models,
+do not include the prior.
 
 
 \section{Implementation Notes}
@@ -406,14 +498,17 @@ the functions described here.
 \paragraph{Output for heavily masked lines.}
 When more than 30\% of the pixels in the original inverse-variance spectrum within
 a line's spectral window are masked, the pixel-level measurements (BOXFLUX, CONT,
-CHI2) cannot be computed reliably.  For lines whose amplitude, $\Delta v$, and $s$
-are all tied to a kinematic anchor, however, the model-derived quantities (AMP,
+EW, CHI2) cannot be computed reliably and are set to zero.  For lines whose amplitude, $\Delta v$, and $s$
+are all tied to other lines, however, the model-derived quantities (AMP,
 VSHIFT, SIGMA, MODELAMP, and the analytic flux $\Phi = \sqrt{2\pi}\,A\,\lstar\,s/\C$;
-equation~\ref{eq:flux_phys}) are still valid and are reported with the pixel-level
-fields set to zero.  This primarily benefits the fixed-ratio doublet members such as
+equation~\ref{eq:flux_phys}) and their Monte Carlo uncertainties are still valid and
+are reported.  This primarily benefits the fixed-ratio doublet members such as
 [O\,\textsc{iii}]~$\lambda$4959, [N\,\textsc{ii}]~$\lambda$6548, and
 [O\,\textsc{ii}]~$\lambda$7330 (Table~\ref{tab:amp_constraints}), whose parameters
-are fully determined by their bright reference lines.
+are fully determined by their bright reference lines.  The model-derived quantities are
+also reported for any other line (e.g., a kinematic anchor like H$\alpha$) if at least
+25\% of its integrated intrinsic profile falls on unmasked pixels; otherwise, the line is
+dropped and all its measurements are set to zero.
 
 
 \section{Kinematic Groups and Parameter Constraints}
@@ -424,19 +519,21 @@ motivated constraints that reduce the number of free kinematic parameters.  Line
 a \emph{kinematic group} share a common velocity shift $\Delta v$ and line-width $s$,
 tied to a single \emph{anchor} line with a fixed multiplicative factor of unity.  The
 groupings differ between the two models described below.  All constraints---kinematic
-groups, amplitude ratios, optimizer bounds, and fitting strategy---are read at startup
+groups, amplitude ratios, bounds, priors, and fitting strategy---are read at startup
 from the bundled configuration file \texttt{data/emline-constraints.yaml}.
 
-Eight UV and broad AGN lines carry independently free kinematics in both models:
-Ly$\alpha$, [N\,v]~$\lambda$1240, O\,\textsc{i}~$\lambda$1304,
-Si\,\textsc{iv}~$\lambda$1396, C\,\textsc{iv}~$\lambda$1549,
+Eight broad UV lines carry independently free kinematics in both models:
+Ly$\alpha$, N\,\textsc{v}~$\lambda$1240, O\,\textsc{i}~$\lambda$1304,
+Si\,\textsc{iv}$+$O\,\textsc{iv}]~$\lambda$1399, C\,\textsc{iv}~$\lambda$1549,
 He\,\textsc{ii}~$\lambda$1640, Al\,\textsc{iii}~$\lambda$1857, and
-He\,\textsc{ii}~$\lambda$4686.  Two additional global kinematic pairs are applied
-regardless of which profile is active: Si\,\textsc{iii}]~$\lambda$1892 is tied to
-C\,\textsc{iii}]~$\lambda$1908 (anchor), and Mg\,\textsc{ii}~$\lambda$2796 is tied to
-Mg\,\textsc{ii}~$\lambda$2803 (anchor, with the amplitude ratio a free doublet parameter;
-Section~\ref{ssec:amp_constraints}).  Both global pairs use the broad-line bounds
-($1 < s < 10{,}000$~km/s, $|\Delta v| < 2{,}500$~km/s).
+C\,\textsc{iii}]$+$Si\,\textsc{iii}]~$\lambda$1908.  Two of these are blends whose
+components cannot be separated reliably, so each is fitted as a single line.
+Mg\,\textsc{ii}~$\lambda$2796 is tied to Mg\,\textsc{ii}~$\lambda$2803 (anchor) in both
+models, with a fixed amplitude ratio (Section~\ref{ssec:amp_constraints}).  All these
+lines use the broad-line bounds ($1 < s < 10{,}000$~km/s,
+$|\Delta v| < 2{,}500$~km/s).  Finally, He\,\textsc{ii}~$\lambda$4686 is a narrow line
+($1 < s < 750$~km/s, $|\Delta v| < 500$~km/s) with its own kinematics, because its width
+can differ from that of the other narrow lines.
 
 \subsection{Narrow-only model (\texttt{linemodel\_nobroad})}
 \label{ssec:nobroad}
@@ -455,21 +552,21 @@ Group & Anchor & Member lines \\
 Forbidden & [O\,\textsc{iii}]~$\lambda$5007
   & [Ne\,v]~$\lambda\lambda$3346,3426;
     [O\,\textsc{ii}]~$\lambda\lambda$3726,3729;
-    [Ne\,\textsc{iii}]~$\lambda$3869;
+    [Ne\,\textsc{iii}]~$\lambda\lambda$3869,3968;
     [O\,\textsc{iii}]~$\lambda$4363;
     [O\,\textsc{iii}]~$\lambda\lambda$4959,5007;
     [N\,\textsc{ii}]~$\lambda$5755;
-    [O\,\textsc{i}]~$\lambda$6300;
+    [O\,\textsc{i}]~$\lambda\lambda$6300,6364;
     [S\,\textsc{iii}]~$\lambda$6312;
     [N\,\textsc{ii}]~$\lambda\lambda$6548,6584;
     [S\,\textsc{ii}]~$\lambda\lambda$6716,6731;
-    [Ar\,\textsc{iii}]~$\lambda$7135;
+    [Ar\,\textsc{iii}]~$\lambda\lambda$7135,7751;
     [O\,\textsc{ii}]~$\lambda\lambda$7320,7330;
     [S\,\textsc{iii}]~$\lambda\lambda$9069,9532 \\[4pt]
 Narrow Balmer + He\,\textsc{i} & H$\alpha$
-  & H6~($\lambda$3890), H$\epsilon$, H$\delta$, H$\gamma$,
+  & H8~($\lambda$3890), H$\epsilon$, H$\delta$, H$\gamma$,
     H$\beta$,
-    He\,\textsc{i}~$\lambda$4471, He\,\textsc{i}~$\lambda$5876 \\
+    He\,\textsc{i}~$\lambda\lambda$4471,5876,6678,7065 \\
 \bottomrule
 \end{tabular}
 \caption{Kinematic groups in the narrow-only model.  All lines within a group share
@@ -509,7 +606,7 @@ Broad Balmer & H$\alpha_{\mathrm{broad}}$
     H$\gamma_{\mathrm{broad}}$,
     H$\delta_{\mathrm{broad}}$,
     H$\epsilon_{\mathrm{broad}}$,
-    H6$_{\mathrm{broad}}$ \\
+    H8$_{\mathrm{broad}}$ \\
 \bottomrule
 \end{tabular}
 \caption{Kinematic groups in the narrow+broad model.  Narrow groups (\emph{narrow all}
@@ -523,9 +620,13 @@ Broad Balmer & H$\alpha_{\mathrm{broad}}$
 \label{ssec:amp_constraints}
 
 Several line pairs carry additional constraints on their relative amplitudes,
-independent of the kinematic model chosen.  Three doublet ratios are fixed to
-theoretical values; three others are fitted as free parameters
-(Table~\ref{tab:amp_constraints}).
+independent of the kinematic model chosen.  Eight doublet ratios are fixed, and the
+two which are sensitive to the electron density are fitted as free parameters within
+the bounds listed in Table~\ref{tab:amp_constraints}.  Most of the fixed ratios are set by
+atomic physics.  The Mg\,\textsc{ii} ratio depends on the optical depth, from 1
+(optically thick) to 2 (optically thin), but it is rarely constrained by the data
+because the broad lines are blended, so we adopt an intermediate flux ratio of 1.5.
+All the ratios are defined as the constrained line divided by the reference line.
 
 \begin{table}[h]
 \centering
@@ -537,14 +638,19 @@ Constrained line & Reference line & Amplitude factor & Type \\
 $[$N\,\textsc{ii}$]$~$\lambda$6548  & $[$N\,\textsc{ii}$]$~$\lambda$6584  & $1/3.0326$ & Fixed \\
 $[$O\,\textsc{iii}$]$~$\lambda$4959 & $[$O\,\textsc{iii}$]$~$\lambda$5007 & $1/2.9643$ & Fixed \\
 $[$O\,\textsc{ii}$]$~$\lambda$7330  & $[$O\,\textsc{ii}$]$~$\lambda$7320  & $1/1.225$  & Fixed \\
-$[$O\,\textsc{ii}$]$~$\lambda$3726  & $[$O\,\textsc{ii}$]$~$\lambda$3729  & $r$ (free) & Doublet ratio \\
-$[$S\,\textsc{ii}$]$~$\lambda$6731  & $[$S\,\textsc{ii}$]$~$\lambda$6716  & $r$ (free) & Doublet ratio \\
-Mg\,\textsc{ii}~$\lambda$2796        & Mg\,\textsc{ii}~$\lambda$2803       & $r$ (free) & Doublet ratio \\
+$[$Ne\,\textsc{v}$]$~$\lambda$3346  & $[$Ne\,\textsc{v}$]$~$\lambda$3426  & $0.3789$ & Fixed \\
+$[$Ne\,\textsc{iii}$]$~$\lambda$3968 & $[$Ne\,\textsc{iii}$]$~$\lambda$3869 & $0.2955$ & Fixed \\
+$[$O\,\textsc{i}$]$~$\lambda$6364   & $[$O\,\textsc{i}$]$~$\lambda$6300   & $0.3158$ & Fixed \\
+$[$Ar\,\textsc{iii}$]$~$\lambda$7751 & $[$Ar\,\textsc{iii}$]$~$\lambda$7135 & $0.2182$ & Fixed \\
+Mg\,\textsc{ii}~$\lambda$2796        & Mg\,\textsc{ii}~$\lambda$2803       & $1.5039$ & Fixed \\
+$[$O\,\textsc{ii}$]$~$\lambda$3726  & $[$O\,\textsc{ii}$]$~$\lambda$3729  & $0 \leq r \leq 2$ & Doublet ratio \\
+$[$S\,\textsc{ii}$]$~$\lambda$6731  & $[$S\,\textsc{ii}$]$~$\lambda$6716  & $0 \leq r \leq 2$ & Doublet ratio \\
 \bottomrule
 \end{tabular}
-\caption{Amplitude constraints applied in both models.  Fixed ratios are derived
-  from atomic emissivities (see code comments in \texttt{emlines.py}); doublet
-  ratios are fitted free parameters that encode density-sensitive flux ratios.}
+\caption{Amplitude constraints applied in both models.  The factor is
+  the ratio of the amplitudes, which is the flux ratio multiplied by
+  $\lambda_{\mathrm{ref}}/\lambda_{\mathrm{line}}$.  Doublet ratios are free
+  parameters.}
 \label{tab:amp_constraints}
 \end{table}
 
@@ -559,12 +665,14 @@ two levels of granularity, both defined in \texttt{data/emline-constraints.yaml}
 \begin{itemize}
 \item \textbf{Per kinematic group}: each group carries \texttt{free\_vshift} and
   \texttt{free\_sigma} boolean flags.  When a flag is \texttt{true}, the corresponding
-  parameter type ($\Delta v$ or $s$) is freed for every member of that group in the
-  relaxed model, with one exception: lines that belong to any amplitude-constrained
-  doublet pair (Section~\ref{ssec:amp_constraints}) are never freed kinematically,
-  because releasing them individually would allow transitions originating from the same
-  upper level to acquire different velocity shifts or line widths.  Groups with both
-  flags \texttt{false} are not relaxed.
+  parameter type ($\Delta v$ or $s$) is freed in the relaxed model for every member of
+  that group which is detected with $S/N>5$ in the primary fit (based on the amplitude
+  uncertainty at fixed kinematics); undetected lines would only fit the noise and dilute
+  the significance of any real improvement.  The two lines of a doublet
+  (Section~\ref{ssec:amp_constraints}), whether its ratio is fixed or free, arise from the
+  same gas, so they always have the same velocity shift and width.  A doublet is therefore
+  freed as a pair, if at least one of its lines is detected.  Groups with both flags
+  \texttt{false} are not relaxed.
 
 \item \textbf{Per profile}: the fields \texttt{enabled}, \texttt{warm\_start},
   \texttt{adopt\_if}, and \texttt{inherit\_in\_mc} control whether the pass runs,
@@ -574,32 +682,33 @@ two levels of granularity, both defined in \texttt{data/emline-constraints.yaml}
 In the default configuration, both kinematic groups of the \emph{narrow-only} profile
 have \texttt{free\_vshift: true} and \texttt{free\_sigma: false}: individual velocity
 shifts $\Delta v$ are freed so that each line can absorb small wavelength-calibration
-offsets, while line widths $s$ remain shared within the group.  Doublet-constrained
-lines---[O\,\textsc{ii}]~$\lambda\lambda$3726,3729;
-[S\,\textsc{ii}]~$\lambda\lambda$6716,6731;
-[N\,\textsc{ii}]~$\lambda\lambda$6548,6584;
-[O\,\textsc{iii}]~$\lambda\lambda$4959,5007;
-[O\,\textsc{ii}]~$\lambda\lambda$7320,7330;
-and Mg\,\textsc{ii}~$\lambda\lambda$2796,2803---retain their kinematic ties even when
-\texttt{free\_vshift} is \texttt{true}.  For the \emph{narrow+broad} profile, all three
+offsets, while line widths $s$ remain shared within the group.  For example, the
+[O\,\textsc{ii}]~$\lambda\lambda$3726,3729 doublet can shift with respect to
+[O\,\textsc{iii}]~$\lambda$5007, but its two lines cannot shift with respect to one another.
+The exceptions are [O\,\textsc{iii}]~$\lambda$4959, which always moves with the anchor of its
+group, and the Mg\,\textsc{ii} doublet and He\,\textsc{ii}~$\lambda$4686, which are in their
+own groups.  For the \emph{narrow+broad} profile, all three
 groups have both flags set to \texttt{false}; the pass is nominally enabled but produces
 no free parameters and is therefore a no-op in the current default configuration.
 
 \paragraph{Warm-start bounds.}
-Each freed parameter is initialized at its primary best-fit value (\texttt{warm\_start:
+Each free kinematic parameter---the group anchors as well as the newly freed
+members---is initialized at its primary best-fit value (\texttt{warm\_start:
 true}) and constrained to remain within a symmetric window of half-width
 $\delta_v$\,(km\,s$^{-1}$) for velocity shifts or $\delta_s$\,(km\,s$^{-1}$) for
 line widths, both specified per kinematic group.  If the warm-start value lies within
-1\,km\,s$^{-1}$ of the existing optimizer boundary the tightening is skipped for that
+1\,km\,s$^{-1}$ of an existing bound the tightening is skipped for that
 parameter, preventing ill-constrained parameters from being anchored near a wall.
 Default values are $\delta_v = 100$\,km\,s$^{-1}$ and $\delta_s = 100$\,km\,s$^{-1}$
 for narrow-line groups, and $\delta_v = 500$\,km\,s$^{-1}$ and
 $\delta_s = 1{,}000$\,km\,s$^{-1}$ for broad-line groups.
 
 \paragraph{Adoption.}
-The relaxed solution is adopted only if the global $\chi^2$ improvement exceeds the
-number of additional free parameters (\texttt{chi2\_improves}); otherwise the primary
-result is retained.  The adoption decision is a single global comparison rather than
+The relaxed solution is adopted only if the decrease in the global $\chi^2$ is
+significant (\texttt{chi2\_improves}); otherwise the primary result is retained.
+Specifically, we require the probability that noise alone would produce a larger
+decrease, given a $\chi^2$ distribution with as many degrees of freedom as there are
+additional free parameters, to be less than 1\%.  The adoption decision is a single global comparison rather than
 per-group, because the total $\chi^2$ is not decomposable by kinematic group when line
 profiles overlap spectrally.  Monte Carlo realizations use the structure of whichever
 model was adopted for the nominal fit and do not independently re-evaluate the adoption
@@ -610,6 +719,8 @@ criterion (\texttt{inherit\_in\_mc: true}).
 
 The deconvolved-resolution-matrix framework follows the implementation
 by Sergey Koposov (rvspecfit) and the original bin-integration model
-is due to Buhler (2024).
+is due to Buhler (2024).  The solver is based on the variable projection method
+of Golub \& Pereyra (1973) and the bounded least-squares algorithm of Stark \&
+Parker (1995).
 
 \end{document}

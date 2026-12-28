@@ -33,23 +33,27 @@ described in the :ref:`data model<fastspec datamodel>` pages.
     .. code-block:: bash
 
         fastspec --help
-        usage: fastspec [-h] -o OUTFILE [--mp MP] [-n NTARGETS] [--firsttarget FIRSTTARGET] [--targetids TARGETIDS] [--input-redshifts INPUT_REDSHIFTS] [--input-seeds INPUT_SEEDS]
-                        [--seed SEED] [--nmonte NMONTE] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds VDISP_BOUNDS VDISP_BOUNDS] [--zmin ZMIN] [--no-broadlinefit]
-                        [--ignore-photometry] [--ignore-quasarnet] [--constrain-age] [--no-smooth-continuum] [--imf IMF] [--templateversion TEMPLATEVERSION] [--templates TEMPLATES]
-                        [--redrockfile-prefix REDROCKFILE_PREFIX] [--specfile-prefix SPECFILE_PREFIX] [--qnfile-prefix QNFILE_PREFIX] [--mapdir MAPDIR] [--fphotodir FPHOTODIR]
-                        [--fphotofile FPHOTOFILE] [--emlinesfile EMLINESFILE] [--redux_dir REDUX_DIR] [--specproddir SPECPRODDIR] [--uncertainty-floor UNCERTAINTY_FLOOR]
-                        [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--debug-plots] [--verbose]
+        usage: fastspec [-h] -o OUTFILE [--mp MP] [-n NTARGETS] [--firsttarget FIRSTTARGET] [--targetids TARGETIDS] [--input-redshifts INPUT_REDSHIFTS] [--redux_dir REDUX_DIR]
+                        [--specprod SPECPROD] [--redrockfile-prefix REDROCKFILE_PREFIX] [--specfile-prefix SPECFILE_PREFIX] [--qnfile-prefix QNFILE_PREFIX]
+                        [--templates TEMPLATES] [--templateversion TEMPLATEVERSION] [--imf IMF] [--emlinesfile EMLINESFILE] [--constraintsfile CONSTRAINTSFILE]
+                        [--cosmology {flatLCDM}] [--omega-m OMEGA_M] [--mapdir MAPDIR] [--fphotodir FPHOTODIR] [--fphotofile FPHOTOFILE] [--seed SEED]
+                        [--input-seeds INPUT_SEEDS] [--nmonte NMONTE] [--zmin ZMIN] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds MIN MAX] [--tauv-bounds MIN MAX]
+                        [--vdisp-nbin VDISP_NBIN] [--no-broadlinefit] [--ignore-photometry] [--ignore-quasarnet] [--constrain-age] [--no-smooth-continuum]
+                        [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR] [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--write-models]
+                        [--debug-plots] [--verbose]
                         redrockfiles [redrockfiles ...]
-
-        positional arguments:
-          redrockfiles          Full path to input redrock file(s).
 
         options:
           -h, --help            show this help message and exit
-          -o OUTFILE, --outfile OUTFILE
-                                Full path to output filename (required). (default: None)
+
+        I/O and parallelism:
+          redrockfiles          Full path to input redrock file(s).
+          -o, --outfile OUTFILE
+                                Full path to output filename (required).
           --mp MP               Number of multiprocessing threads per MPI rank. (default: 1)
-          -n NTARGETS, --ntargets NTARGETS
+
+        Target selection:
+          -n, --ntargets NTARGETS
                                 Number of targets to process in each file. (default: None)
           --firsttarget FIRSTTARGET
                                 Index of first object to to process in each file, zero-indexed. (default: 0)
@@ -57,47 +61,72 @@ described in the :ref:`data model<fastspec datamodel>` pages.
                                 Comma-separated list of TARGETIDs to process. (default: None)
           --input-redshifts INPUT_REDSHIFTS
                                 Comma-separated list of input redshifts corresponding to the (required) --targetids input. (default: None)
-          --input-seeds INPUT_SEEDS
-                                Comma-separated list of input random-number seeds corresponding to the (required) --targetids input. (default: None)
-          --seed SEED           Random seed for Monte Carlo reproducibility; ignored if --input-seeds is passed. (default: 1)
-          --nmonte NMONTE       Number of Monte Carlo realizations. (default: 50)
-          --vdisp-nominal VDISP_NOMINAL
-                                Nominal (default) velocity dispersion in km/s. (default: 250.0)
-          --vdisp-bounds VDISP_BOUNDS VDISP_BOUNDS
-                                Nominal (default) velocity dispersion in km/s. (default: (75.0, 500.0))
-          --zmin ZMIN           Override the default minimum redshift required for modeling. (default: None)
-          --no-broadlinefit     Do not model broad Balmer and helium line-emission. (default: True)
-          --ignore-photometry   Ignore the broadband photometry during model fitting. (default: False)
-          --ignore-quasarnet    Do not use QuasarNet to improve QSO redshifts. (default: True)
-          --constrain-age       Constrain the age of the SED. (default: False)
-          --no-smooth-continuum
-                                Do not fit the smooth continuum. (default: False)
-          --imf IMF             Initial mass function. (default: chabrier)
-          --templateversion TEMPLATEVERSION
-                                Template version number. (default: 2.0.0)
-          --templates TEMPLATES
-                                Optional full path and filename to the templates. (default: None)
+
+        Data locations:
+          --redux_dir REDUX_DIR
+                                Optional full path $DESI_SPECTRO_REDUX. (default: None)
+          --specprod SPECPROD   Optional override of the on-disk spectroscopic production directory name under --redux_dir, when it differs from the SPECPROD dependency
+                                recorded in the Redrock/coadd file headers (e.g., a relocated or "mini" production tree). (default: None)
           --redrockfile-prefix REDROCKFILE_PREFIX
                                 Prefix of the input Redrock file name(s). (default: redrock-)
           --specfile-prefix SPECFILE_PREFIX
                                 Prefix of the spectral file(s). (default: coadd-)
           --qnfile-prefix QNFILE_PREFIX
                                 Prefix of the QuasarNet afterburner file(s). (default: qso_qn-)
+
+        Physical model and photometry:
+          --templates TEMPLATES
+                                Optional full path and filename to the templates. (default: None)
+          --templateversion TEMPLATEVERSION
+                                Template version number. (default: 2.2.0)
+          --imf IMF             Initial mass function. (default: chabrier)
+          --emlinesfile EMLINESFILE
+                                Table of all the known emission lines. (default: None)
+          --constraintsfile CONSTRAINTSFILE
+                                YAML file with the emission lines to fit and their constraints. (default: None)
+          --cosmology {flatLCDM}
+                                Use an alternate cosmology model instead of the tabulated DESI fiducial cosmology. (default: None)
+          --omega-m OMEGA_M     Matter density parameter; only used with --cosmology flatLCDM (h is fixed at 1). (default: 0.3)
           --mapdir MAPDIR       Optional directory name for the dust maps. (default: None)
           --fphotodir FPHOTODIR
                                 Top-level location of the source photometry. (default: None)
           --fphotofile FPHOTOFILE
                                 Photometric information file. (default: None)
-          --emlinesfile EMLINESFILE
-                                Emission line parameter file. (default: None)
-          --redux_dir REDUX_DIR
-                                Optional full path $DESI_SPECTRO_REDUX. (default: None)
-          --specproddir SPECPRODDIR
-                                Optional directory name for the spectroscopic production. (default: None)
+
+        Monte Carlo:
+          --seed SEED           Random seed for Monte Carlo reproducibility; ignored if --input-seeds is passed. (default: 1)
+          --input-seeds INPUT_SEEDS
+                                Comma-separated list of input random-number seeds corresponding to the (required) --targetids input. (default: None)
+          --nmonte NMONTE       Number of Monte Carlo realizations. (default: 50)
+
+        Fitting options:
+          --zmin ZMIN           Override the default minimum redshift required for modeling. (default: None)
+          --vdisp-nominal VDISP_NOMINAL
+                                Nominal (default) velocity dispersion in km/s. (default: 150.0)
+          --vdisp-bounds MIN MAX
+                                Minimum and maximum velocity dispersion in km/s, given as two space-separated values, e.g. --vdisp-bounds 50 500. (default: (50.0, 500.0))
+          --tauv-bounds MIN MAX
+                                Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; equal values fix tau(V), e.g. --tauv-
+                                bounds 0 0. (default: (0.0, 2.0))
+          --vdisp-nbin VDISP_NBIN
+                                Number of grid points for the velocity dispersion chi2 scan. (default: 6)
+          --no-broadlinefit     Do not model broad Balmer and helium line-emission. (default: True)
+          --ignore-photometry   Ignore the broadband photometry during model fitting. (default: False)
+          --ignore-quasarnet    Do not use QuasarNet to improve QSO redshifts. (default: True)
+          --constrain-age       Constrain the age of the SED. (default: False)
+          --no-smooth-continuum
+                                Do not fit the smooth continuum. (default: False)
+          --smooth-knot-spacing SMOOTH_KNOT_SPACING
+                                Approximate knot spacing of the smooth-continuum spline in Angstroms. (default: 800.0)
           --uncertainty-floor UNCERTAINTY_FLOOR
                                 Minimum fractional uncertainty to add in quadrature to the formal inverse variance spectrum. (default: 0.01)
           --minsnr-balmer-broad MINSNR_BALMER_BROAD
                                 Minimum broad Balmer S/N to force broad+narrow-line model. (default: 2.5)
+
+        Output:
+          --write-models        Write the best-fitting model spectra to a MODELS extension. (default: False)
+
+        Debugging:
           --debug-plots         Generate a variety of debugging plots (written to $PWD). (default: False)
           --verbose             Be verbose (for debugging purposes). (default: False)
 
@@ -148,6 +177,10 @@ See the :ref:`fastspec data model<fastspec datamodel>` for a full description
 of the output file. Visualize the results using ``fastqa``::
 
   fastqa ./fastspec-example.fits --outdir ./
+
+``fastqa`` gets the templates, line list, cosmology, and other non-default
+fitting options from the header of the catalog; command-line options, if any, take
+precedence.
 
 .. dropdown:: Click to view the logging output.
 
@@ -207,8 +240,24 @@ Running fastspec with External Photometry
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 By default ``fastspec`` reads broadband photometry from the *Legacy Surveys*
-DR9 catalog. To use a custom photometric dataset instead, pass two additional
-arguments:
+DR9 catalogs. To use DR11 instead (or, similarly, DR10, which only covers the
+south), specify both the parameter file and the location of the catalogs::
+
+  fastspec redrock.fits -o fastspec.fits \
+    --fphotofile=/path/to/fastspecfit/data/legacysurvey-dr11.yaml \
+    --fphotodir=$DESI_ROOT/external/legacysurvey/dr11
+
+``$FPHOTO_DIR`` can be used instead of ``--fphotodir``. The parameter file is
+installed with the code; its location is given by::
+
+  python -c "from importlib.resources import files; print(files('fastspecfit') / 'data/legacysurvey-dr11.yaml')"
+
+The DR10 and DR11 sources are the nearest ones within 1 arcsecond of each target,
+because the identifiers from DESI targeting are for DR9. These releases include
+*i*-band photometry, but not in the north (``PHOTSYS=N``), where ``FLUX_I`` and
+``FLUX_IVAR_I`` are zero.
+
+To use a custom photometric dataset, pass the same two arguments:
 
 * ``--fphotodir`` — path to a FITS file containing the photometric catalog,
   with the FITS extension name (optionally) appended in square brackets
@@ -362,46 +411,45 @@ description of the output file.
 Plotting the Best-Fit Model
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``MODELS`` extension stores the best-fit spectral components, making it
-straightforward to generate custom figures:
+The best-fitting model spectra can be built from the catalog, making it
+straightforward to generate custom figures (see :ref:`Model Spectra<model
+spectra>`):
 
 .. code-block:: python
 
-  import numpy as np
-  import fitsio
-  from astropy.table import Table
+  import os
   import matplotlib.pyplot as plt
 
   from desiutil.dust import dust_transmission
   from desispec.io import read_spectra
   from desispec.coaddition import coadd_cameras
 
-  specfile = '$DESI_SPECTRO_REDUX/iron/healpix/sv1/bright/71/7108/coadd-sv1-bright-7108.fits'
+  from fastspecfit.io import read_fastspecfit
+  from fastspecfit.models import build_models
+
+  specfile = os.path.expandvars('$DESI_SPECTRO_REDUX/loa/healpix/sv1/bright/71/7108/coadd-sv1-bright-7108.fits')
   fastfile = 'fastspec-example.fits'
 
-  meta = Table(fitsio.read(fastfile, 'METADATA'))
-  fast = Table(fitsio.read(fastfile, 'FASTSPEC'))
+  cat = read_fastspecfit(fastfile)
+  spec = read_spectra(specfile).select(targets=cat.meta['TARGETID'])
+  models = build_models(cat, coadd=spec) # at the DESI resolution
 
-  models, hdr = fitsio.read(fastfile, 'MODELS', header=True)
-  modelwave = hdr['CRVAL1'] + np.arange(hdr['NAXIS1']) * hdr['CDELT1']
-
-  spec = read_spectra(specfile).select(targets=meta['TARGETID'])
   coadd_spec = coadd_cameras(spec)
   bands = coadd_spec.bands[0]
 
-  mw_transmission_spec = dust_transmission(coadd_spec.wave[bands], meta['EBV'])
+  mw_transmission_spec = dust_transmission(coadd_spec.wave[bands], cat.meta['EBV'])
 
   fig, (ax1, ax2) = plt.subplots(2, 1, sharex=True)
   ax1.plot(coadd_spec.wave[bands], coadd_spec.flux[bands].flatten() / mw_transmission_spec,
            color='gray', alpha=0.7, label='Data')
-  ax1.plot(modelwave, models[0, 0, :], label='Stellar Continuum Model', ls='-', color='blue')
-  ax1.plot(modelwave, models[0, 1, :], label='Smooth Continuum Correction', ls='--', color='k')
+  ax1.plot(models.wave, models.continuum, label='Stellar Continuum Model', ls='-', color='blue')
+  ax1.plot(models.wave, models.smooth, label='Smooth Continuum Correction', ls='--', color='k')
   ax1.set_ylim(-2.5, 7.5)
   ax1.legend(fontsize=8, loc='upper right')
 
   ax2.plot(coadd_spec.wave[bands], coadd_spec.flux[bands].flatten() / mw_transmission_spec,
            color='gray', alpha=0.7, label='Data')
-  ax2.plot(modelwave, np.sum(models, axis=1).flatten(), label='Final Model', ls='-', color='red')
+  ax2.plot(models.wave, models.total, label='Final Model', ls='-', color='red')
   ax2.legend(fontsize=8, loc='upper left')
   ax2.set_xlabel(r'Observed-frame Wavelength ($\AA$)')
 
@@ -419,13 +467,155 @@ straightforward to generate custom figures:
    spectra, so the observed data must be dereddened before plotting, as shown
    above.
 
+.. _`stackfit example`:
+
 Generating and Fitting Stacked Spectra
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+``stackfit`` models one or more stacked spectra using the same algorithms as
+``fastspec`` but without broadband photometry. The input spectra can be generated
+using the ``fastspecfit.stacking`` module or any other code which writes the
+:ref:`file format<stackfit input>` described below.
+
+The following example stacks five luminous red galaxies (LRGs) at
+:math:`z\approx0.4` from the *loa* spectroscopic production:
+
+.. code-block:: python
+
+  import numpy as np
+  from astropy.table import Table
+  from desispec.io.spectra import read_spectra_parallel
+  from fastspecfit.stacking import prepare_spectra, stack_spectra, write_stacks
+
+  targets = Table({
+      'TARGETID': [39627763635720044, 39627829507262695, 39627921001810574,
+                   39633290050669693, 39627775727900698],
+      'SURVEY': ['sv3'] * 5,
+      'PROGRAM': ['dark'] * 5,
+      'HEALPIX': [26275, 27247, 26091, 11425, 26276],
+      'Z': [0.4052904, 0.4115871, 0.4462854, 0.4474019, 0.4263607],
+  })
+
+  spectra = read_spectra_parallel(targets, specprod='loa', nproc=1)
+
+  # correct for Galactic extinction and shift to the rest frame
+  prepared = prepare_spectra(spectra, targets['Z'].value)
+
+  # normalize at 4500 Angstrom and stack
+  stack = stack_spectra(prepared, normwave=(4475., 4525.))
+
+  stackinfo = Table({'STACKID': [0], 'Z': [0.], 'NOBJ': [stack['nobj']]})
+  write_stacks('stack-example.fits', [stack], stackinfo)
+
+By default, ``stack_spectra`` computes the inverse-variance weighted mean on a
+grid of 0.8 Angstrom pixels and propagates the individual resolution matrices
+into the resolution matrix of the stack. Some of the optional arguments are:
+
+* ``weighting='uniform'`` — weight every object equally.
+* ``weights`` — relative weight of each object.
+* ``nboot`` — number of bootstrap samples used to estimate the uncertainties,
+  which then include the object-to-object scatter.
+
+To model the stacked spectrum, provide ``stackfit`` the name of the input file
+and an output filename::
+
+  stackfit ./stack-example.fits --outfile ./stackfit-example.fits
+
+.. dropdown:: Click to view the logging output.
+
+    .. code-block:: none
+
+        INFO:fastspecfit.py:144:parse: fastspec stack-example.fits --outfile ./stackfit-example.fits
+        INFO:fastspecfit.py:381:fastspec: fsftime 0.46 sec for sc_data_init at 2026-12-12T17:17:12.897
+        INFO:fastspecfit.py:394:fastspec: Cached stellar templates /path/to/templates/2.2.0/ftemplates-chabrier-2.2.0.fits
+        INFO:fastspecfit.py:395:fastspec: Cached emission-line table /path/to/fastspecfit/py/fastspecfit/data/emlines.ecsv
+        INFO:fastspecfit.py:396:fastspec: Cached photometric filters and parameters /path/to/fastspecfit/py/fastspecfit/data/stacked-phot.yaml
+        INFO:fastspecfit.py:397:fastspec: Cached cosmology TabulatedDESI(file=/path/to/fastspecfit/py/fastspecfit/data/desi_fiducial_cosmology.dat)
+        INFO:fastspecfit.py:398:fastspec: Cached Inoue+2014 IGM attenuation parameters.
+        INFO:io.py:1297:read_stacked: specprod=stacked, coadd_type=stacked, survey=stacked, program=stacked, healpix=0
+        INFO:io.py:1352:read_stacked: Reading 1 spectrum from stack-example.fits
+        WARNING:io.py:1361:read_stacked: 1/1 input redshifts are zero or negative; setting to 1e-8!
+        INFO:fastspecfit.py:242:fastspec_one: Continuum- and emission-line fitting object 0 [stackid 0, seed 2032329983, z=0.000000].
+        INFO:continuum.py:1919:continuum_fastspec: Median spectral S/N_brz=15.99
+        INFO:continuum.py:1782:vdisp_by_chi2scan: Initial velocity dispersion fit succeeded: delta-chi2=984>25, vdisp_init=230 km/s
+        INFO:continuum.py:2099:continuum_fastspec: Skipping aperture correction since no bands were fit.
+        INFO:continuum.py:2390:continuum_specfit: Smooth continuum (delta-chi2, ndof, rms): brz=(327.8, 8, 1.454%)
+        INFO:continuum.py:2589:continuum_specfit: vdisp=232.53+/-9.38 km/s log(M/Msun)=11.61+/-0.02 tau(V)=0.00+/-0.01 Age=7.93+/-0.58 Gyr SFR=0.00+/-0.00 Msun/yr Z/Zsun=0.00
+        INFO:emlines.py:2050:emline_specfit: delta(v) UV=-0.0 km/s Balmer broad=-0.0 km/s narrow=-19.6+/-18.6 km/s
+        INFO:emlines.py:2060:emline_specfit: sigma UV=0 km/s Balmer broad=0 km/s narrow=112+/-15 km/s
+        INFO:emlines.py:2094:emline_specfit: Dn(4000)=1.731 in the emission-line subtracted spectrum.
+        INFO:fastspecfit.py:290:fastspec_one: fsftime 8.34 sec for fastspec_one [stackid=0] at 2026-12-12T17:17:21.313
+        INFO:fastspecfit.py:534:fastspec: fsftime 8.42 sec for fit_all [nobj=1,8.42s/obj/core] at 2026-12-12T17:17:21.391
+        INFO:io.py:1832:write: Writing 1 object to ./stackfit-example.fits
+        INFO:io.py:1911:write_fastspecfit: fsftime 0.51 sec for write_fastspecfit [file=stackfit-example.fits] at 2026-12-12T17:17:22.142
+
+|
+
+The output file has the same :ref:`data model<fastspec datamodel>` as
+``fastspec``, except that objects are identified by ``STACKID`` instead of
+``TARGETID``. Generate the QA figure with::
+
+  fastqa ./stackfit-example.fits --redrockfiles ./stack-example.fits --outdir ./
+
+.. dropdown:: Click to view the logging output.
+
+    .. code-block:: none
+
+        INFO:qa.py:2014:parse: /path/to/fastspecfit/bin/fastqa ./stackfit-example.fits --redrockfiles ./stack-example.fits --outdir ./ --overwrite
+        INFO:io.py:1672:read_fastspecfit: Read 1 object(s) from ./stackfit-example.fits
+        INFO:qa.py:2114:fastqa: Building QA for 1 objects.
+        INFO:qa.py:2177:fastqa: Cached stellar templates /path/to/templates/2.2.0/ftemplates-chabrier-2.2.0.fits
+        INFO:qa.py:2178:fastqa: Cached emission-line table /path/to/fastspecfit/py/fastspecfit/data/emlines.ecsv
+        INFO:qa.py:2179:fastqa: Cached photometric filters and parameters /path/to/fastspecfit/py/fastspecfit/data/stacked-phot.yaml
+        INFO:qa.py:2180:fastqa: Cached cosmology TabulatedDESI(file=/path/to/fastspecfit/py/fastspecfit/data/desi_fiducial_cosmology.dat)
+        INFO:qa.py:2181:fastqa: Cached Inoue+2014 IGM attenuation parameters.
+        INFO:io.py:1297:read_stacked: specprod=stacked, coadd_type=stacked, survey=stacked, program=stacked, healpix=0
+        INFO:io.py:1352:read_stacked: Reading 1 spectrum from ./stack-example.fits
+        WARNING:io.py:1361:read_stacked: 1/1 input redshifts are zero or negative; setting to 1e-8!
+        INFO:qa.py:1942:qa_fastspec: Writing ./fastspec-stacked-0.png
+
+|
+
+.. figure:: _static/fastspec-stacked-0.png
+   :target: _static/fastspec-stacked-0.png
+
+
+The large panel shows the stacked spectrum (light purple) and best-fitting model
+(dark purple), and the smaller panels show the data and best-fit model for the
+emission lines within the spectral range.
+
 .. note::
 
-   Documentation and examples for generating and fitting stacked spectra
-   with ``stackfit`` will be added here.
+   Quantities which depend on the absolute flux or luminosity distance, like the
+   stellar mass, star-formation rate, and absolute magnitudes, are not meaningful
+   for stacks which have been normalized or shifted to the rest frame.
+
+.. _`stackfit input`:
+
+Input File Format
+^^^^^^^^^^^^^^^^^
+
+The input file must contain the following extensions, where *nstack* is the
+number of stacked spectra, *npix* is the number of pixels, and *ndiag* is the
+number of diagonals of the resolution matrix:
+
+* ``FLUX`` — flux density, with dimensions [*nstack*, *npix*], corrected for
+  Galactic extinction.
+* ``IVAR`` — inverse variance, with dimensions [*nstack*, *npix*].
+* ``RES`` — resolution matrix, with dimensions [*nstack*, *ndiag*, *npix*], in the
+  same format as the DESI coadded spectra. At least 11 diagonals are required.
+* ``WAVE`` — wavelength in Angstroms, with dimensions [*npix*], common to all the
+  spectra. We recommend 0.8 Angstrom pixels, which is the pixel size assumed
+  when fitting the emission lines.
+* ``STACKINFO`` — binary table with one row per stack and, at minimum, a unique
+  ``STACKID`` and the redshift of the stack, ``Z``.
+
+.. note::
+
+   Pixels with no information should have zero flux and inverse variance;
+   ``stackfit`` will not fit spectra with non-finite values. In addition, the
+   emission-line widths are only corrected for the instrumental resolution
+   represented by ``RES``.
 
 .. _fitting_at_scale:
 
@@ -516,9 +706,10 @@ iterate over all available values. For example, to plan a full SV3 run::
   INFO:mpi.py:309:plan: Found 1023/1023 redrockfiles (left) to do.
   INFO:mpi.py:326:plan: Skipping 70 files with no targets.
 
-To fit broadband photometry instead of spectroscopy, add ``--fastphot``::
+To fit broadband photometry instead of spectroscopy, add ``--mode fastphot`` (or
+its alias, ``--fastphot``)::
 
-  mpi-fastspecfit --specprod iron --survey sv3 --outdir-data . --plan --fastphot
+  mpi-fastspecfit --specprod iron --survey sv3 --outdir-data . --plan --mode fastphot
   INFO:mpi.py:223:_findfiles: Building file list for survey=sv3 and program=bright
   INFO:mpi.py:223:_findfiles: Building file list for survey=sv3 and program=dark
   INFO:mpi.py:223:_findfiles: Building file list for survey=sv3 and program=other
@@ -537,6 +728,10 @@ To fit broadband photometry instead of spectroscopy, add ``--fastphot``::
   mpi-fastspecfit --specprod iron --coadd-type perexp --tile 80613 --outdir-data . --plan
   INFO:mpi.py:309:plan: Found 283/283 redrockfiles (left) to do.
 
+All the options which affect the fitting results (e.g., ``--nmonte``,
+``--uncertainty-floor``, or ``--no-broadlinefit``) are the same as for
+``fastspec`` and ``fastphot``.
+
 Slurm Batch Jobs
 ~~~~~~~~~~~~~~~~
 
@@ -547,10 +742,48 @@ Slurm Batch Jobs
 Merging Output Catalogs
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-.. note::
+After fitting, use ``--merge`` to combine the output files into merged catalogs,
+which are written to ``OUTDIR_DATA/SPECPROD/catalogs`` unless ``--mergedir`` is
+specified. The merge does not use MPI; instead, use ``--mp`` to set the number of
+processes which read the files::
 
-   Documentation on merging per-healpix output files into a single catalog
-   will be added here.
+  mpi-fastspecfit --specprod iron --outdir-data . --merge --nompi --mp 32
+
+This writes the ``sv``, ``special``, ``main-bright``, ``main-dark``, and
+``main-backup`` catalogs in HDF5 format (see :ref:`Merged HDF5
+Catalogs<reading merged catalogs>`). Existing catalogs are skipped unless
+``--overwrite`` is used. To merge only some of them, use ``--survey`` and
+``--program``::
+
+  mpi-fastspecfit --specprod iron --outdir-data . --merge --nompi --mp 32 \
+    --survey main --program dark
+
+The ``sv`` catalog is only written if all its surveys (``cmx``, ``sv1``, ``sv2``,
+and ``sv3``) and all the programs are requested, and ``special`` if all the
+programs are requested; otherwise, there is one catalog for each survey and
+program, e.g., ``sv3-dark``.
+
+Other options:
+
+* ``--mode fastphot`` merges the ``fastphot`` files.
+* ``--samplefile`` merges the files of a sample, and ``--merge-suffix`` sets the
+  name of the catalog.
+* ``--merge-format fits`` writes one FITS catalog for each survey and program.
+  This requires enough memory for the whole catalog, so ``main-bright`` and
+  ``main-dark`` are divided by healpixel using ``--merge-nside`` (1 by default, or
+  0 to not divide them).
+
+All the files in a catalog must have been fit using the same
+``--smooth-knot-spacing``, because it determines the number of values in the
+``SMOOTHKNOTS_{B,R,Z}`` and ``SMOOTHCOEFF_{B,R,Z}`` columns.
+
+To check the catalogs and per-healpix files, and to print a summary, use::
+
+  validate-fast-vac --vacdir ./iron
+  vac-statistics --specprod iron --vacdir ./iron
+
+To check the measurements themselves, or to compare them with another version, see
+:ref:`validation`.
 
 .. _`Redrock`: https://github.com/desihub/redrock
 .. _`tutorial-fastspecfit.ipynb`: https://github.com/desihub/fastspecfit/blob/main/doc/nb/tutorial-fastspecfit.ipynb

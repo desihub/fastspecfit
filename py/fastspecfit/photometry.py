@@ -6,12 +6,13 @@ Tools for handling filters and photometry calculations.
 
 """
 import os
+import re
 import numpy as np
 import fitsio
 from astropy.table import Table
 
 from fastspecfit.logger import log
-from fastspecfit.util import trapz, C_LIGHT, FLUXNORM
+from fastspecfit.util import trapz, read_table, C_LIGHT, FLUXNORM
 
 # Ported from desitarget.io (see https://github.com/desihub/desitarget/issues/893)
 # to avoid desitarget.io's module-level desimodel import.
@@ -293,6 +294,9 @@ class Photometry(object):
             from synthesized photometry.
         synth_maggies_obs : :class:`numpy.ndarray`
             Synthesized observed-frame photometry in maggies.
+        obsband : :class:`numpy.ndarray`
+            Index (into ``filters_obs``) of the observed-frame bandpass used to
+            derive each value of ``absmag``, or -1 if it was synthesized.
 
         Notes
         -----
@@ -300,8 +304,9 @@ class Photometry(object):
         effective wavelength most closely matches the desired band-shifted
         absolute-magnitude band (and which meets the ``snrmin`` threshold),
         minimizing the K-correction. When no qualifying bandpass is available,
-        ``ivarabsmag`` is set to zero and ``absmag`` falls back to
-        ``synth_absmag``.
+        ``ivarabsmag`` is set to zero, ``absmag`` falls back to
+        ``synth_absmag``, ``obsband`` is -1, and ``kcorr`` is relative to the
+        bandpass which is nearest in wavelength.
 
         """
         if filters_obs is None:
@@ -318,7 +323,8 @@ class Photometry(object):
             absmag = np.zeros(nabs, dtype='f8')
             ivarabsmag = np.zeros(nabs, dtype='f8')
             synth_maggies_obs = np.zeros(len(nanomaggies))
-            return kcorr, absmag, ivarabsmag, synth_maggies_obs
+            obsband = np.full(nabs, -1, dtype=np.int16)
+            return kcorr, absmag, ivarabsmag, synth_maggies_obs, obsband
 
         maggies = nanomaggies * 1e-9
         ivarmaggies = (ivar_nanomaggies / 1e-9**2) * bands_to_fit
@@ -354,7 +360,9 @@ class Photometry(object):
             absmag[I] = -2.5 * np.log10(maggies[oband[I]]) - dmod - kcorr[I]
             ivarabsmag[I] = maggies[oband[I]]**2 * ivarmaggies[oband[I]] * C
 
-        return kcorr, absmag, ivarabsmag, synth_maggies_obs
+        obsband = np.where(I, oband, -1).astype(np.int16)
+
+        return kcorr, absmag, ivarabsmag, synth_maggies_obs, obsband
 
 
     @staticmethod
@@ -676,6 +684,10 @@ class Photometry(object):
         frame), following eq. 11 of Bruzual (1983). Returns zeros when
         wavelength coverage is insufficient or integration fails.
 
+        ``wave`` does not have to be sorted (e.g., the concatenated camera
+        spectra); pixels at the same wavelength are combined with
+        inverse-variance weights.
+
         """
         dn4000, dn4000_ivar = 0., 0.
 
@@ -699,6 +711,8 @@ class Photometry(object):
         else:
             fnu_ivar = np.ones_like(flam) # uniform weights
 
+        dwavemin = 1e-4  # minimum separation of distinct pixels [Angstrom]
+
         def _integrate(wave, flux, ivar, w1, w2):
             from scipy import integrate
             # trim for speed
@@ -711,10 +725,19 @@ class Photometry(object):
             wave = wave[J]
             flux = flux[J]
             ivar = ivar[J]
-            srt = np.argsort(wave)
+            # Sort, and combine pixels at the same wavelength (to within
+            # round-off), as in the camera overlaps.
+            if np.any(np.diff(wave) < dwavemin):
+                srt = np.argsort(wave)
+                wave, flux, ivar = wave[srt], flux[srt], ivar[srt]
+                group = np.hstack((0, np.cumsum(np.diff(wave) > dwavemin)))
+                wave = np.bincount(group, weights=wave) / np.bincount(group)
+                fluxivar = np.bincount(group, weights=flux*ivar)
+                ivar = np.bincount(group, weights=ivar)
+                flux = fluxivar / ivar
             # should never have to extrapolate
-            f1, f2 = np.interp((w1, w2), wave[srt], flux[srt])
-            i1, i2 = np.interp((w1, w2), wave[srt], ivar[srt])
+            f1, f2 = np.interp((w1, w2), wave, flux)
+            i1, i2 = np.interp((w1, w2), wave, ivar)
             # insert the boundary wavelengths then integrate
             I = ((wave > w1) & (wave < w2))
             wave = np.hstack((w1, wave[I], w2))
@@ -724,6 +747,8 @@ class Photometry(object):
             #index = trapz(flux*ivar, x=wave) * index_var
             index_var = 1. / integrate.simpson(y=ivar, x=wave)
             index = integrate.simpson(y=flux*ivar, x=wave) * index_var
+            # variance of the weighted mean: 1/sum(ivar), not 1/integral(ivar)
+            index_var *= (w2 - w1) / np.sum(I)  # mean pixel width
             return index, index_var
 
         blufactor = 3950. - 3850.
@@ -1016,8 +1041,8 @@ def tractorphot_datamodel(from_file=False, datarelease='dr9'):
         If ``True``, read the data model from an actual Tractor catalog on
         disk. Default is ``False``.
     datarelease : :class:`str`, optional
-        Legacy Surveys data release; ``'dr9'`` and ``'dr10'`` are supported.
-        Default is ``'dr9'``.
+        Legacy Surveys data release; ``'dr9'``, ``'dr10'``, and ``'dr11'`` are
+        supported. Default is ``'dr9'``.
 
     Returns
     -------
@@ -1225,7 +1250,7 @@ def tractorphot_datamodel(from_file=False, datarelease='dr9'):
                 ('LS_ID', (1,), '>i8'),
                 ('TARGETID', (1,), '>i8'),
                 ]
-        elif datarelease.lower() == 'dr10':
+        elif datarelease.lower() in ('dr10', 'dr11'):
             COLS = [
                 ('RELEASE', (1,), '>i2'),
                 ('BRICKID', (1,), '>i4'),
@@ -1439,15 +1464,52 @@ def tractorphot_datamodel(from_file=False, datarelease='dr9'):
                 ('TARGETID', (1,), '>i8'),
                 ]
         else:
-            errmsg = f'Unrecognized data release {datarelease}; only dr9 and dr10 currently supported.'
+            errmsg = f'Unrecognized data release {datarelease}; only dr9, dr10, and dr11 currently supported.'
             log.critical(errmsg)
             raise IOError(errmsg)
+
+        if datarelease.lower() == 'dr11':
+            # Like DR10 but with more epochs of WISE light curves, larger
+            # integers, and two new columns. (The northern catalogs do not have
+            # any of the i-band columns.)
+            newtype = {'MASKBITS': '>i4', 'GAIA_PHOT_G_N_OBS': '>i4',
+                       'GAIA_PHOT_BP_N_OBS': '>i4', 'GAIA_PHOT_RP_N_OBS': '>i4'}
+            COLS = [(name, (1, 25) if name.startswith('LC_') else shape, newtype.get(name, dtype))
+                    for name, shape, dtype in COLS]
+            names = [col[0] for col in COLS]
+            COLS.insert(names.index('MJD_MAX') + 1, ('NEAREST_NEIGHBOR', (1,), '>f4'))
+            COLS.insert(names.index('LS_ID') + 1, ('LS_ID_DR11', (1,), '>i8'))
 
         datamodel = Table()
         for col in COLS:
             datamodel[col[0]] = np.zeros(shape=col[1], dtype=col[2])
 
     return datamodel
+
+
+def _infer_datarelease(legacysurveydir):
+    """Supported data release in a path (e.g., ``'dr9'``), or ``None``."""
+    match = re.findall(r'(?<![a-zA-Z0-9])dr(?:9|10|11)(?![0-9])', legacysurveydir)
+    return match[-1] if match else None
+
+
+def _copy_tractor(out, rows, tractor, tractorfile):
+    """Copy Tractor sources into rows of the output table, by column name.
+
+    The *i*-band columns stay at zero (i.e., no data) if they are not in the
+    catalog, as in the north; any other missing column is an error.
+
+    """
+    missing = [col for col in out.colnames if col not in tractor.colnames]
+    unexpected = [col for col in missing if not col.endswith('_I')]
+    if unexpected:
+        errmsg = f"Missing column(s) {', '.join(unexpected)} in {tractorfile}."
+        log.critical(errmsg)
+        raise ValueError(errmsg)
+
+    for col in out.colnames:
+        if col not in missing:
+            out[col][rows] = tractor[col]
 
 
 def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racolumn, deccolumn,
@@ -1487,9 +1549,9 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         tractorfile = os.path.join(legacysurveydir, region, 'tractor', brick[:3], f'tractor-{brick}.fits')
 
         if not os.path.isfile(tractorfile):
-            errmsg = f'Unable to find Tractor catalog {tractorfile}'
-            log.critical(errmsg)
-            raise IOError(errmsg)
+            errmsg = (f'Tractor catalog {tractorfile} not found; set the correct '
+                      f'path via --fphotodir or the $FPHOTO_DIR environment variable.')
+            raise FileNotFoundError(errmsg) # logged by the calling driver
 
         # Some commissioning and SV targets can have brick_primary==False, so don't require it here.
         #<Table length=1>
@@ -1503,7 +1565,7 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         #----------------- ------------------ ------------------ ------ ------ -------
         #39628509856927757 35.333944142134406 31.496490061792002  80611    sv1  bright
 
-        _tractor = fitsio.read(tractorfile, columns=['OBJID', 'BRICK_PRIMARY'], upper=True)
+        _tractor = read_table(tractorfile, upper=True)
         #I = np.where(_tractor['BRICK_PRIMARY'] * np.isin(_tractor['OBJID'], input_cat['BRICK_OBJID']))[0]
         I = np.where(np.isin(_tractor['OBJID'], input_cat['BRICK_OBJID'][idr9]))[0]
 
@@ -1513,17 +1575,20 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         #if len(I) == 0:
         #    return Table()
 
-        tractor_dr9 = Table(fitsio.read(tractorfile, rows=I, upper=True))
+        tractor_dr9 = Table(_tractor[I])
 
-        # sort explicitly in order to ensure order
-        srt = match_to(tractor_dr9['OBJID'], input_cat['BRICK_OBJID'][idr9])
-        tractor_dr9 = tractor_dr9[srt]
+        # Sort explicitly in order to ensure order. Several input rows (e.g.,
+        # per-exposure spectra) can share one Tractor source, so match on the
+        # unique BRICK_OBJID values and broadcast.
+        uobjid, inv = np.unique(input_cat['BRICK_OBJID'][idr9], return_inverse=True)
+        srt = match_to(tractor_dr9['OBJID'], uobjid)
+        tractor_dr9 = tractor_dr9[srt][inv]
         assert(np.all((tractor_dr9['BRICKID'] == input_cat['BRICKID'][idr9])*(tractor_dr9['OBJID'] == input_cat['BRICK_OBJID'][idr9])))
 
         tractor_dr9['LS_ID'] = np.int64(0) # will be filled in at the end
         tractor_dr9['TARGETID'] = input_cat['TARGETID'][idr9]
 
-        out[idr9] = tractor_dr9
+        _copy_tractor(out, idr9, tractor_dr9, tractorfile)
         del tractor_dr9
 
     # use positional matching
@@ -1534,6 +1599,8 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         if restrict_region is not None:
             tractorfile = os.path.join(legacysurveydir, restrict_region, 'tractor', brick[:3], f'tractor-{brick}.fits')
             if not os.path.isfile(tractorfile):
+                log.warning(f'No Tractor catalog for brick {brick} in {legacysurveydir}; '
+                            f'no photometry for {len(ipos)} object(s).')
                 return out
         else:
             tractorfile_north = os.path.join(legacysurveydir, 'north', 'tractor', brick[:3], f'tractor-{brick}.fits')
@@ -1548,37 +1615,42 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
                 else:
                     tractorfile = tractorfile_north
             elif not os.path.isfile(tractorfile_north) and not os.path.isfile(tractorfile_south):
+                log.warning(f'No Tractor catalog for brick {brick} in {legacysurveydir}; '
+                            f'no photometry for {len(ipos)} object(s).')
                 return out
 
-        _tractor = fitsio.read(tractorfile, columns=['RA', 'DEC', 'BRICK_PRIMARY'], upper=True)
+        _tractor = read_table(tractorfile, upper=True)
         iprimary = np.where(_tractor['BRICK_PRIMARY'])[0] # only primary targets
         if len(iprimary) == 0:
             log.warning(f'No primary photometric targets on brick {brick}.')
         else:
             _tractor = _tractor[iprimary]
             coord_tractor = SkyCoord(ra=_tractor['RA']*u.deg, dec=_tractor['DEC']*u.deg)
-            # Some targets can appear twice (with different targetids), so
-            # to make sure we do it right, we have to loop. Example:
+            # Find the nearest source to each target. Some targets can appear
+            # twice (with different targetids), so more than one target can
+            # match the same source. Example:
             #
             #     TARGETID    SURVEY PROGRAM     TARGET_RA          TARGET_DEC    OBJID BRICKID RELEASE  SKY  GAIADR    RA     DEC   GROUP BRICKNAME
             #      int64       str7    str6       float64            float64      int64  int64   int64  int64 int64  float64 float64 int64    str8
             # --------------- ------ ------- ------------------ ----------------- ----- ------- ------- ----- ------ ------- ------- ----- ---------
             # 234545047666699    sv1   other 150.31145983340912 2.587887211205909    11  345369      53     0      0     0.0     0.0     0  1503p025
             # 243341140688909    sv1   other 150.31145983340912 2.587887211205909    13  345369      55     0      0     0.0     0.0     0  1503p025
+            coord_cat = SkyCoord(ra=np.asarray(input_cat[racolumn][ipos])*u.deg,
+                                 dec=np.asarray(input_cat[deccolumn][ipos])*u.deg)
+            indx_tractor, d2d, _ = coord_cat.match_to_catalog_sky(coord_tractor)
+            imatch = np.where(d2d < rad)[0]
+            if len(imatch) > 0:
+                _tractor = Table(_tractor[indx_tractor[imatch]])
+                _tractor['LS_ID'] = np.int64(0) # will be filled in at the end
+                _tractor['TARGETID'] = input_cat['TARGETID'][ipos[imatch]]
+                _copy_tractor(out, ipos[imatch], _tractor, tractorfile)
 
-            for indx_cat, (ra, dec, targetid) in enumerate(zip(input_cat[racolumn][ipos],
-                                                               input_cat[deccolumn][ipos],
-                                                               input_cat['TARGETID'][ipos])):
-                coord_cat = SkyCoord(ra=ra*u.deg, dec=dec*u.deg)
-                indx_tractor, d2d, _ = coord_cat.match_to_catalog_sky(coord_tractor)
-                if d2d < rad:
-                    _tractor = Table(fitsio.read(tractorfile, rows=iprimary[indx_tractor], upper=True))
-                    _tractor['LS_ID'] = np.int64(0) # will be filled in at the end
-                    _tractor['TARGETID'] = targetid
-                    out[ipos[indx_cat]] = _tractor[0]
-
-    # Add a unique DR9 identifier.
-    out['LS_ID'] = (out['RELEASE'].astype(np.int64) << 40) | (out['BRICKID'].astype(np.int64) << 16) | (out['OBJID'].astype(np.int64))
+    # Add a unique identifier. In DR11, use the official one, which has more bits
+    # for OBJID because some bricks have more than 2**16 sources.
+    if 'LS_ID_DR11' in out.colnames:
+        out['LS_ID'] = out['LS_ID_DR11']
+    else:
+        out['LS_ID'] = (out['RELEASE'].astype(np.int64) << 40) | (out['BRICKID'].astype(np.int64) << 16) | (out['OBJID'].astype(np.int64))
 
     assert(np.all(input_cat['TARGETID'] == out['TARGETID']))
 
@@ -1587,7 +1659,7 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
 
 def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
                        legacysurveydir=None, dr9dir=None, radius_match=1.0,
-                       restrict_region=None, columns=None):
+                       restrict_region=None, columns=None, datarelease=None):
     """Retrieve Tractor photometry for all objects in an input catalog.
 
     Matches using ``BRICKID``/``BRICK_OBJID`` when available; falls back to
@@ -1614,6 +1686,9 @@ def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
         both are checked by default.
     columns : array-like or None, optional
         If provided, return only this subset of columns.
+    datarelease : :class:`str` or None, optional
+        Legacy Surveys data release (e.g., ``'dr11'``). By default, infer it
+        from ``legacysurveydir``.
 
     Returns
     -------
@@ -1650,22 +1725,25 @@ def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
     if legacysurveydir is None:
         from desispec.io.meta import get_desi_root_readonly
         desi_root = get_desi_root_readonly()
-        legacysurveydir = os.path.join(desi_root, 'external', 'legacysurvey', 'dr9')
+        legacysurveydir = os.path.join(desi_root, 'external', 'legacysurvey', (datarelease or 'dr9').lower())
 
-    if not os.path.isdir(legacysurveydir):
-        errmsg = (f'Legacy Surveys directory {legacysurveydir} not found; set the correct '
+    if not any(os.path.isdir(os.path.join(legacysurveydir, region)) for region in ('north', 'south')):
+        errmsg = (f'No north or south Tractor catalogs found in {legacysurveydir}; set the correct '
                   f'path via --fphotodir or the $FPHOTO_DIR environment variable.')
-        log.critical(errmsg)
-        raise IOError(errmsg)
+        raise FileNotFoundError(errmsg) # logged by the calling driver
 
-    if 'dr9' in legacysurveydir:
-        datarelease = 'dr9'
-    elif 'dr10' in legacysurveydir:
-        datarelease = 'dr10'
-    else:
-        errmsg = f'Unable to determine data release from {legacysurveydir}; falling back to DR9.'
-        log.warning(errmsg)
-        datarelease = 'dr9'
+    dir_datarelease = _infer_datarelease(legacysurveydir)
+    if datarelease is None:
+        datarelease = dir_datarelease
+        if datarelease is None:
+            log.warning(f'Unable to determine data release from {legacysurveydir}; falling back to DR9.')
+            datarelease = 'dr9'
+    elif dir_datarelease is not None and dir_datarelease != datarelease.lower():
+        errmsg = (f'Expected {datarelease.upper()} photometry but {legacysurveydir} is '
+                  f'{dir_datarelease.upper()}; use the correct combination of --fphotofile and '
+                  '--fphotodir (or $FPHOTO_DIR).')
+        log.critical(errmsg)
+        raise ValueError(errmsg)
 
     if restrict_region is not None:
         if restrict_region not in ['north', 'south']:

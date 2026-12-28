@@ -10,9 +10,9 @@ FastSpecFit performs fast spectral energy distribution (SED) modeling and emissi
 
 ### Installation
 ```bash
-pip install -e ".[test]"          # development install with test deps
-pip install -e ".[coverage]"      # with coverage tools
-pip install -e ".[doc]"           # with Sphinx documentation tools
+python -m pip install -e ".[test]"      # development install with test deps
+python -m pip install -e ".[coverage]"  # with coverage tools
+python -m pip install -e ".[doc]"       # with Sphinx documentation tools
 ```
 
 ### Running tests
@@ -23,7 +23,7 @@ pytest py/fastspecfit/test/test_fastspecfit.py::test_fastphot  # single test
 pytest --cov                      # with coverage
 ```
 
-Note: The main integration tests (`test_fastphot`, `test_fastspec`) download template files (~100 MB) from `data.desi.lbl.gov` on first run and require the `FTEMPLATES_DIR`-equivalent path to be available.
+Note: The main integration tests (`test_fastphot`, `test_fastspec`) use the template file in `$FTEMPLATES_DIR` if there is one, and otherwise download it (~100 MB) from `data.desi.lbl.gov`. Set `FTEMPLATES_CACHE_DIR` to keep the download between runs.
 
 ### Building docs
 ```bash
@@ -33,11 +33,11 @@ sphinx-build -W --keep-going -b html doc doc/_build/html
 Technical notes (LaTeX) are in `doc/technote/`. Build with `make` in that directory.
 
 ### Style check
-CI runs `flake8` with custom ignores defined in `pyproject.toml` under `[tool.flake8]`.
+CI runs `pycodestyle --count py/fastspecfit` (failures allowed); install with `python -m pip install pycodestyle`.
 
 ## Required Environment Variables
 
-These must be set before running `fastspec` or `fastphot` (unless the corresponding CLI flags override them):
+These must be set before running `fastspec` or `fastphot` (unless the corresponding CLI flags override them); `stackfit` only needs `FTEMPLATES_DIR`:
 
 | Variable | Purpose |
 |---|---|
@@ -56,12 +56,15 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 - `fastqa` — generate QA figures from output catalogs
 - `mpi-fastspecfit` (bin script) — MPI parallel execution across many files
 - `generate-fast-slurm` (bin script) — generate load-balanced Slurm job scripts
-- `parse-fast-logs` (bin script) — parse log files and report timing statistics
-- `compare-fast-vacs` (bin script) — compare two FastSpecFit VACs
+- `parse-fast-logs` (bin script) — summarize the performance of a production from its log files
+- `check-fast-catalog` (bin script) — count the detections, troughs, and parameters at a limit of each emission line, and find suspicious values, in one catalog
+- `compare-fast-vacs` (bin script) — compare two catalogs or production directories
 - `profile-fastspec` (bin script) — profiling tool for fastspec performance
-- `build-mini-specprod` (bin script) — subset Redrock/coadd/afterburner/Tractor files for a sample of TARGETIDs into a mini `$DESI_ROOT`-like tree, for testing off-NERSC
+- `build-mini-specprod` (bin script) — subset Redrock/coadd/afterburner/Tractor files for a sample of TARGETIDs into a mini `$DESI_ROOT`-like tree, for testing off-NERSC; `--select` chooses the pixels of a validation sample
 - `vac-statistics` (bin script) — print summary statistics for a FastSpecFit VAC
-- `validate-fast-vac` (bin script) — run fitsverify/NaN checks across a VAC directory, or write per-directory SHA-256 checksums
+- `validate-fast-vac` (bin script) — run fitsverify, HDF5 checksum, and NaN checks across a VAC directory, or write per-directory SHA-256 checksums
+- `build-templates` (bin script) — build the SPS template files; requires `python-fsps`
+- `get-cutouts` (bin script) — MPI wrapper to generate image cutouts ahead of a VAC release
 - `fastbayes` (bin script) — grid-based Bayesian broadband-photometry-only fitting (see `fastspecfit.fastbayes`)
 - `fastbayes-qa` (bin script) — regenerate `fastbayes` QA figures from an already-written output file
 - `build-bayesian-templates` (bin script) — build the FSPS/python-fsps template grid consumed by `fastbayes`, from a YAML grid-axis config (`data/bayesian-grid.yaml`)
@@ -75,13 +78,14 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 2. **`fastspec_one()`** in `fastspecfit.py` — processes a single object:
    - Calls `continuum_specfit()` to fit the stellar continuum and photometry
    - Calls `emline_specfit()` to fit emission lines on the residual spectrum
-3. **Output**: Multi-extension FITS with `METADATA`, `SPECPHOT`, `FASTSPEC`, and `MODELS` HDUs
+3. **Output**: Multi-extension FITS with `METADATA`, `SPECPHOT`, `FASTSPEC`, and (with `--write-models`) `MODELS` HDUs
 
 ### Single-Copy Global State (`singlecopy.py`)
 
 The `sc_data` singleton (a `Singletons` instance) is initialized once per process and shared across all worker threads/processes. It holds:
 - `sc_data.templates` — stellar population synthesis templates (`Templates`)
-- `sc_data.emlines` — emission line table (`LineTable`)
+- `sc_data.emlines` — table of the emission lines to fit (`LineTable`)
+- `sc_data.constraints` — emission-line constraints (`EmlineConstraints`)
 - `sc_data.photometry` — filter curves and photometric parameters (`Photometry`)
 - `sc_data.cosmology` — tabulated DESI fiducial cosmology (`TabulatedDESI`)
 - `sc_data.igm` — Inoue+14 IGM attenuation model (`Inoue14`)
@@ -95,19 +99,27 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | Module | Role |
 |---|---|
 | `fastspecfit.py` | CLI parsing, top-level `fastspec`/`fastphot` drivers, per-object dispatch |
+| `modes.py` | `FitMode` registry of the fitting modes (`fastspec`, `fastphot`, `stackfit`): driver, output HDU and file prefix, the companion file of each column in merged catalogs, and continuum components (which define the `SPECPHOT` columns) |
+| `options.py` | Command-line options shared by all the drivers and `mpi-fastspecfit`, which forwards them automatically; add new fitting options here. `infer_model_options` gets the model options from a catalog header for `fastqa` and `build_models` |
 | `continuum.py` | `ContinuumTools` class — stellar SED fitting against SPS templates with dust attenuation and velocity dispersion |
+| `vdisp.py` | `VdispSolver` class — variable-projection solver for the stellar velocity dispersion and tau(V), shared by all Monte Carlo realizations of a spectrum |
 | `emlines.py` | `EMFitTools` class — emission-line fitting orchestration |
-| `emline_fit/` | Numba-accelerated emission-line model (Gaussian point evaluation at pixel centers), Jacobian, sparse representation, parameter mapping, and public interface (`interface.py`, `utils.py`) |
+| `emline_fit/` | Numba-accelerated emission-line model (Gaussian point evaluation at pixel centers), Jacobian, sparse representation, parameter mapping, variable-projection solver (`solver.py`), and public interface (`interface.py`, `utils.py`) |
+| `models.py` | `build_models` — rebuilds the best-fit model spectra from a catalog; new continuum components are registered in `CONTINUUM_MODELS` |
+| `hdf5.py` | Merged catalogs in HDF5 format: `CatalogWriter` (streaming), `read_catalog`, and `check_file`; use `io.read_fastspecfit` to read them |
 | `io.py` | `DESISpectra` class for reading DESI spectra; output FITS writing |
 | `photometry.py` | `Photometry` class — filter curves (via speclite), photometric bands, dust reddening |
-| `templates.py` | `Templates` class — reads SPS template FITS files, manages FFT convolution caching for velocity dispersion broadening |
+| `templates.py` | `Templates` class — reads SPS template FITS files, convolves them to a given velocity dispersion |
 | `resolution.py` | DESI resolution matrix handling; deconvolution using Koposov/rvspecfit approach; defines `SIGMA0_ANGSTROM` pre-convolution Gaussian sigma |
-| `linetable.py` | Reads `data/emlines.ecsv` emission-line parameter table; `EmlineConstraints` reads `data/emline-constraints.yaml` for kinematic groups, doublet bounds, and fitting-strategy parameters |
+| `linetable.py` | Reads `data/emlines.ecsv`, the table of all known emission lines; `EmlineConstraints` (in `emlines.py`) reads `data/emline-constraints.yaml`, which sets which of them are fit (`select_lines`) and their kinematic groups, doublet bounds, and fitting-strategy parameters |
 | `igm.py` | `Inoue14` IGM attenuation (Ly-α forest) |
 | `cosmo.py` | Tabulated DESI fiducial cosmology interpolation |
 | `mpi.py` | MPI/multiprocessing utilities for large-scale production runs |
 | `qa.py` | Quality assurance figure generation |
 | `linemasker.py` | Masking of spectral regions around emission lines |
+| `validation.py` | Checks of one catalog (`check-fast-catalog`); the thresholds for suspicious values are at the top |
+| `compare.py` | Comparison of two catalogs (`compare-fast-vacs`); converts older catalogs to the current definitions, so update `update_definitions` if a column is renamed or redefined |
+| `stacking.py` | Stacks DESI spectra into the format read by `stackfit` |
 | `fastbayes.py` | `BayesianGrid` class (`bg_data` singleton) and grid-based Bayesian broadband-photometric SED fitting — closed-form per-template mass amplitude, full discrete posterior via likelihood weighting, sub-grid parabola refinement along each grid axis (axis list read per-grid-file from the templates' `AXES` FITS extension, not hard-coded) |
 
 ### Parallelism
@@ -116,12 +128,17 @@ This pattern avoids re-reading large files in multiprocessing workers.
 - **MPI**: `mpi-fastspecfit` script (wraps `mpi.py`) distributes work across MPI ranks; requires `mpi4py`
 - Workers are initialized with `sc_data` shared state via pool initializers
 
+### Validating a Version
+
+`etc/fastspecfit-validation.sh` clones the latest commit into a run directory, and `etc/fastspecfit-validation.slurm` fits the validation sample (`etc/validation-sample-loa.ecsv`). See `doc/validation.rst`.
+
 ### Bundled Data Files (`py/fastspecfit/data/`)
 
-- `emlines.ecsv` — emission line table (wavelengths, line types, constraints)
-- `emline-constraints.yaml` — YAML-based kinematic groups, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters
-- `emlines-hii.ecsv` / `emline-constraints-hii.yaml` — alternate line list/constraints for HII-region fitting; select via the `--emlinesfile`/`--constraintsfile` CLI flags
-- `legacysurvey-dr9.yaml` / `legacysurvey-dr10.yaml` — photometric filter/band configuration
+- `emlines.ecsv` — table of all known emission lines (wavelengths, references, labels); shared by all the line lists
+- `emline-constraints.yaml` — default line list: a line is fit only if it is placed in this file. Also sets the role (narrow, broad, or broad_balmer) and priors of each line, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters
+- `emline-constraints-hii.yaml` — line list for HII-region fitting; select with `--constraintsfile`
+- `emline-constraints-v3.yaml` — line list of the catalogs from before version 4.0.0, for `fastqa` and `build_models`; do not use it for new fits
+- `legacysurvey-dr9.yaml` (default) / `legacysurvey-dr10.yaml` / `legacysurvey-dr11.yaml` — photometric filter/band configuration
 - `stacked-phot.yaml` — photometric configuration for stacked spectra
 - `desi_fiducial_cosmology.dat` — tabulated cosmology table
 - `LAFcoeff.txt` / `DLAcoeff.txt` — IGM attenuation coefficients
@@ -129,17 +146,25 @@ This pattern avoids re-reading large files in multiprocessing workers.
 
 ### Performance-Critical Code
 
-Numba `@jit` decorators are used heavily in `emline_fit/model.py`, `emline_fit/jacobian.py`, `continuum.py`, `resolution.py`, `igm.py`, and `util.py`. Expect JIT compilation overhead on first call. The `Templates` class pre-caches FFTs for velocity dispersion convolution up to `MAX_PRE_VDISP = 500 km/s`.
+Read FITS tables with `util.read_table`, not `fitsio.read(columns=...)` or `rows=...`, which is very slow on the NERSC compute nodes (except for tables which may not fit in memory).
+
+Numba `@jit` decorators are used heavily in `emline_fit/`, `continuum.py`, `vdisp.py`, `resolution.py`, `igm.py`, and `util.py`. Expect JIT compilation overhead on first call.
 
 ## Output File Structure
 
 `fastspec` output FITS extensions:
 - `METADATA` — targeting metadata, redshifts, photometry from input catalogs
-- `SPECPHOT` — spectrophotometric measurements (e.g., synthesized magnitudes)
-- `FASTSPEC` — fitted parameters (continuum, emission lines, stellar mass, etc.)
-- `MODELS` — best-fit model spectra arrays
+- `SPECPHOT` — stellar continuum and photometric measurements (e.g., stellar mass, velocity dispersion, synthesized photometry)
+- `FASTSPEC` — emission-line and other spectroscopic measurements
+- `MODELS` — best-fit model spectra arrays; only written with `--write-models` (use `models.build_models` instead)
 
 `fastphot` output lacks `FASTSPEC` and `MODELS` (photometry-only mode).
+
+`get_output_dtype` in `io.py` sets the type, units, and precision of every output column. Floating-point columns are rounded by default (`NBITS_DEFAULT`), so use `nbits=None` for anything which must be exact, e.g., model coefficients.
+
+An inverse variance of zero means "not measured", so always write the best-fit value and use `monte_ivar` with a minimum uncertainty for parameters which can be at a bound. The minimum uncertainties are in `MIN_SIGMA` in `modes.py`, by continuum component; add an entry for each new component.
+
+Merged catalogs (`mpi-fastspecfit --merge`) are row-matched HDF5 files: the main file (`METADATA` and `SPECPHOT`), and `-lines` and `-extra` companions with the `FASTSPEC` columns. `--merge-format fits` writes FITS files instead.
 
 `fastbayes` output FITS extensions (distinct schema, written by `fastspecfit.fastbayes.write_fastbayes`):
 - `METADATA` — targeting metadata, redshifts, observed/synthesized photometry

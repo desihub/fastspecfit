@@ -7,8 +7,10 @@ General utilities.
 """
 import re
 import datetime
+import fitsio
 import numpy as np
 from numba import jit
+from numpy.lib.recfunctions import repack_fields
 
 from fastspecfit.logger import log
 
@@ -21,10 +23,59 @@ except:
 FLUXNORM = 1e17 # flux normalization factor for all DESI spectra [erg/s/cm2/A]
 MASSNORM = 1e10 # mass normalization factor
 NMONTE_DEFAULT = 50
+SMOOTH_KNOT_SPACING = 800. # smooth-continuum spline knot spacing [Angstrom]
 
 TINY = np.nextafter(0, 1, dtype=np.float32)
 SQTINY = np.sqrt(TINY)
 F32MAX = np.finfo(np.float32).max
+
+
+def read_table(filename, ext=None, columns=None, rows=None, upper=False):
+    """Read a FITS binary table, in a way which is fast on the NERSC compute nodes.
+
+    This gives the same result as :func:`fitsio.read` with the same ``columns``
+    and ``rows``, but it reads the whole table and then selects from it in memory.
+    FITS tables are stored by row, so reading even one column goes through nearly
+    the whole table, but in 8 kB pieces. On the compute nodes, every piece is a
+    separate request to the file server, which can take seconds per file.
+
+    Use :func:`fitsio.read` for tables which may not fit in memory.
+
+    Parameters
+    ----------
+    filename : :class:`str`
+        Full path to the FITS file.
+    ext : :class:`str`, :class:`int`, or None, optional
+        Extension to read. Defaults to the first one with data.
+    columns : list of str or None, optional
+        Columns to return, in the order in which they are in the file.
+    rows : array-like or None, optional
+        Indices of the rows to return.
+    upper : :class:`bool`, optional
+        If ``True``, convert the column names to uppercase.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Structured array.
+
+    Raises
+    ------
+    ValueError
+        If any of ``columns`` are not in the table.
+
+    """
+    data = fitsio.read(filename, ext=ext, upper=upper)
+    if rows is not None:
+        data = data[rows]
+    if columns is not None:
+        columns = {col.upper(): col for col in columns} # ignore case, like fitsio
+        keep = [col for col in data.dtype.names if col.upper() in columns]
+        if len(keep) < len(columns):
+            missing = set(columns) - {col.upper() for col in keep}
+            raise ValueError(f"Missing column(s) {', '.join(sorted(missing))} in {filename}.")
+        data = repack_fields(data[keep])
+    return data
 
 
 def fsftime(operation, duration, context=None):
@@ -130,11 +181,46 @@ class BoxedScalar(object):
         self.value[key] = v
 
 
+def spawn_executor(nworkers, **kwargs):
+    """Return a :class:`~concurrent.futures.ProcessPoolExecutor` of spawned workers.
+
+    Always use this function (or :class:`MPPool`) rather than
+    :class:`multiprocessing.Pool`, for two reasons:
+
+    * Workers must be spawned, not forked (either directly or via a fork
+      server, the default on Linux since Python 3.14). Forked workers can share
+      the memory which libffi uses for its callbacks, and so crash one another
+      when numba compiles or loads code. This happens at NERSC, where ctypes is
+      imported whenever Python starts. See also
+      https://docs.nersc.gov/development/languages/python/parallel-python/#use-the-spawn-start-method
+    * If a worker dies, :class:`multiprocessing.Pool` waits forever for its
+      results, whereas the executor raises
+      :class:`~concurrent.futures.process.BrokenProcessPool`.
+
+    Parameters
+    ----------
+    nworkers : :class:`int`
+        Number of worker processes.
+    **kwargs
+        Additional arguments for the executor.
+
+    """
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+    return ProcessPoolExecutor(nworkers, mp_context=get_context('spawn'), **kwargs)
+
+
+def _noop():
+    """Trivial task used to start the workers of a pool."""
+    pass
+
+
 class MPPool(object):
     """Parallel execution pool that falls back to sequential for a single worker.
 
     Unlike :class:`multiprocessing.Pool`, :meth:`starmap` accepts a list of
-    keyword-argument dictionaries rather than positional arguments.
+    keyword-argument dictionaries rather than positional arguments, and it
+    raises an exception if a worker dies.
 
     Parameters
     ----------
@@ -147,39 +233,70 @@ class MPPool(object):
 
     """
     def __init__(self, nworkers, initializer=None, init_argdict=None):
-        initfunc = None if initializer is None else self.apply_to_dict
+        self.nworkers = nworkers
+        self.initfunc = None if initializer is None else self.apply_to_dict
+        self.initargs = (initializer, init_argdict,)
+        self.pool = None
+        self.broken = False
 
         # If multiprocessing, create a pool of worker processes and initialize
         # single-copy objects in each worker.
         if nworkers > 1:
-            from multiprocessing import Pool
-            self.pool = Pool(nworkers,
-                             initializer=initfunc,
-                             initargs=(initializer, init_argdict,))
-        else:
-            self.pool = None
+            self._start()
+
+
+    def _start(self):
+        """Create the pool and start all the workers."""
+        self.pool = spawn_executor(self.nworkers, initializer=self.initfunc,
+                                   initargs=self.initargs)
+        self.broken = False
+        # The executor only starts a worker when there is a task for it, so
+        # start them all now. Otherwise, they would inherit whichever log file
+        # stdout is redirected to when the first real task is submitted.
+        for _ in range(self.nworkers):
+            self.pool.submit(_noop)
+
+
+    def restart_if_broken(self):
+        """Replace the pool if one of its workers died."""
+        if self.broken:
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            self._start()
 
 
     def starmap(self, func, argdicts):
-        """Apply ``func`` to each keyword-argument dict in ``argdicts``."""
-        # we cannot pickle a local function, so we must pass
-        # both func and the argument dictionary to the subprocess
-        # worker and have it apply one to the other.
-        wrapped_args = [ ( func, a, ) for a in argdicts ]
+        """Apply ``func`` to each keyword-argument dict in ``argdicts``.
 
-        if self.pool is not None:
-            out = self.pool.starmap(self.apply_to_dict, wrapped_args)
-        else:
+        Raises
+        ------
+        :class:`~concurrent.futures.process.BrokenProcessPool`
+            If a worker dies. The pool is replaced the next time it is used.
+
+        """
+        if self.pool is None:
             from itertools import starmap
-            out = starmap(self.apply_to_dict, wrapped_args)
+            return starmap(self.apply_to_dict, [(func, argdict) for argdict in argdicts])
 
-        return out
+        from concurrent.futures.process import BrokenProcessPool
+
+        self.restart_if_broken()
+        try:
+            # we cannot pickle a local function, so we must pass
+            # both func and the argument dictionary to the subprocess
+            # worker and have it apply one to the other.
+            return list(self.pool.map(self.apply_to_dict, [func] * len(argdicts), argdicts))
+        except BrokenProcessPool:
+            self.broken = True
+            log.critical('A multiprocessing worker died unexpectedly (e.g., a segmentation '
+                         'fault or out of memory) or could not be initialized; set '
+                         'PYTHONFAULTHANDLER=1 or use --mp=1 to investigate.')
+            raise
+
 
     def close(self):
         """Close the multiprocessing pool if one was created."""
         if self.pool is not None:
-            self.pool.close()
-            self.pool.join()
+            self.pool.shutdown()
 
     @staticmethod
     def apply_to_dict(f, argdict):
@@ -533,6 +650,82 @@ def median(A):
     return np.median(A)
 
 
+def _is_constant(values, rtol=1e-10):
+    """``True`` if there are no values or if they only differ by roundoff."""
+    return len(values) == 0 or np.ptp(values) <= rtol * np.max(np.abs(values))
+
+
+def percentile_sigma(values):
+    """Half of the central 68.27% range (one sigma for a Gaussian distribution).
+
+    Unlike the standard deviation, this is insensitive to a small number of
+    outliers, e.g., Monte Carlo realizations at the bounds of a parameter.
+    However, if more than about 16% of the values are at a bound, the range is
+    truncated (and can be arbitrarily small), so return the standard deviation
+    instead.
+
+    Parameters
+    ----------
+    values : array-like
+        One- or two-dimensional array of values, with the realizations along the
+        first axis. Non-finite values are ignored.
+
+    Returns
+    -------
+    sigma : :class:`float` or :class:`numpy.ndarray`
+        Scalar for one-dimensional input; otherwise, one value per column. Zero
+        if the values are identical to within roundoff or if none are finite.
+
+    """
+    values = np.asarray(values, dtype=np.float64)
+    if values.ndim > 1:
+        return np.array([percentile_sigma(column) for column in values.T])
+
+    values = values[np.isfinite(values)]
+    if _is_constant(values):
+        return 0.
+
+    lo, hi = quantile(values, (0.158655, 0.841345))
+    if lo == np.min(values) or hi == np.max(values):
+        return np.std(values)
+    return 0.5 * (hi - lo)
+
+
+def monte_ivar(values, min_sigma=0., use_std=False):
+    """Inverse variance of a set of Monte Carlo realizations.
+
+    Parameters
+    ----------
+    values : array-like
+        Realizations; see :func:`percentile_sigma`.
+    min_sigma : :class:`float`, optional
+        Smallest credible uncertainty (see :data:`fastspecfit.modes.MIN_SIGMA`),
+        which replaces smaller values, including zero, if there are at least two
+        finite realizations. Default is 0 (no minimum).
+    use_std : :class:`bool`, optional
+        Use the standard deviation instead of percentiles, for parameters which
+        can pile up near, but not exactly at, a bound. Default is ``False``.
+
+    Returns
+    -------
+    ivar : :class:`float` or :class:`numpy.ndarray`
+        Inverse variance; 0 where the uncertainty is zero or undefined.
+
+    """
+    values = np.asarray(values, dtype=np.float64)
+    if values.ndim > 1:
+        return np.array([monte_ivar(column, min_sigma, use_std) for column in values.T])
+
+    values = values[np.isfinite(values)]
+    if use_std:
+        sigma = 0. if _is_constant(values) else np.std(values)
+    else:
+        sigma = percentile_sigma(values)
+    if len(values) > 1:
+        sigma = max(sigma, min_sigma)
+    return var2ivar(sigma, sigma=True)
+
+
 # Open-coded Numba trapz is much faster than np.traz
 @jit(nopython=True, nogil=True, fastmath=True, cache=True)
 def trapz(y, x):
@@ -722,3 +915,78 @@ def radec2pix(nside, ra, dec):
         raise ValueError("some theta values are outside [0,pi]: {}".format(theta[(theta < 0)|(theta > np.pi)]))
 
     return hp.ang2pix(nside, theta, phi, nest=True)
+
+
+def round_mantissa(values, nbits):
+    """Round floating-point values to a given number of mantissa bits.
+
+    The remaining bits are zero, so the values take much less space when they
+    are compressed. The largest relative error is ``2**-(nbits+1)``. Rounding
+    a second time has no effect.
+
+    Parameters
+    ----------
+    values : array-like
+        Input values, which are not modified.
+    nbits : :class:`int` or None
+        Number of mantissa bits to keep, not including the implicit leading
+        bit. The values are returned unchanged if ``None``, if they are not
+        32- or 64-bit floating-point numbers, or if they do not have more than
+        this many bits (23 for 32-bit and 52 for 64-bit numbers).
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Rounded values, with the same shape and type as the input.
+
+    """
+    values = np.asarray(values)
+    if nbits is None or values.dtype.kind != 'f' or values.dtype.itemsize not in (4, 8):
+        return values
+
+    ndrop = np.finfo(values.dtype).nmant - nbits
+    if ndrop <= 0:
+        return values
+
+    # Round the integer with the same bits; overflowing the mantissa correctly
+    # increases the exponent.
+    itype = np.dtype(f'u{values.dtype.itemsize}')
+    bits = values.astype(values.dtype.newbyteorder('=')).view(itype)
+    bits = ((bits + itype.type(1 << (ndrop - 1))) >> itype.type(ndrop)) << itype.type(ndrop)
+    rounded = bits.view(values.dtype.newbyteorder('=')).astype(values.dtype)
+
+    # leave NaN, infinity, and values which would round to infinity alone
+    rounded = np.where(np.isfinite(values) & np.isfinite(rounded), rounded, values)
+    return rounded.astype(values.dtype, copy=False) # np.where changes the byte order
+
+
+def reduced_chi2(specphot, fit=None):
+    """Reduced chi2 of one object from the ``SPECPHOT`` table.
+
+    Parameters
+    ----------
+    specphot : :class:`astropy.table.Row` or structured scalar
+        One row of the ``SPECPHOT`` table. Catalogs generated before version
+        4.0.0 only have the reduced chi2, which is returned unchanged.
+    fit : str or None, optional
+        ``'CONT'``, ``'PHOT'``, or ``'LINE'``, or ``None`` for the full model,
+        for which we divide by the number of pixels.
+
+    Returns
+    -------
+    float
+        Reduced chi2, or zero if there is no fit. If there are not more data
+        points than free parameters, chi2 is divided by the number of data
+        points.
+
+    """
+    suffix = '' if fit is None else f'_{fit}'
+    if f'RCHI2{suffix}' in specphot.dtype.names:
+        return float(specphot[f'RCHI2{suffix}'])
+
+    ndata = int(specphot['NDATA_LINE' if fit is None else f'NDATA_{fit}'])
+    nfree = {None: None, 'LINE': 'NFREE_LINE', 'CONT': 'NFREE_CONT', 'PHOT': 'NFREE_CONT'}[fit]
+    ndof = ndata - (0 if nfree is None else int(specphot[nfree]))
+    if ndata == 0:
+        return 0.
+    return float(specphot[f'CHI2{suffix}']) / (ndof if ndof > 0 else ndata)

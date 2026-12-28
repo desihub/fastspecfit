@@ -1,0 +1,337 @@
+# FastSpecFit emission-line model used before version 4.0.0
+# ========================================================
+# Only used by fastqa for older catalogs (see options.infer_model_options),
+# which have different lines; do not use it for new fits or add lines to it.
+# See emline-constraints.yaml for the documentation.
+
+
+# =============================================================================
+# SECTION 1: Amplitude constraints  (profile-independent)
+# =============================================================================
+# These apply regardless of which kinematic profile is active.
+
+amplitude_constraints:
+
+  # Allow every line amplitude to go negative (bounds become symmetric about
+  # zero), so that the measured amplitudes, fluxes, and EWs of undetected lines
+  # (and their uncertainties) are unbiased. Optional; defaults to true. Set to
+  # false to require non-negative amplitudes.
+  allow_negative: true
+
+  # Fixed ratios: constrained amplitude = factor * reference amplitude.
+  # Factors encode the theoretical flux ratio corrected to velocity-space
+  # amplitudes (flux_ratio * lambda_reference / lambda_constrained).
+  # See comments in emlines.py for references.
+  fixed:
+    - line: nii_6548
+      ref:  nii_6584
+      factor: 0.32975    # 1/3.0326  ([NII] flux ratio 3.049, lambda-corrected)
+      param_name: NII_DOUBLET_RATIO
+    - line: oiii_4959
+      ref:  oiii_5007
+      factor: 0.33735    # 1/2.9643  ([OIII] flux ratio 2.993, lambda-corrected)
+      param_name: OIII_DOUBLET_RATIO
+    - line: oii_7330
+      ref:  oii_7320
+      factor: 0.81633    # 1/1.225
+      param_name: OIIRED_DOUBLET_RATIO
+
+  # Doublet ratios: amplitude ratio is a free fitted parameter.
+  # The ratio is defined as line / ref, bounded as below.
+  # param_name is what appears in the output catalog.
+  doublet_ratios:
+    - line:       oii_3726
+      ref:        oii_3729
+      param_name: oii_doublet_ratio
+      bounds:     {min: 0.0, max: 2.0}
+      initial:    1.0
+    - line:       sii_6731
+      ref:        sii_6716
+      param_name: sii_doublet_ratio
+      bounds:     {min: 0.0, max: 2.0}
+      initial:    1.0
+    - line:       mgii_2796
+      ref:        mgii_2803
+      param_name: mgii_doublet_ratio
+      bounds:     {min: 1.0, max: 2.0}  # optically thick, thin limits
+      initial:    1.0
+
+
+# =============================================================================
+# SECTION 2: Global placements  (apply to every profile)
+# =============================================================================
+# Lines here do not need to be listed again in any profile.
+
+global:
+
+  # Role and bounds of all the free_lines (global and profile-level); see
+  # SECTION 3. To give a line its own values, put it in a kinematic group with
+  # no members.
+  default_role: broad
+  default_bounds:
+    sigma:  {min: 1.0, max: 10000.0}
+    vshift: {min: -2500.0, max: 2500.0}
+  # Priors on the kinematics of the same lines (see SECTION 3).
+  default_prior:
+    vshift: 500.0
+    sigma:  1000.0
+
+  # Lines with fully independent kinematics in every profile.
+  # These are UV and optical AGN/QSO-type lines.
+  free_lines:
+    - lyalpha
+    - nv_1240
+    - oi_1304
+    - siliv_1396
+    - civ_1549
+    - heii_1640
+    - aliii_1857
+    - heii_4686
+
+  # Small kinematic pairs that are tied to each other but free from
+  # all profile-level groups. Bounds use the global UV/QSO defaults above.
+  kinematic_groups:
+
+    - name: ciii_aliii
+      role: broad
+      # SiIII] 1892 is tied to CIII] 1908; both are broad AGN-type lines.
+      anchor: ciii_1908
+      bounds:
+        sigma:  {min: 1.0,     max: 10000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members:
+        - siliii_1892   # amplitude free; kinematics tied to ciii_1908
+      prior: {vshift: 500.0, sigma: 1000.0}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    - name: mgii_pair
+      role: broad
+      # MgII 2796 kinematics follow MgII 2803; amplitude ratio is a free
+      # doublet parameter defined in amplitude_constraints.doublet_ratios.
+      anchor: mgii_2803
+      bounds:
+        sigma:  {min: 1.0,     max: 10000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members:
+        - mgii_2796
+      prior: {vshift: 500.0, sigma: 1000.0}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+
+# =============================================================================
+# SECTION 3: Named kinematic profiles
+# =============================================================================
+# At runtime one profile pair (narrow_only + narrow_broad) is loaded.
+# Add new profiles here to experiment with different constraint schemes.
+#
+# Per-group fields:
+#   role            [string]  : type of line, which sets its starting values (from the line
+#                               mask) and the summary columns it contributes to:
+#                               narrow (NARROW_*), broad (UV_*), or broad_balmer (BROAD_*)
+#   anchor          [string]  : line name; its vshift and sigma are the free parameters
+#   bounds          [mapping] : hard optimizer bounds applied to the anchor's vshift/sigma
+#   prior           [mapping] : Gaussian priors on vshift and sigma, which keep the
+#                               kinematics of undetected lines from wandering to their
+#                               bounds; optional, and null (or omitted) = no prior. Each
+#                               one is either a standard deviation [km/s], in which case
+#                               the prior is centered on the starting value, or
+#                               {center: X, width: Y} [km/s]. Lines freed in the final
+#                               pass are centered on their group's fit.
+#   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
+#   final_pass      [mapping] : per-group relaxation policy (see below)
+#
+# Per-group final_pass fields:
+#   free_vshift     [bool]    : release vshift ties for all well-detected (S/N>5)
+#                                   members in the final pass
+#   free_sigma      [bool]    : same, for sigma
+#   delta_vshift_max [float|null] : max deviation of every free vshift in the group
+#                                   (anchor included, and even when free_vshift is
+#                                   false) from its warm-start value in the final
+#                                   pass; null = no tightening
+#   delta_sigma_max  [float|null] : same, for sigma
+#
+# Amplitude bounds (data-derived; see also allow_negative) are set in _initial_guesses_and_bounds
+# and are not specified here.
+
+profiles:
+
+  # ---------------------------------------------------------------------------
+  narrow_only:
+  # ---------------------------------------------------------------------------
+  # Preferred when no significant broad Balmer component is detected.
+  # Two kinematic groups: all forbidden lines share [OIII] 5007; all narrow
+  # Balmer + HeI share Halpha. Broad Balmer amplitudes are fixed to zero.
+
+    kinematic_groups:
+
+      - name: forbidden
+        role: narrow
+        anchor: oiii_5007
+        bounds:
+          sigma:  {min: 1.0,    max: 750.0}
+          vshift: {min: -500.0, max: 500.0}
+        members:
+          - nev_3346
+          - nev_3426
+          - oii_3726      # amplitude also constrained via doublet_ratios
+          - oii_3729
+          - neiii_3869
+          - oiii_4363
+          - oiii_4959     # amplitude also constrained via amplitude_constraints.fixed
+          - nii_5755
+          - oi_6300
+          - siii_6312
+          - nii_6548      # amplitude also constrained via amplitude_constraints.fixed
+          - nii_6584
+          - sii_6716
+          - sii_6731      # amplitude also constrained via doublet_ratios
+          - ariii_7135
+          - oii_7320
+          - oii_7330      # amplitude also constrained via amplitude_constraints.fixed
+          - siii_9069
+          - siii_9532
+        prior: {vshift: 100.0, sigma: 100.0}
+        final_pass: {free_vshift: true, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
+
+      - name: narrow_balmer
+        role: narrow
+        anchor: halpha
+        bounds:
+          sigma:  {min: 1.0,    max: 750.0}
+          vshift: {min: -500.0, max: 500.0}
+        members:
+          - h8
+          - hepsilon
+          - hdelta
+          - hgamma
+          - hbeta
+          - hei_4471
+          - hei_5876
+        prior: {vshift: 100.0, sigma: 100.0}
+        final_pass: {free_vshift: true, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
+
+    free_lines: []
+
+    # Broad Balmer components are not fitted in this model.
+    fixed_lines:
+      - halpha_broad
+      - hbeta_broad
+      - hgamma_broad
+      - hdelta_broad
+      - hepsilon_broad
+      - h8_broad
+
+    # Fitting strategy for this profile: what to relax is specified per group above.
+    final_pass:
+      enabled:       true
+      warm_start:    true        # initialize from the primary best-fit values
+      adopt_if:      chi2_improves   # "always" | "chi2_improves"
+      inherit_in_mc: true        # MC realizations mirror the final-pass decision
+
+  # ---------------------------------------------------------------------------
+  narrow_broad:
+  # ---------------------------------------------------------------------------
+  # Preferred when a significant broad Balmer component is detected.
+  # Three kinematic groups: all narrow lines (Balmer + HeI + forbidden) share
+  # Halpha; [OIII] 4959,5007 have separate kinematics; broad Balmer lines
+  # share Halpha_broad. The [OIII] doublet is kept separate because it
+  # frequently shows an outflow component distinct from the other forbidden lines.
+
+    kinematic_groups:
+
+      - name: narrow_all
+        role: narrow
+        # All narrow lines — Balmer, HeI, and forbidden — share one kinematic
+        # anchor. [OIII] 4959,5007 are excluded (handled in oiii_doublet below).
+        anchor: halpha
+        bounds:
+          sigma:  {min: 1.0,    max: 750.0}
+          vshift: {min: -500.0, max: 500.0}
+        members:
+          - nev_3346
+          - nev_3426
+          - oii_3726
+          - oii_3729
+          - neiii_3869
+          - oiii_4363
+          - nii_5755
+          - oi_6300
+          - siii_6312
+          - nii_6548
+          - nii_6584
+          - sii_6716
+          - sii_6731
+          - ariii_7135
+          - oii_7320
+          - oii_7330
+          - siii_9069
+          - siii_9532
+          - h8
+          - hepsilon
+          - hdelta
+          - hgamma
+          - hbeta
+          - hei_4471
+          - hei_5876
+        # Keep all narrow lines fully tied in the final pass.
+        prior: {vshift: 100.0, sigma: 100.0}
+        final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
+
+      - name: oiii_doublet
+        role: narrow
+        anchor: oiii_5007
+        bounds:
+          sigma:  {min: 1.0,    max: 750.0}
+          vshift: {min: -500.0, max: 500.0}
+        members:
+          - oiii_4959   # amplitude also constrained via amplitude_constraints.fixed
+        # Keep the doublet fully tied at all times.
+        prior: {vshift: 100.0, sigma: 100.0}
+        final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
+
+      - name: broad_balmer
+        role: broad_balmer
+        anchor: halpha_broad
+        bounds:
+          sigma:  {min: 1.0,     max: 10000.0}
+          vshift: {min: -2500.0, max: 2500.0}
+        members:
+          - hbeta_broad
+          - hgamma_broad
+          - hdelta_broad
+          - hepsilon_broad
+          - h8_broad
+        # Keep broad Balmer lines fully tied: faint higher-order members need
+        # the constraint provided by the bright halpha_broad anchor.
+        prior: {vshift: 500.0, sigma: 1000.0}
+        final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    free_lines:  []
+    fixed_lines: []
+
+    # Fitting strategy for this profile: what to relax is specified per group above.
+    final_pass:
+      enabled:       true
+      warm_start:    true
+      adopt_if:      chi2_improves
+      inherit_in_mc: true
+
+
+# =============================================================================
+# SECTION 4: Non-parametric spectral moments
+# =============================================================================
+# Lines (or line groups) for which non-parametric flux moments are measured
+# in addition to the fitted Gaussian parameters.  Each entry maps an output
+# column prefix (label), e.g., HBETA_MOMENT1, to one or more line names.
+# Multiple lines with the same label are aggregated before moment computation
+# (e.g. a doublet treated as a single feature).
+
+moments:
+  - label: CIV_1549
+    lines: [civ_1549]
+  - label: MGII_2800
+    lines: [mgii_2796, mgii_2803]
+  - label: HBETA
+    lines: [hbeta]
+  - label: OIII_5007
+    lines: [oiii_5007]

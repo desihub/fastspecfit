@@ -16,50 +16,14 @@ from fastspecfit.logger import log
 
 VDISP_NOMINAL = 150. # [km/s]
 VDISP_BOUNDS = (50., 500.) # [km/s]
+TAUV_BOUNDS = (0., 2.) # V-band optical depth; equal bounds fix tau(V)
 VDISP_SIGMA_RELATION = (2.30, 0.25) # (a, b): log σ = a + b*(log M* − 11) [km/s]
-
-
-def continuity_agebins(nbins, tuniv=13.7):
-    """Lookback-time bin edges for a Prospector-style continuity-SFH grid.
-
-    Mirrors ``prospect.models.templates.adjust_continuity_agebins``: the
-    first two bins are hard-coded to 0-30 Myr and 30-100 Myr (for young-
-    population resolution and to leave a bin edge exactly at 100 Myr), the
-    remaining ``nbins-3`` interior bins are log-spaced out to
-    ``0.85*tuniv``, and the final bin runs from ``0.85*tuniv`` to
-    ``tuniv``.
-
-    Parameters
-    ----------
-    nbins : :class:`int`
-        Number of age bins; must be >= 4.
-    tuniv : :class:`float`, optional
-        Age of the universe in Gyr. Default is 13.7.
-
-    Returns
-    -------
-    agelims : :class:`numpy.ndarray`
-        Lookback-time bin edges in Gyr, ascending, of length ``nbins+1``,
-        from ~0 to ``tuniv``.
-
-    """
-    if nbins < 4:
-        errmsg = f'nbins must be >= 4 (got {nbins}).'
-        log.critical(errmsg)
-        raise ValueError(errmsg)
-
-    tbinmax = (tuniv * 0.85) * 1e9
-    lim1, lim2 = 7.4772, 8.0
-    agelims = np.array([0, lim1] + np.linspace(lim2, np.log10(tbinmax), nbins - 2).tolist() +
-                       [np.log10(tuniv * 1e9)]) # log10(yr)
-    return 10.**agelims / 1e9 # [Gyr]
-
 
 class Templates(object):
     """Stellar population synthesis templates for continuum fitting.
 
-    Reads SPS template spectra from a FITS file and pre-caches FFTs for
-    velocity-dispersion convolution up to :attr:`MAX_PRE_VDISP` km/s.
+    Reads SPS template spectra from a FITS file and convolves them to the
+    nominal velocity dispersion.
 
     Parameters
     ----------
@@ -92,8 +56,6 @@ class Templates(object):
         ``log σ_stars = a + b*(log M* − 11)`` used to derive a fallback
         velocity dispersion when σ cannot be measured. Default is
         :data:`VDISP_SIGMA_RELATION`.
-    fastphot : :class:`bool`, optional
-        If ``True``, load in photometry-only mode. Default is ``False``.
     read_linefluxes : :class:`bool`, optional
         If ``True``, also read the model emission-line flux arrays.
         Default is ``False``.
@@ -109,19 +71,19 @@ class Templates(object):
     # Gaussian sigma of C3K templates: σ = c/(R·2√(2 ln 2))
     SIGMA_C3K = C_LIGHT / (R_C3K * np.sqrt(8. * np.log(2.))) # 42.3 [km/s]
 
+    # rest-frame wavelength window [Angstrom] used to light-weight AGE
+    AGE_LUMWAVE = (5450., 5550.)
+
     AGN_PIXKMS = 75.  # [km/s]
     AGN_PIXKMS_BOUNDS = (1075., 3090.)
 
     DEFAULT_TEMPLATEVERSION = '2.2.0'
     DEFAULT_IMF = 'chabrier'
 
-    # highest vdisp for which we attempt to use cached FFTs
-    MAX_PRE_VDISP = 500.
-
     def __init__(self, template_file=None, template_version=None, imf=None,
                  mintemplatewave=None, maxtemplatewave=40e4, vdisp_nominal=VDISP_NOMINAL,
                  vdisp_bounds=VDISP_BOUNDS, vdisp_sigma_relation=VDISP_SIGMA_RELATION,
-                 fastphot=False, read_linefluxes=False):
+                 read_linefluxes=False):
         self.init_ffts()
 
         if template_file is None:
@@ -194,20 +156,27 @@ class Templates(object):
             log.critical(errmsg)
             raise ValueError(errmsg)
         self.vdisp_nominal = vdisp_nominal # [km/s] σ_stars reported when vdisp unmeasured
-        self.vdisp_nominal_kernel = float(np.sqrt(max(0., vdisp_nominal**2 - self.SIGMA_C3K**2)))
+        self.vdisp_nominal_kernel = self.vdisp_kernel(vdisp_nominal)
         self.vdisp_bounds = vdisp_bounds # [km/s]
         self.vdisp_sigma_relation = vdisp_sigma_relation # (a, b): log σ = a + b*(log M* − 11)
 
         pixkms_bounds = np.searchsorted(self.wave, self.PIXKMS_BOUNDS, 'left')
         self.pixkms_bounds = pixkms_bounds
 
-        self.conv_pre = self.convolve_vdisp_pre(self.flux)
         self.flux_nomvdisp = self.convolve_vdisp(self.flux, self.vdisp_nominal_kernel)
 
-        self.conv_pre_nolines = self.convolve_vdisp_pre(self.flux_nolines)
         self.flux_nolines_nomvdisp = self.convolve_vdisp(self.flux_nolines, self.vdisp_nominal_kernel)
 
         self.info = Table(templateinfo)
+
+        # intrinsic (dust- and line-free) flux density of each template near
+        # rest-frame 5500 Angstrom, used to compute the light-weighted age
+        I = (self.wave >= self.AGE_LUMWAVE[0]) * (self.wave <= self.AGE_LUMWAVE[1])
+        if not np.any(I):
+            errmsg = f'Templates do not span {self.AGE_LUMWAVE} Angstrom, which is needed to compute AGE.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
+        self.agelum = np.mean(self.flux_nolines[:, I], axis=1)
 
         if 'dt' not in self.info.colnames:
             log.warning('Template file lacks dt column; SFR will be averaged over ~30 Myr instead of 100 Myr.')
@@ -285,135 +254,32 @@ class Templates(object):
         return template_file
 
 
-    def convolve_vdisp_pre(self, templateflux):
-        """Precompute FFT data to accelerate repeated velocity-dispersion convolutions.
+    def vdisp_kernel(self, vdisp):
+        """Convolution kernel needed to broaden the templates to ``vdisp``.
 
         Parameters
         ----------
-        templateflux : :class:`numpy.ndarray`, shape (ntemplates, nwavelengths)
-            Array of template flux spectra.
-
-        Returns
-        -------
-        conv_pre : :class:`tuple`
-            ``(flux_lohi, ft_flux_mid, fft_len)`` where ``flux_lohi`` contains
-            the raw fluxes outside :attr:`PIXKMS_BOUNDS`, ``ft_flux_mid`` is
-            the FFT of the central wavelength range, and ``fft_len`` is the
-            padded FFT length.
-
-        """
-        import scipy.fft as sc_fft
-
-        # determine largest kernel we will support
-        # based on the maximum supported vdisp.
-        pixsize_kms = self.PIXKMS
-        sigma = Templates.MAX_PRE_VDISP / pixsize_kms # [pixels]
-        radius = Templates._gaussian_radius(sigma)
-        kernel_size = 2*radius + 1
-
-        lo, hi = self.pixkms_bounds
-
-        # extract the un-convolved ranges of templateflux
-        flux_lo = templateflux[:, :lo]
-        flux_hi = templateflux[:, hi:]
-        flux_mid = templateflux[:, lo:hi]
-
-        mid_len = flux_mid.shape[1]
-
-        fft_len = sc_fft.next_fast_len(mid_len + kernel_size - 1,
-                                       real=True)
-        ft_flux_mid = sc_fft.rfft(flux_mid, n=fft_len)
-
-        return (np.hstack((flux_lo, flux_hi)), ft_flux_mid, fft_len)
-
-
-    @staticmethod
-    def conv_pre_select(conv_pre, rows):
-        """Select a subset of templates from a :meth:`convolve_vdisp_pre` result.
-
-        Parameters
-        ----------
-        conv_pre : :class:`tuple` or None
-            Preprocessing structure from :meth:`convolve_vdisp_pre`, or
-            ``None``.
-        rows : array-like of int
-            Indices of the templates to keep.
-
-        Returns
-        -------
-        conv_pre_subset : :class:`tuple` or None
-            Preprocessing data restricted to the selected rows, or ``None``
-            if ``conv_pre`` is ``None``.
-
-        """
-        if conv_pre is None:
-            return None
-        else:
-            flux_lohi, ft_flux_mid, fft_len = conv_pre
-            return (flux_lohi[rows, :], ft_flux_mid[rows, :], fft_len)
-
-
-    def convolve_vdisp_from_pre(self, flux_lohi, ft_flux_mid, flux_len, fft_len, vdisp):
-        """Convolve a pre-decomposed spectrum with a velocity dispersion.
-
-        Uses precomputed FFT data for the central wavelength range (from
-        :meth:`convolve_vdisp_pre`) and raw fluxes for the peripheral ranges.
-
-        Parameters
-        ----------
-        flux_lohi : :class:`numpy.ndarray`, shape (2*lo,)
-            Concatenated raw fluxes for wavelengths outside
-            :attr:`PIXKMS_BOUNDS`.
-        ft_flux_mid : :class:`numpy.ndarray` of complex
-            FFT of the central wavelength range.
-        flux_len : :class:`int`
-            Total length of the output flux array.
-        fft_len : :class:`int`
-            Padded FFT length used for ``ft_flux_mid``.
         vdisp : :class:`float`
-            Velocity dispersion in km/s; must be ≤ :attr:`MAX_PRE_VDISP`.
+            Stellar velocity dispersion in km/s (e.g., ``VDISP`` in the output
+            catalogs), which includes the native resolution of the templates.
 
         Returns
         -------
-        output : :class:`numpy.ndarray`, shape (flux_len,)
-            Convolved flux spectrum.
+        kernel : :class:`float`
+            Velocity dispersion kernel in km/s; zero if ``vdisp`` is not
+            larger than the resolution of the templates.
 
         """
-
-        import scipy.fft as sc_fft
-
-        assert vdisp <= Templates.MAX_PRE_VDISP
-
-        output = np.empty(flux_len)
-
-        pixsize_kms = self.PIXKMS
-        sigma = vdisp / pixsize_kms # [pixels]
-
-        radius = Templates._gaussian_radius(sigma)
-        kernel = Templates._gaussian_kernel1d(sigma, radius)
-
-        # compute FFT of Gaussian kernel, then complete convolution
-        ft_kernel = sc_fft.rfft(kernel, n=fft_len)
-        conv      = sc_fft.irfft(ft_flux_mid * ft_kernel, n=fft_len)
-
-        lo, hi = self.pixkms_bounds
-
-        # extract middle of convolution (eqv to mode='same')
-        s = len(kernel)//2
-        e = s + hi - lo
-        output[lo:hi] = conv[s:e]
-
-        output[:lo] = flux_lohi[:lo]
-        output[hi:] = flux_lohi[lo:]
-
-        return output
+        return float(np.sqrt(max(0., float(vdisp)**2 - self.SIGMA_C3K**2)))
 
 
     def convolve_vdisp(self, templateflux, vdisp):
         """Convolve one or more template spectra with a velocity dispersion.
 
         Only the wavelength range defined by :attr:`PIXKMS_BOUNDS` is
-        convolved; pixels outside that range are copied unchanged.
+        convolved; pixels outside that range are copied unchanged. The
+        convolved range is padded with the spectrum just outside the bounds
+        (see :meth:`_pad_mid`) so the edge pixels are not darkened.
 
         Parameters
         ----------
@@ -430,8 +296,6 @@ class Templates(object):
             ``templateflux``.
 
         """
-        from scipy.signal import oaconvolve
-
         # Convolve by the velocity dispersion.
         if vdisp <= 0.:
             output = templateflux.copy()
@@ -444,21 +308,85 @@ class Templates(object):
             kernel = Templates._gaussian_kernel1d(sigma, radius)
 
             lo, hi = self.pixkms_bounds
+            padflux = self._pad_mid(templateflux, radius)
 
             if templateflux.ndim == 1:
-                output[lo:hi] = self.convolve(
-                    templateflux[lo:hi], kernel, mode='same')
+                output[lo:hi] = self.convolve(padflux, kernel, mode='valid')
                 output[:lo] = templateflux[:lo]
                 output[hi:] = templateflux[hi:]
             else:
                 ntemplates = templateflux.shape[0]
                 for ii in range(ntemplates):
                     output[ii, lo:hi] = self.convolve(
-                        templateflux[ii, lo:hi], kernel, mode='same')
+                        padflux[ii, :], kernel, mode='valid')
                 output[:, :lo] = templateflux[:, :lo]
                 output[:, hi:] = templateflux[:, hi:]
 
         return output
+
+
+    def _pad_interp(self, radius):
+        """Interpolation indices and weights for padding the convolved range.
+
+        Extends the constant-:attr:`PIXKMS` wavelength grid inside
+        :attr:`PIXKMS_BOUNDS` by ``radius`` pixels on each side and returns
+        the linear-interpolation indices and weights that resample the
+        native template grid (which is coarser outside the bounds) onto
+        those padding pixels.
+
+        Parameters
+        ----------
+        radius : :class:`int`
+            Number of padding pixels on each side.
+
+        Returns
+        -------
+        i0 : :class:`numpy.ndarray` of int, shape (2*radius,)
+            Index of the native pixel just blueward of each padding pixel;
+            the first ``radius`` entries are blueward of the lower bound
+            and the last ``radius`` are redward of the upper bound, both in
+            increasing wavelength.
+        wt : :class:`numpy.ndarray`, shape (2*radius,)
+            Interpolation weight of native pixel ``i0+1``.
+
+        """
+        lo, hi = self.pixkms_bounds
+        dlnwave = self.PIXKMS / Templates.C_LIGHT
+        kk = np.arange(1, radius+1)
+        padwave = np.hstack((self.wave[lo] * np.exp(-dlnwave * kk[::-1]),
+                             self.wave[hi-1] * np.exp(dlnwave * kk)))
+        i0 = np.clip(np.searchsorted(self.wave, padwave, 'right') - 1, 0, self.npix-2)
+        wt = np.clip((padwave - self.wave[i0]) / (self.wave[i0+1] - self.wave[i0]), 0., 1.)
+        return i0, wt
+
+
+    def _pad_mid(self, templateflux, radius):
+        """Return the convolved wavelength range padded on each side.
+
+        The padding samples the spectrum just outside :attr:`PIXKMS_BOUNDS`
+        on the same constant-:attr:`PIXKMS` grid as the range itself, so a
+        Gaussian kernel of up to ``radius`` pixels sees the true neighboring
+        flux at the bounds rather than zeros.
+
+        Parameters
+        ----------
+        templateflux : :class:`numpy.ndarray`
+            Either a 1D spectrum or a 2D array of shape
+            ``(ntemplates, nwavelengths)``.
+        radius : :class:`int`
+            Number of padding pixels on each side.
+
+        Returns
+        -------
+        padflux : :class:`numpy.ndarray`
+            Array of length ``hi - lo + 2*radius`` along the last axis.
+
+        """
+        lo, hi = self.pixkms_bounds
+        i0, wt = self._pad_interp(radius)
+        pad = templateflux[..., i0] * (1. - wt) + templateflux[..., i0+1] * wt
+        return np.concatenate((pad[..., :radius], templateflux[..., lo:hi],
+                               pad[..., radius:]), axis=-1)
 
 
     @staticmethod

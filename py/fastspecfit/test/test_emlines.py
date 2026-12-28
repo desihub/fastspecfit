@@ -6,8 +6,9 @@ compute_inrange_lines, build_linemodels, the chi2 static method,
 and the build_coadded_models module-level function.
 
 Methods requiring real spectra, resolution matrices, or templates
-(optimize, bestfit, populate_emtable, emline_specfit, etc.) are
-covered indirectly by the integration tests in test_fastspecfit.py.
+(optimize, bestfit, emline_specfit, etc.) are covered indirectly by the
+integration tests in test_fastspecfit.py; populate_emtable is only tested
+here for its handling of masked pixels and equivalent widths.
 """
 import numpy as np
 import pytest
@@ -19,7 +20,8 @@ from astropy.table import Table
 def _make_emfit(**kwargs):
     from fastspecfit.linetable import LineTable
     from fastspecfit.emlines import EMFitTools, EmlineConstraints
-    return EMFitTools(LineTable().table, EmlineConstraints(), **kwargs)
+    constraints = EmlineConstraints()
+    return EMFitTools(constraints.select_lines(LineTable().table), constraints, **kwargs)
 
 
 @pytest.fixture(scope='module')
@@ -60,7 +62,7 @@ class TestEMFitToolsInit:
 
     def test_doublet_targets_in_doublet_idx(self, emfit):
         """Known doublet targets appear in doublet_idx."""
-        known_targets = {'mgii_2796', 'oii_3726', 'sii_6731'}
+        known_targets = {'oii_3726', 'sii_6731'}
         target_indices = {emfit.line_map[n] for n in known_targets}
         assert target_indices.issubset(set(emfit.doublet_idx.tolist()))
 
@@ -301,3 +303,319 @@ class TestBuildCoaddedModels:
         from fastspecfit.emlines import build_coadded_models
         _, cont_out, _, _ = build_coadded_models(*inputs)
         assert np.allclose(cont_out, 2., atol=1e-4)
+
+
+# ── populate_emtable ──────────────────────────────────────────────────────────
+
+class TestPopulateEmtable:
+    """Regression tests for https://github.com/desihub/fastspecfit/issues/283
+    (masked pixels) and https://github.com/desihub/fastspecfit/issues/329
+    (equivalent widths).
+
+    """
+
+    HALPHA_AMP, NII_AMP, SIGMA = 20., 9., 120.
+
+    def _populate(self, maskline=None, masklimits=None, cont=1., conterr=0.05, sign=1.):
+        """Populate the table for noiseless narrow H-alpha+[NII], masking pixels
+        within `masklimits` (in units of the line-width) of `maskline`. The lines
+        are in absorption if `sign` is negative.
+
+        """
+        from fastspecfit.emlines import ParamType
+        from fastspecfit.emline_fit import EMLine_find_peak_amplitudes_and_fluxes
+        from fastspecfit.resolution import Resolution
+        from fastspecfit.util import C_LIGHT
+
+        redshift = 0.
+        wave = np.arange(6300., 6800., 0.8)
+        npix = len(wave)
+        camerapix = np.array([[0, npix]])
+        resolution = np.exp(-0.5 * (np.arange(-5, 6) / 0.9)**2)
+        resolution = np.tile(resolution / resolution.sum(), (npix, 1)).T
+        resolution_matrices = (Resolution(resolution),)
+
+        emfit = _make_emfit()
+        emfit.compute_inrange_lines(redshift, wavelims=(wave[0], wave[-1]))
+        _, linemodel = emfit.build_linemodels()
+        line_params = emfit.line_table['params'].value
+        restwave = emfit.line_table['restwave'].value
+
+        def get_values(scale):
+            values = np.zeros(len(linemodel))
+            for name, amp in (('halpha', self.HALPHA_AMP),
+                              ('nii_6584', self.NII_AMP),
+                              ('nii_6548', self.NII_AMP * 0.32975)):
+                iamp, _, isigma = line_params[emfit.line_map[name]]
+                values[iamp] = amp * scale
+                values[isigma] = self.SIGMA
+            obsamps, line_fluxes = EMLine_find_peak_amplitudes_and_fluxes(
+                values, wave, redshift, restwave, resolution_matrices, camerapix)
+            return values, obsamps, line_fluxes
+
+        values, obsamps, line_fluxes = get_values(sign)
+        linemodel['value'] = values
+        linemodel.meta['obsamps'] = obsamps
+        linemodel.meta['line_fluxes'] = line_fluxes
+        model = emfit.bestfit(linemodel, redshift, wave, resolution_matrices, camerapix)
+
+        # corrupt the flux in masked pixels, which should not affect chi2
+        flux = model.copy()
+        ivar = np.ones(npix)
+        if maskline is not None:
+            linewave = restwave[emfit.line_map[maskline]]
+            nsig = (wave - linewave) / (linewave * self.SIGMA / C_LIGHT)
+            masked = (nsig > masklimits[0]) & (nsig < masklimits[1])
+            ivar[masked] = 0.
+            flux[masked] += 10.
+
+        # Monte Carlo realizations with a 5% scatter in the amplitudes
+        signs = np.array([-1., 1., -1., 1.])
+        scales = 1. + 0.05 * signs
+        monte = [np.array(arr) for arr in zip(*[get_values(sign * scale) for scale in scales])]
+        flux_monte = np.tile(model, (len(scales), 1))
+        nolines_monte = np.ones_like(flux_monte) * (cont + conterr * signs)[:, np.newaxis] # continuum
+        results_monte = (*monte, flux_monte, nolines_monte)
+
+        fastfit = {}
+        emfit.populate_emtable(
+            fastfit, linemodel, model, wave, flux, ivar, np.full(npix, cont),
+            redshift, resolution_matrices, camerapix, results_monte=results_monte)
+
+        return fastfit
+
+    def _check_model_columns(self, fastfit, reference, line):
+        for col in ('AMP', 'MODELAMP', 'SIGMA', 'FLUX', 'FLUX_IVAR', 'AMP_IVAR'):
+            assert reference[f'{line}_{col}'] > 0.
+            assert np.isclose(fastfit[f'{line}_{col}'], reference[f'{line}_{col}'])
+        assert np.isclose(fastfit[f'{line}_FLUX'] * np.sqrt(fastfit[f'{line}_FLUX_IVAR']), 20.)
+
+        # no pixel-level measurements
+        assert fastfit[f'{line}_NPIX'] == 0
+        for col in ('BOXFLUX', 'CONT', 'EW', 'CHI2'):
+            assert f'{line}_{col}' in reference
+            assert f'{line}_{col}' not in fastfit
+
+    def test_partly_masked_anchor_is_kept(self):
+        """A kinematic anchor with one side of its profile masked is not dropped."""
+        reference = self._populate()
+        fastfit = self._populate('halpha', (-0.3, 2.3))
+        self._check_model_columns(fastfit, reference, 'HALPHA')
+        # the neighboring, unmasked line is unaffected
+        assert np.isclose(fastfit['NII_6584_FLUX'], reference['NII_6584_FLUX'])
+        assert fastfit['NII_6584_NPIX'] > 0
+
+    def test_masked_core_is_dropped(self):
+        """A line with a free amplitude is dropped if nearly all its profile is masked."""
+        fastfit = self._populate('halpha', (-1.8, 1.8))
+        assert fastfit['HALPHA_NPIX'] == 0
+        for col in ('AMP', 'MODELAMP', 'FLUX', 'FLUX_IVAR', 'SIGMA'):
+            assert f'HALPHA_{col}' not in fastfit
+        assert fastfit['NII_6584_FLUX'] > 0.
+
+    def test_fully_tied_line_is_kept(self):
+        """A fully tied line is kept (with FLUX_IVAR) even if it is entirely masked."""
+        reference = self._populate()
+        fastfit = self._populate('nii_6548', (-3.5, 3.5))
+        self._check_model_columns(fastfit, reference, 'NII_6548')
+
+    def test_lightly_masked_line(self):
+        """Pixel-level measurements are reported below the masking threshold."""
+        fastfit = self._populate('halpha', (0., 1.))
+        assert fastfit['HALPHA_NPIX'] > 0
+        for col in ('FLUX', 'FLUX_IVAR', 'BOXFLUX', 'CONT', 'EW'):
+            assert fastfit[f'HALPHA_{col}'] > 0.
+
+    def test_masked_pixels_excluded_from_chi2(self):
+        """Masked pixels do not contribute to CHI2 or NPIX."""
+        reference = self._populate()
+        fastfit = self._populate('halpha', (0., 1.))
+        assert fastfit['HALPHA_NPIX'] < reference['HALPHA_NPIX']
+        assert np.isclose(fastfit['HALPHA_CHI2'], 0.)
+
+    @pytest.mark.parametrize('cont,measured', [
+        (1.0, True), (0.51, True), (0.49, False), (1e-4, False), (-0.1, False), (-1., False)])
+    def test_ew_minimum_continuum(self, cont, measured):
+        """The equivalent width needs a positive continuum with S/N > 1."""
+        fastfit = self._populate(cont=cont, conterr=0.5)
+        # the flux and continuum are always measured
+        assert fastfit['HALPHA_FLUX'] > 0. and fastfit['HALPHA_FLUX_IVAR'] > 0.
+        assert np.isclose(fastfit['HALPHA_CONT'], cont)
+        assert np.isclose(fastfit['HALPHA_CONT_IVAR'], 1. / 0.5**2)
+        assert ('HALPHA_EW' in fastfit) == ('HALPHA_EW_IVAR' in fastfit) == measured
+        if measured:
+            assert np.isclose(fastfit['HALPHA_EW'], fastfit['HALPHA_FLUX'] / cont)
+
+    def test_negative_ew(self):
+        """The equivalent width has the same sign as the flux."""
+        reference = self._populate()
+        fastfit = self._populate(sign=-1.)
+        assert fastfit['HALPHA_FLUX'] < 0.
+        assert np.isclose(fastfit['HALPHA_EW'], -reference['HALPHA_EW'])
+        assert np.isclose(fastfit['HALPHA_EW_IVAR'], reference['HALPHA_EW_IVAR'])
+
+
+# ── interpolate_masked_flux ───────────────────────────────────────────────────
+
+class TestInterpolateMaskedFlux:
+
+    def test_overlapping_cameras(self):
+        """Each camera is interpolated independently, including in the overlap."""
+        from fastspecfit.emlines import interpolate_masked_flux
+        wave = np.hstack((np.arange(0., 100.), np.arange(80., 180.)))
+        camerapix = np.array([[0, 100], [100, 200]])
+        truth = np.hstack((wave[:100], 1000. - wave[100:]))
+        good = np.ones(200, bool)
+        good[[50, 51, 90, 91, 105, 106, 150]] = False
+        flux = np.where(good, truth, -99.)
+        interpolate_masked_flux(wave, flux, good, camerapix)
+        assert np.allclose(flux, truth)
+
+    def test_fully_masked_camera(self):
+        from fastspecfit.emlines import interpolate_masked_flux
+        wave = np.arange(20.)
+        flux = np.ones(20)
+        good = wave < 10.
+        interpolate_masked_flux(wave, flux, good, np.array([[0, 10], [10, 20]]))
+        assert np.all(flux[:10] == 1.) and np.all(flux[10:] == 0.)
+
+
+# ── synthphot_spectrum ────────────────────────────────────────────────────────
+
+class TestSynthphotSpectrum:
+
+    @staticmethod
+    def _synthphot(masked, badflux=0.):
+        """Observed spectrum equal to the model (including the smooth continuum),
+        except in masked pixels.
+
+        """
+        from fastspecfit.emlines import synthphot_spectrum
+        from fastspecfit.photometry import Photometry
+        wave = np.arange(3600., 9824., 0.8)
+        model = 1. + wave / 5000.
+        smooth = np.full_like(wave, 0.1)
+        data = {'photsys': 'S',
+                'coadd_flux': np.where(masked(wave), badflux, model + smooth),
+                'coadd_ivar': np.where(masked(wave), 0., 1.)}
+        specphot = {}
+        synthphot_spectrum(Photometry(), data, specphot, wave, model, smooth)
+        return specphot
+
+    def test_masked_pixels(self):
+        """Masked pixels do not bias the photometry of the observed spectrum."""
+        full = self._synthphot(lambda wave: np.zeros(len(wave), bool))
+        gappy = self._synthphot(lambda wave: (wave > 6200.) & (wave < 6500.))
+        for band in 'GRZ':
+            assert full[f'FLUX_SYNTH_{band}'] > full[f'FLUX_SYNTH_SPECMODEL_{band}'] > 0.
+            for col in (f'FLUX_SYNTH_{band}', f'FLUX_SYNTH_SPECMODEL_{band}'):
+                assert np.isclose(gappy[col], full[col])
+
+
+# ── chi2_improves ─────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('ndof', [1, 5, 15])
+def test_chi2_improves(ndof):
+    """Noise alone passes the test 1% of the time."""
+    from scipy.stats import chi2
+    from fastspecfit.emlines import chi2_improves
+    threshold = chi2.isf(0.01, ndof)
+    assert chi2_improves(threshold + 0.01, ndof)
+    assert not chi2_improves(threshold - 0.01, ndof)
+    assert not chi2_improves(ndof + 1., ndof)
+
+
+def test_chi2_improves_no_new_parameters():
+    from fastspecfit.emlines import chi2_improves
+    assert not chi2_improves(100., 0)
+
+
+# ── EMFitTools.line_snr ───────────────────────────────────────────────────────
+
+def test_line_snr():
+    """S/N matches that of each line's own model, with the sign of the amplitude."""
+    from fastspecfit.resolution import Resolution
+
+    emfit = _make_emfit()
+    wave = np.arange(3600., 7000., 0.8)
+    emfit.compute_inrange_lines(0., wavelims=(wave[0], wave[-1]))
+    args = (0., wave)
+    res = ((Resolution(np.ones((1, len(wave)))),), np.array([[0, len(wave)]]))
+    ivar = np.linspace(1., 4., len(wave))
+    ivar[::7] = 0.
+
+    def _linemodel(**amps):
+        params = emfit.line_table['params'].value
+        values = np.zeros(len(emfit.param_table))
+        values[params[:, 2]] = 150.
+        for line, amp in amps.items():
+            values[params[emfit.line_map[line], 0]] = amp
+        return Table({'value': values})
+
+    # the "amplitude" of oii_3726 is its ratio with respect to oii_3729
+    amps = {'halpha': 2., 'hbeta': -1., 'oii_3729': 3., 'oii_3726': 0.7}
+    snr = emfit.line_snr(_linemodel(**amps), *args, ivar, *res)
+
+    for line in ('halpha', 'hbeta', 'oii_3729'):
+        model = emfit.bestfit(_linemodel(**{line: amps[line]}), *args, *res)
+        expected = np.sign(amps[line]) * np.sqrt(np.sum(ivar * model**2))
+        assert np.isclose(snr[emfit.line_map[line]], expected)
+    model = (emfit.bestfit(_linemodel(oii_3729=3., oii_3726=0.7), *args, *res) -
+             emfit.bestfit(_linemodel(oii_3729=3.), *args, *res))
+    assert np.isclose(snr[emfit.line_map['oii_3726']], np.sqrt(np.sum(ivar * model**2)))
+    assert snr[emfit.line_map['oiii_5007']] == 0. # zero amplitude
+    assert snr[emfit.line_map['siii_9532']] == 0. # out of range
+
+
+# ── line_flux_error ───────────────────────────────────────────────────────────
+
+def _flux_error_inputs():
+    """Two overlapping cameras with wavelength-dependent noise."""
+    from fastspecfit.resolution import Resolution
+    waves = [np.arange(3600., 5800., 0.8), np.arange(5760., 7620., 0.8)]
+    camerapix = np.array([[0, len(waves[0])], [len(waves[0]), sum(map(len, waves))]])
+    profile = np.exp(-0.5 * (np.arange(-5, 6) / 1.1)**2)
+    profile /= profile.sum()
+    res = tuple(Resolution(np.repeat(profile[:, np.newaxis], len(w), axis=1)) for w in waves)
+    wave = np.hstack(waves)
+    return wave, np.linspace(1., 4., len(wave)), res, camerapix
+
+
+def test_line_flux_error():
+    """Agrees with the scatter in the best-fitting flux of a line of known shape."""
+    from fastspecfit.emline_fit import EMLine_build_model
+    from fastspecfit.emlines import line_flux_error
+
+    wave, ivar, res, camerapix = _flux_error_inputs()
+    ivar[::9] = 0.
+    good = ivar > 0.
+    linewaves, sigma = np.array([4500., 5780., 6800.]), 120. # the second is covered by both cameras
+    fluxerr = line_flux_error(linewaves, sigma, wave, ivar, res, camerapix)
+
+    rng = np.random.default_rng(1)
+    noise = np.zeros((4000, len(wave)))
+    noise[:, good] = rng.normal(size=(4000, good.sum())) / np.sqrt(ivar[good])
+    for linewave, err in zip(linewaves, fluxerr):
+        model = EMLine_build_model(0., np.array([1., 0., sigma]), np.array([linewave]),
+                                   wave, res, camerapix)
+        flux = np.sum(model) * 0.8
+        if linewave == 5780.:
+            flux /= 2. # covered by both cameras
+        amps = noise @ (ivar * model) / np.sum(ivar * model**2)
+        assert np.isclose(err, np.std(amps) * flux, rtol=0.05)
+
+
+def test_line_flux_error_edge_cases():
+    from fastspecfit.emlines import line_flux_error
+    wave, ivar, res, camerapix = _flux_error_inputs()
+
+    # wider lines have larger uncertainties; per-line widths are allowed
+    err = line_flux_error(4500., np.array([75., 150., 1200.]), wave, ivar, res, camerapix)
+    assert err.shape == (3,) and np.all(np.diff(err) > 0.)
+
+    # no good pixels: out of range and fully masked
+    ivar[(wave > 4400.) & (wave < 4600.)] = 0.
+    assert np.all(np.isinf(line_flux_error([9000., 4500.], 100., wave, ivar, res, camerapix)))
+
+    with pytest.raises(ValueError, match='positive'):
+        line_flux_error(4500., 0., wave, ivar, res, camerapix)

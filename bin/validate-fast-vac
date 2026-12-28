@@ -1,11 +1,15 @@
 #!/usr/bin/env python
-"""Validate all FITS files in a FastSpecFit VAC directory, or write checksums.
+"""Validate all files in a FastSpecFit VAC directory, or write checksums.
 
 Validation: runs fitsverify and checks for NaN/inf values in all non-MODELS
 BinTable extensions.  Work is split evenly by file count across MPI ranks
 (MODELS -- the one extension whose cost scales badly with row count -- is
 skipped, so per-file validation cost is close to flat; weighting by target
 count isn't worth the cost of opening every file up front to find out).
+
+Merged HDF5 catalogs are checked by reading all the data, which verifies the
+checksums in the files, and by making sure that the main, -lines, and -extra
+files are row-matched.
 
 Checksums: computes SHA-256 digests for every file in each directory under
 catalogs/ and healpix/, writing one checksum file per directory.  Directories
@@ -50,6 +54,7 @@ from glob import glob
 import numpy as np
 import fitsio
 
+from fastspecfit.hdf5 import check_file, is_hdf5
 from fastspecfit.logger import getFastspecLogger
 log = getFastspecLogger()
 
@@ -124,7 +129,7 @@ def detect_vac_prefix(vacdir):
 
 
 def discover_vac_files(vacdir, surveys=None, programs=None, prefix='auto', nthreads=1):
-    """Discover all VAC FITS files to validate.
+    """Discover all VAC files to validate.
 
     Uses ``findfiles`` from ``fastspecfit.mpi`` for healpix/spectra trees
     (supports survey/program filtering) and a simple glob for catalogs/.
@@ -184,6 +189,7 @@ def discover_vac_files(vacdir, surveys=None, programs=None, prefix='auto', nthre
     if os.path.isdir(catdir):
         all_files.extend(sorted(glob(os.path.join(catdir, '*.fits'))))
         all_files.extend(sorted(glob(os.path.join(catdir, '*.fits.gz'))))
+        all_files.extend(sorted(glob(os.path.join(catdir, '*.h5'))))
 
     return np.array(sorted(set(all_files)))
 
@@ -265,6 +271,7 @@ _EXTRANEOUS_RE = [
     re.compile(r'.*\.log-rank\d+$'),   # interrupted rank logs: *.log-rank0, ...
     re.compile(r'.*\.fits\.tmp$'),     # interrupted temp output
     re.compile(r'.*\.fits\.tmp\.gz$'), # interrupted temp gzipped output
+    re.compile(r'.*\.h5\.tmp$'),       # interrupted merge
 ]
 
 
@@ -299,11 +306,11 @@ def run_validation(args, comm, rank, size):
                                        prefix=args.prefix,
                                        nthreads=args.plan_threads)
         if len(all_files) == 0:
-            log.error(f'No FITS files found under {args.vacdir}')
+            log.error(f'No FITS or HDF5 files found under {args.vacdir}')
             if comm:
                 comm.Abort(1)
             return 1
-        log.info(f'Found {len(all_files):,d} FITS file(s).')
+        log.info(f'Found {len(all_files):,d} file(s).')
     else:
         all_files = None
 
@@ -328,9 +335,12 @@ def run_validation(args, comm, rank, size):
                 log.warning(msg)
 
         problems = []
-        if fitsverify_ok:
-            problems.extend(run_fitsverify(filepath))
-        problems.extend(check_file_integrity(filepath))
+        if is_hdf5(filepath):
+            problems.extend(f'[{filepath.name}] {problem}' for problem in check_file(filepath))
+        else:
+            if fitsverify_ok:
+                problems.extend(run_fitsverify(filepath))
+            problems.extend(check_file_integrity(filepath))
         n_checked += 1
         if problems:
             n_issues += 1

@@ -49,7 +49,9 @@ documented `here`_.
    best-fitting model spectra in addition to the fitting results (see the
    :ref:`fastspec data model<fastspec datamodel>`). The ``fastphot`` healpix
    catalogs are not gzipped because they do not include a ``MODELS`` extension
-   (see the :ref:`fastphot data model<fastphot datamodel>`).
+   (see the :ref:`fastphot data model<fastphot datamodel>`). Starting with
+   version 4.0.0, the ``MODELS`` extension is optional; see
+   :ref:`Model Spectra<model spectra>`.
 
 .. _`merged catalogs`:
 
@@ -58,10 +60,25 @@ Merged Catalogs
 
 Most users will be interested in the merged ``FastSpecFit`` catalogs, which
 combine all the individual `healpix` catalogs for a given ``SURVEY`` and
-``PROGRAM`` into a single file. Relative to the top-level data release directory
-``VACDIR``, the merged catalog filenames have the following syntax::
+``PROGRAM``. Relative to the top-level data release directory ``VACDIR``, the
+merged catalog filenames have the following syntax, where ``SPECPROD`` is the
+name of the spectroscopic production (e.g., ``loa``)::
 
-  $VACDIR/catalogs/{fastspec,fastphot}-SURVEY-PROGRAM.fits
+  $VACDIR/catalogs/{fastspec,fastphot}-SPECPROD-SURVEY-PROGRAM.fits
+
+.. note::
+
+   Starting with version 4.0.0 of ``FastSpecFit``, the merged catalogs are
+   instead in HDF5 format, and there are just five of them::
+
+     $VACDIR/catalogs/{fastspec,fastphot}-SPECPROD-{sv,special,main-bright,main-dark,main-backup}.h5
+
+   The ``sv`` catalog has all the ``cmx``, ``sv1``, ``sv2``, and ``sv3`` targets,
+   and ``sv`` and ``special`` include all the programs. The ``fastspec`` catalogs
+   also have companion files with the emission-line (``-lines.h5``) and other
+   spectroscopic (``-extra.h5``) measurements. See :ref:`Merged HDF5
+   Catalogs<reading merged catalogs>` for how to read them. The following notes
+   only apply to the FITS catalogs.
 
 .. note::
 
@@ -78,7 +95,7 @@ combine all the individual `healpix` catalogs for a given ``SURVEY`` and
    healpixel to keep individual file sizes manageable. In that case the
    filenames follow the pattern::
 
-     {fastspec,fastphot}-SURVEY-PROGRAM-nside1-hpNN.fits
+     {fastspec,fastphot}-SPECPROD-SURVEY-PROGRAM-nside1-hpNN.fits
 
    where ``NN`` runs from ``00`` to ``11``, corresponding to the 12 nside=1
    healpixels covering the full sky. Individual VAC pages document which
@@ -125,7 +142,7 @@ developed an approach to rectify the redshift nominally measured by Redrock
 using the machine-learning algorithm ``QuasarNet``.
 
 We update the Redrock redshift ``Z`` and its uncertainty ``ZERR`` for affected
-QSO targets using the `QuasarNet catalog`_ and `MgII catalog`_ afterburners
+QSO targets using the `QuasarNet catalog`_ afterburner files
 distributed alongside each Redrock output file. The original Redrock redshift
 and ``ZWARNING`` bitmask are preserved in the ``Z_RR`` and ``ZWARN_RR`` output
 columns (see the :ref:`fastspec data model<fastspec datamodel>`). For DR2 (Loa)
@@ -143,11 +160,7 @@ threshold. For DR2 (Loa) this threshold is 0.99; for DR1 (Iron) it was 0.95.
 
 **Variable WISE QSO secondary targets** (``WISE_VAR_QSO`` secondary targeting
 bit, present in main-survey and some SV programs but not CMX data) are updated
-under a broader criterion: ``IS_QSO_QN_NEW_RR`` must be set, the QuasarNet
-confidence threshold must be exceeded, and at least one of the following must
-hold — the Redrock spectral type is ``QSO``, the MgII afterburner identifies
-the object as a QSO (``IS_QSO_MGII``), or the maximum QuasarNet line
-confidence exceeds the threshold above.
+using the same two conditions.
 
 
 Issues
@@ -161,6 +174,5 @@ University)`_.
 .. _`here`: https://data.desi.lbl.gov/doc/organization/
 .. _`Redrock catalog`: https://desidatamodel.readthedocs.io/en/latest/DESI_SPECTRO_REDUX/SPECPROD/healpix/SURVEY/PROGRAM/PIXGROUP/PIXNUM/redrock-SURVEY-PROGRAM-PIXNUM.html
 .. _`QuasarNet catalog`: https://desidatamodel.readthedocs.io/en/latest/DESI_SPECTRO_REDUX/SPECPROD/healpix/SURVEY/PROGRAM/PIXGROUP/PIXNUM/qso_qn-SURVEY-PROGRAM-PIXNUM.html
-.. _`MgII catalog`: https://desidatamodel.readthedocs.io/en/latest/DESI_SPECTRO_REDUX/SPECPROD/healpix/SURVEY/PROGRAM/PIXGROUP/PIXNUM/qso_mgii-SURVEY-PROGRAM-PIXNUM.html
 .. _`open a ticket`: https://github.com/desihub/fastspecfit/issues
 .. _`John Moustakas (Siena University)`: mailto:jmoustakas@siena.edu

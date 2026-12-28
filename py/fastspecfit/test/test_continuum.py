@@ -192,50 +192,68 @@ class TestStellarContinuumChi2:
         return ContinuumTools.stellar_continuum_chi2(
             None, resid, ncoeff, vdisp_fitted, **kwargs)
 
-    def test_zero_residuals_give_zero_chi2(self):
-        resid = np.zeros(20)
-        rchi2_spec, rchi2_phot, rchi2_tot = self._call(
-            resid, ncoeff=3, vdisp_fitted=False,
-            split=10, ndof_spec=10, ndof_phot=10)
-        assert rchi2_spec == 0.
-        assert rchi2_phot == 0.
-        assert rchi2_tot == 0.
+    def test_spec_and_phot(self):
+        """2 coefficients plus tau(V), fit to 10 pixels and 5 bands."""
+        resid = np.hstack([np.ones(10), 2.*np.ones(5)])
+        assert self._call(resid, ncoeff=2, vdisp_fitted=False,
+                          split=10, ndof_spec=10, ndof_phot=5) == {
+            'CHI2_CONT': 30., 'NDATA_CONT': 15,
+            'CHI2_PHOT': 20., 'NDATA_PHOT': 5, 'NFREE_CONT': 3}
 
     def test_spec_only(self):
-        """ndof_phot=0: rchi2_phot=0 and rchi2_tot equals rchi2_spec."""
-        resid = np.ones(10)
-        rchi2_spec, rchi2_phot, rchi2_tot = self._call(
-            resid, ncoeff=2, vdisp_fitted=False,
-            split=10, ndof_spec=10, ndof_phot=0)
-        assert rchi2_phot == 0.
-        assert rchi2_tot == rchi2_spec
+        stats = self._call(np.ones(10), ncoeff=2, vdisp_fitted=False,
+                           split=10, ndof_spec=10, ndof_phot=0)
+        assert stats['CHI2_PHOT'] == 0.
+        assert stats['CHI2_CONT'] == 10.
 
     def test_phot_only(self):
-        """ndof_spec=0: rchi2_spec=0 and rchi2_tot equals rchi2_phot."""
-        resid = np.ones(5)
-        rchi2_spec, rchi2_phot, rchi2_tot = self._call(
-            resid, ncoeff=2, vdisp_fitted=False,
-            split=0, ndof_spec=0, ndof_phot=5)
-        assert rchi2_spec == 0.
-        assert rchi2_tot == rchi2_phot
+        stats = self._call(np.ones(5), ncoeff=2, vdisp_fitted=False,
+                           split=0, ndof_spec=0, ndof_phot=5)
+        assert stats['CHI2_CONT'] == stats['CHI2_PHOT'] == 5.
 
-    def test_vdisp_fitted_increases_nfree(self):
-        """Fitting vdisp adds one degree of freedom, raising rchi2."""
-        resid = np.ones(20)
-        _, _, rchi2_no  = self._call(resid, ncoeff=3, vdisp_fitted=False,
-                                     split=10, ndof_spec=10, ndof_phot=10)
-        _, _, rchi2_yes = self._call(resid, ncoeff=3, vdisp_fitted=True,
-                                     split=10, ndof_spec=10, ndof_phot=10)
-        assert rchi2_yes > rchi2_no
+    @pytest.mark.parametrize('vdisp_fitted, tauv_fitted, nfree', [
+        (False, True, 4), (True, True, 5), (False, False, 3)])
+    def test_nfree(self, vdisp_fitted, tauv_fitted, nfree):
+        stats = self._call(np.ones(20), ncoeff=3, vdisp_fitted=vdisp_fitted,
+                           split=10, ndof_spec=10, ndof_phot=10, tauv_fitted=tauv_fitted)
+        assert stats['NFREE_CONT'] == nfree
 
-    def test_split_correctly_separates_spec_and_phot(self):
-        """Residuals before split go to spec chi2; residuals after go to phot."""
-        resid = np.concatenate([np.zeros(10), np.ones(5)])
-        rchi2_spec, rchi2_phot, _ = self._call(
-            resid, ncoeff=2, vdisp_fitted=False,
-            split=10, ndof_spec=10, ndof_phot=5)
-        assert rchi2_spec == 0.
-        assert rchi2_phot > 0.
+
+# ── eval_smooth_continuum ─────────────────────────────────────────────────────
+
+class TestEvalSmoothContinuum:
+
+    @pytest.mark.parametrize('nknot', [2, 3, 4, 12])
+    def test_matches_scipy(self, nknot):
+        """The in-house spline agrees with scipy, with or without padding."""
+        from scipy.interpolate import BSpline
+        from fastspecfit.continuum import eval_smooth_continuum
+        rng = np.random.default_rng(nknot)
+        wave = np.arange(3600., 5800., 0.8)
+        knots = np.hstack((3650., np.sort(rng.uniform(3700., 5700., nknot - 2)), 5750.))
+        coeff = rng.normal(size=nknot + 2)
+        t = np.hstack((np.repeat(knots[0], 3), knots, np.repeat(knots[-1], 3)))
+        expected = BSpline(t, coeff, 3)(np.clip(wave, knots[0], knots[-1]))
+
+        result = eval_smooth_continuum(wave, knots, coeff)
+        assert np.allclose(result, expected, rtol=0., atol=1e-12)
+        # constant beyond the knots
+        assert np.allclose(result[wave <= knots[0]], coeff[0])
+        assert np.allclose(result[wave >= knots[-1]], coeff[-1])
+
+        padded = eval_smooth_continuum(wave, np.pad(knots, (0, 3)), np.pad(coeff, (0, 3)))
+        assert np.array_equal(padded, result)
+
+    def test_no_knots(self):
+        from fastspecfit.continuum import eval_smooth_continuum
+        wave = np.arange(3600., 3700.)
+        assert np.all(eval_smooth_continuum(wave, np.zeros(4), np.zeros(6)) == 0.)
+
+    def test_n_smooth_knots(self):
+        from fastspecfit.continuum import n_smooth_knots
+        assert n_smooth_knots(3600., 5800., 800.) == 4
+        assert n_smooth_knots(3600., 5800., 100.) == 23
+        assert n_smooth_knots(3600., 3700., 800.) == 2 # both ends
 
 
 # ── smooth_continuum ──────────────────────────────────────────────────────────
@@ -252,6 +270,48 @@ class TestSmoothContinuum:
         linemask = np.zeros(n, bool)
         camerapix = np.array([[0, n]])
         return wave, flux, ivar, linemask, camerapix
+
+    def test_knot_spacing_changes_result(self, flat_spectrum):
+        """Non-default smooth_knot_spacing gives a different continuum."""
+        from fastspecfit.continuum import ContinuumTools
+        wave, flux, ivar, linemask, camerapix = flat_spectrum
+        default = ContinuumTools.smooth_continuum(wave, flux, ivar, linemask, camerapix)
+        result = ContinuumTools.smooth_continuum(wave, flux, ivar, linemask, camerapix,
+                                                 smooth_knot_spacing=1000.)
+        assert result.shape == default.shape
+        assert not np.allclose(result, default)
+
+    def test_nonpositive_knot_spacing_raises(self, flat_spectrum):
+        from fastspecfit.continuum import ContinuumTools
+        wave, flux, ivar, linemask, camerapix = flat_spectrum
+        with pytest.raises(ValueError, match='smooth_knot_spacing'):
+            ContinuumTools.smooth_continuum(wave, flux, ivar, linemask, camerapix,
+                                            smooth_knot_spacing=0.)
+
+    def test_independent_of_noise_level(self, flat_spectrum):
+        """Rescaling the uncertainties does not change the continuum."""
+        from fastspecfit.continuum import ContinuumTools
+        wave, flux, ivar, linemask, camerapix = flat_spectrum
+        result = ContinuumTools.smooth_continuum(wave, flux, ivar, linemask, camerapix)
+        result2 = ContinuumTools.smooth_continuum(wave, flux, 100. * ivar, linemask, camerapix)
+        assert np.allclose(result, result2)
+
+    def test_masked_bump_is_bridged(self, flat_spectrum):
+        """A masked emission feature is not absorbed into the continuum."""
+        from fastspecfit.continuum import ContinuumTools
+        wave, flux, ivar, linemask, camerapix = flat_spectrum
+        bump = 3. * np.exp(-0.5 * ((wave - 6000.) / 40.)**2)
+        mask = np.abs(wave - 6000.) < 150.
+        result = ContinuumTools.smooth_continuum(wave, flux + bump, ivar, mask, camerapix)
+        assert np.max(np.abs(result[mask] - 5.)) < 0.5
+
+    def test_legacy_algorithm(self, flat_spectrum):
+        """The legacy (QA-only) sliding-window algorithm still runs."""
+        from fastspecfit.qa import _smooth_continuum_legacy
+        wave, flux, ivar, linemask, camerapix = flat_spectrum
+        result = _smooth_continuum_legacy(wave, flux, ivar, linemask, camerapix)
+        assert result.shape == wave.shape
+        assert abs(np.median(result) - 5.0) < 1.0
 
     def test_output_shape(self, flat_spectrum):
         from fastspecfit.continuum import ContinuumTools
@@ -287,6 +347,121 @@ class TestSmoothContinuum:
         result = ContinuumTools.smooth_continuum(wave, flux_zero, ivar_zero,
                                                  linemask, camerapix)
         assert np.all(result == 0.)
+
+    def test_return_stats(self, flat_spectrum):
+        """The spline lowers chi2, and the number of coefficients is positive."""
+        from fastspecfit.continuum import ContinuumTools
+        wave, flux, ivar, linemask, camerapix = flat_spectrum
+        default = ContinuumTools.smooth_continuum(wave, flux, ivar, linemask, camerapix)
+        result, stats = ContinuumTools.smooth_continuum(wave, flux, ivar, linemask,
+                                                        camerapix, return_stats=True)
+        assert np.all(result == default)
+        assert stats['dchi2'].shape == (1, ) and stats['ndof'].shape == (1, )
+        assert stats['ndof'][0] >= 4 # cubic
+        assert stats['dchi2'][0] > stats['ndof'][0]
+
+    def test_knots_and_coefficients(self, flat_spectrum):
+        """The knots and coefficients of each camera reproduce the model."""
+        from fastspecfit.continuum import ContinuumTools, eval_smooth_continuum
+        wave, flux, ivar, linemask, _ = flat_spectrum
+        n = len(wave)
+        camerapix = np.array([[0, n // 2], [n // 2, n]])
+        mask = linemask.copy()
+        mask[n // 2:] = True # second camera is fully masked
+        result, stats = ContinuumTools.smooth_continuum(wave, flux, ivar, mask,
+                                                        camerapix, return_stats=True)
+        for (ss, ee), knots, coeff, ndof in zip(camerapix, stats['knots'], stats['coeff'], stats['ndof']):
+            assert len(coeff) == ndof and len(knots) == max(ndof - 2, 0)
+            assert np.array_equal(eval_smooth_continuum(wave[ss:ee], knots, coeff), result[ss:ee])
+        assert stats['ndof'][0] > 0 and stats['ndof'][1] == 0
+
+    def test_stats_of_masked_cameras_are_zero(self, flat_spectrum):
+        """A camera without data or without unmasked pixels has no smooth
+        continuum and all-zero (finite) statistics."""
+        from fastspecfit.continuum import ContinuumTools
+        wave, flux, ivar, linemask, _ = flat_spectrum
+        n = len(wave)
+        camerapix = np.array([[0, n // 2], [n // 2, n]])
+
+        # first camera: no data
+        flux1, ivar1 = flux.copy(), ivar.copy()
+        flux1[:n // 2] = 0.
+        ivar1[:n // 2] = 0.
+        result, stats = ContinuumTools.smooth_continuum(wave, flux1, ivar1, linemask,
+                                                        camerapix, return_stats=True)
+        assert np.all(result[:n // 2] == 0.)
+        assert stats['dchi2'][0] == 0. and stats['ndof'][0] == 0
+        assert stats['dchi2'][1] > 0. and stats['ndof'][1] > 0
+        assert np.all(np.isfinite(result))
+
+        # second camera: every pixel in the emission-line mask
+        mask = linemask.copy()
+        mask[n // 2:] = True
+        result, stats = ContinuumTools.smooth_continuum(wave, flux, ivar, mask,
+                                                        camerapix, return_stats=True)
+        assert np.all(result[n // 2:] == 0.)
+        assert stats['dchi2'][1] == 0. and stats['ndof'][1] == 0
+        assert stats['dchi2'][0] > 0. and stats['ndof'][0] > 0
+
+    def test_short_run_at_camera_end_is_ignored(self, flat_spectrum):
+        """A few discrepant pixels beyond a masked line at the end of a camera
+        do not pull the continuum."""
+        from fastspecfit.continuum import ContinuumTools
+        wave, flux, ivar, linemask, camerapix = flat_spectrum
+        mask = (wave > 7300.) & (wave < 7900.)
+        flux = flux.copy()
+        flux[wave >= 7900.] = -20.
+        result = ContinuumTools.smooth_continuum(wave, flux, ivar, mask, camerapix)
+        assert np.max(np.abs(result[wave > 7300.] - 5.)) < 0.5
+
+    def test_flux_monte(self, flat_spectrum):
+        """The realizations are fit with the pixels and knots of the nominal
+        fit, and do not change the nominal result."""
+        from fastspecfit.continuum import ContinuumTools
+        wave, flux, ivar, linemask, _ = flat_spectrum
+        n = len(wave)
+        camerapix = np.array([[0, n // 2], [n // 2, n]])
+
+        # outliers which the nominal fit rejects
+        flux = flux.copy()
+        flux[100:103] = 50.
+        default = ContinuumTools.smooth_continuum(wave, flux, ivar, linemask, camerapix)
+
+        rng = np.random.default_rng(11)
+        flux_monte = flux + 0.3 * rng.standard_normal((5, n))
+        flux_monte[0, :] = flux
+        result, result_monte, stats = ContinuumTools.smooth_continuum(
+            wave, flux, ivar, linemask, camerapix, flux_monte=flux_monte, return_stats=True)
+        assert np.all(result == default)
+        assert result_monte.shape == flux_monte.shape
+        assert np.all(stats['ndof'] > 0)
+
+        # a realization which is identical to the data reproduces the nominal fit
+        assert np.allclose(result_monte[0, :], default, rtol=1e-10, atol=1e-10)
+        # the other realizations differ, but not by much
+        assert not np.allclose(result_monte[1, :], default)
+        assert np.max(np.abs(result_monte - default)) < 0.5
+        # the outliers are still rejected
+        assert np.max(np.abs(result_monte[:, 100:103] - 5.)) < 0.5
+
+        # all the realizations are fit at once, like one at a time
+        one = ContinuumTools.smooth_continuum(wave, flux, ivar, linemask, camerapix,
+                                              flux_monte=flux_monte[2:3, :])[1]
+        assert np.allclose(one[0, :], result_monte[2, :], rtol=1e-10, atol=1e-10)
+
+    def test_flux_monte_of_masked_camera_is_zero(self, flat_spectrum):
+        """A camera without a smooth continuum has none in the realizations."""
+        from fastspecfit.continuum import ContinuumTools
+        wave, flux, ivar, linemask, _ = flat_spectrum
+        n = len(wave)
+        camerapix = np.array([[0, n // 2], [n // 2, n]])
+        mask = linemask.copy()
+        mask[n // 2:] = True
+        flux_monte = np.tile(flux, (3, 1))
+        result, result_monte = ContinuumTools.smooth_continuum(
+            wave, flux, ivar, mask, camerapix, flux_monte=flux_monte)
+        assert np.all(result_monte[:, n // 2:] == 0.)
+        assert np.allclose(result_monte[:, :n // 2], result[:n // 2], rtol=1e-10, atol=1e-10)
 
 
 # ── VDISP_IVAR Jacobian ───────────────────────────────────────────────────────
@@ -332,3 +507,30 @@ def test_vdisp_nbin_default_is_6():
     from fastspecfit.continuum import ContinuumTools
     sig = inspect.signature(ContinuumTools.__init__)
     assert sig.parameters['vdisp_nbin'].default == 6
+
+
+# ── tau(V) bounds ─────────────────────────────────────────────────────────────
+
+def test_tauv_bounds_default():
+    """The default tau(V) bounds are (0, 2)."""
+    import inspect
+    from fastspecfit.continuum import ContinuumTools
+    from fastspecfit.templates import TAUV_BOUNDS
+    sig = inspect.signature(ContinuumTools.__init__)
+    assert sig.parameters['tauv_bounds'].default == TAUV_BOUNDS == (0., 2.)
+
+
+@pytest.mark.parametrize('bounds', ['2 0', '-1 1'])
+def test_tauv_bounds_invalid_raises(bounds):
+    """Reversed or negative --tauv-bounds raise ValueError."""
+    from fastspecfit.fastspecfit import parse
+    with pytest.raises(ValueError, match='tauv_bounds'):
+        parse(options=f'redrock.fits -o out.fits --tauv-bounds {bounds}'.split())
+
+
+@pytest.mark.parametrize('opts', ['--smooth-knot-spacing 0', '--smooth-knot-spacing -100'])
+def test_smooth_options_invalid_raise(opts):
+    """Non-positive --smooth-knot-spacing raises ValueError."""
+    from fastspecfit.fastspecfit import parse
+    with pytest.raises(ValueError, match='smooth_knot_spacing'):
+        parse(options=f'redrock.fits -o out.fits {opts}'.split())

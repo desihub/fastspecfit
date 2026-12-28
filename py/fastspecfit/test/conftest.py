@@ -111,26 +111,40 @@ def fastspec_output(filenames, templates):
     cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
-           f'--specprod {filenames["specprod"]} --templates {templates}')
+           f'--specprod {filenames["specprod"]} --templates {templates} --write-models')
+    fastspec(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
+def fastspec_nondefault_output(filenames, templates, outdir):
+    """fastspec with non-default options which fastqa and build_models must
+    get from the header."""
+    from fastspecfit.fastspecfit import fastspec, parse
+    outfile = os.path.join(outdir, 'fastspec-nondefault.fits')
+    cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
+           f'--redux_dir {filenames["redux_dir"]} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates} --write-models '
+           f'--nmonte 0 --cosmology flatLCDM --omega-m 0.25 --vdisp-nominal 220 --ignore-quasarnet')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 
 
 @pytest.fixture(scope='session')
 def fastspec_hii_output(filenames, templates, outdir):
-    """fastspec with the HII-region maximal line list (--emlinesfile/
-    --constraintsfile): 63 lines, enough to exceed the FITS 999-column limit
+    """fastspec with the HII-region maximal line list
+    (--constraintsfile): 81 lines, enough to exceed the FITS 999-column limit
     and trigger the FASTSPEC/MORELINES HDU split (see issue #236)."""
     from importlib import resources
     from fastspecfit.fastspecfit import fastspec, parse
-    emlinesfile = str(resources.files('fastspecfit').joinpath('data/emlines-hii.ecsv'))
     constraintsfile = str(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml'))
     outfile = os.path.join(outdir, 'fastspec-hii.fits')
     cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--specprod {filenames["specprod"]} --templates {templates} '
-           f'--emlinesfile {emlinesfile} --constraintsfile {constraintsfile}')
+           f'--constraintsfile {constraintsfile}')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 
@@ -151,10 +165,95 @@ def fastspec_fixedvdisp_output(filenames, templates, outdir):
 
 
 @pytest.fixture(scope='session')
+def fastspec_fixedtauv_output(filenames, templates, outdir):
+    """fastspec with equal (non-zero) --tauv-bounds: tau(V) is fixed, not
+    fitted."""
+    from fastspecfit.fastspecfit import fastspec, parse
+    outfile = os.path.join(outdir, 'fastspec-fixedtauv.fits')
+    cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
+           f'--redux_dir {filenames["redux_dir"]} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates} '
+           f'--tauv-bounds 0.3 0.3')
+    fastspec(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
+def fastspec_smooth_output(filenames, templates, outdir):
+    """fastspec with a non-default smooth-continuum knot spacing."""
+    from fastspecfit.fastspecfit import fastspec, parse
+    outfile = os.path.join(outdir, 'fastspec-smooth.fits')
+    cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
+           f'--redux_dir {filenames["redux_dir"]} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates} '
+           f'--smooth-knot-spacing 500 --write-models')
+    fastspec(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
+def fastphot_notauv_output(filenames, templates, outdir):
+    """fastphot with --tauv-bounds 0 0: dust-free fit."""
+    from fastspecfit.fastspecfit import fastphot, parse
+    outfile = os.path.join(outdir, 'fastphot-notauv.fits')
+    cmd = (f'fastphot {filenames["redrockfile"]} -o {outfile} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--redux_dir {filenames["redux_dir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates} '
+           f'--tauv-bounds 0 0')
+    fastphot(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
+def fastphot_maxtauv_output(filenames, templates, outdir):
+    """fastphot with an upper bound on tau(V) which is well below the
+    best-fitting value, so that every realization is at the bound."""
+    from fastspecfit.fastspecfit import fastphot, parse
+    outfile = os.path.join(outdir, 'fastphot-maxtauv.fits')
+    cmd = (f'fastphot {filenames["redrockfile"]} -o {outfile} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--redux_dir {filenames["redux_dir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates} '
+           f'--tauv-bounds 0 0.02 --nmonte 10')
+    fastphot(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
+def fastphot_dr11_output(filenames, templates, outdir):
+    """fastphot with DR11 photometry (in the north, so no i-band)."""
+    from importlib import resources
+    from fastspecfit.fastspecfit import fastphot, parse
+    fphotofile = resources.files('fastspecfit').joinpath('data/legacysurvey-dr11.yaml')
+    outfile = os.path.join(outdir, 'fastphot-dr11.fits')
+    cmd = (f'fastphot {filenames["redrockfile"]} -o {outfile} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"].joinpath("dr11")} '
+           f'--fphotofile {fphotofile} --redux_dir {filenames["redux_dir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates}')
+    fastphot(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
 def stackfit_output(filenames, templates):
     from fastspecfit.fastspecfit import stackfit, parse
     outfile = filenames['stackfit_outfile']
     cmd = f'stackfit {filenames["stackfile"]} -o {outfile} --templates {templates}'
+    stackfit(args=parse(options=cmd.split()[1:]))
+    yield outfile
+
+
+@pytest.fixture(scope='session')
+def stackfit_notauv_output(filenames, templates, outdir):
+    """stackfit with --tauv-bounds 0 0; the LRG stack has a well-measured
+    velocity dispersion, so this exercises the fixed-tau(V) vdisp fit."""
+    from fastspecfit.fastspecfit import stackfit, parse
+    outfile = os.path.join(outdir, 'stackfit-notauv.fits')
+    cmd = (f'stackfit {filenames["stackfile"]} -o {outfile} --templates {templates} '
+           f'--tauv-bounds 0 0')
     stackfit(args=parse(options=cmd.split()[1:]))
     yield outfile
 
@@ -201,3 +300,57 @@ def fastspec_suprime_output(suprime_filenames, templates):
            f'--templates {templates}')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
+
+
+@pytest.fixture(scope='session')
+def make_catalog():
+    """Function which makes a small catalog without any fitting."""
+    import numpy as np
+    from astropy.table import Table
+
+    def _make_catalog(nobj=10, survey='main', program='dark', healpix=100, first=0, nknots=3):
+        """Return the METADATA, SPECPHOT, and FASTSPEC tables of ``nobj``
+        objects with consecutive target IDs which start at ``first``."""
+        rng = np.random.default_rng(first)
+        ids = Table({'TARGETID': np.arange(first, first + nobj, dtype='i8'),
+                     'SURVEY': np.full(nobj, survey), 'PROGRAM': np.full(nobj, program),
+                     'HEALPIX': np.full(nobj, healpix, dtype='i4')})
+
+        def table(columns):
+            out = ids.copy()
+            for name, (shape, unit) in columns.items():
+                out[name] = rng.normal(size=(nobj,) + shape).astype('f4')
+                out[name].unit = unit
+            return out
+
+        meta = table({'FLUX_R': ((), 'nanomaggies')})
+        meta['RA'], meta['DEC'] = rng.uniform(0., 360., nobj), rng.uniform(-30., 80., nobj)
+        meta['Z'] = meta['Z_RR'] = rng.uniform(0., 1., nobj)
+        meta['Z'][0] += 1. # one corrected redshift
+        specphot = table({'COEFF': ((5,), None), 'VDISP': ((), 'km / s'), 'LOGMSTAR': ((), 'solMass')})
+        fastfit = table({'APERCORR': ((), None), 'SMOOTHKNOTS_B': ((nknots,), 'Angstrom'),
+                         'HALPHA_AMP': ((), None), 'HALPHA_AMP_IVAR': ((), None),
+                         'HALPHA_BOXFLUX': ((), None), 'HALPHA_FLUX': ((), '1e-17 erg / (s cm2)')})
+        return meta, specphot, fastfit
+
+    return _make_catalog
+
+
+@pytest.fixture
+def catalog_tree(make_catalog, tmp_path, monkeypatch):
+    """Per-healpix catalogs of several surveys and programs. Some of the
+    targets are in more than one of them."""
+    from fastspecfit.io import write_fastspecfit
+
+    monkeypatch.setenv('DESI_SPECTRO_REDUX', str(tmp_path))
+    nobj = {('sv1', 'dark'): 12, ('sv1', 'other'): 11, ('sv3', 'bright'): 13, ('sv3', 'dark'): 14,
+            ('special', 'dark'): 15, ('main', 'dark'): 16}
+    for (survey, program), nobj1 in nobj.items():
+        for ipix, healpix in enumerate((100, 2345)):
+            pixdir = tmp_path / 'test' / 'healpix' / survey / program / str(healpix // 100) / str(healpix)
+            pixdir.mkdir(parents=True)
+            write_fastspecfit(*make_catalog(nobj1, survey, program, healpix, first=100*ipix),
+                              outfile=str(pixdir / f'fastspec-{survey}-{program}-{healpix}.fits.gz'),
+                              specprod='test', coadd_type='healpix', nmonte=7)
+    # total number of objects of each survey and program
+    return tmp_path, {key: 2 * nobj1 for key, nobj1 in nobj.items()}

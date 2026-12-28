@@ -188,3 +188,49 @@ class TestResolution:
         r1 = res.rowdata()
         r2 = res.rowdata()
         assert r1 is r2
+
+
+# ── gaps in the resolution matrix ─────────────────────────────────────────────
+
+class TestResolutionGaps:
+
+    @pytest.fixture
+    def gappy(self):
+        """Resolution matrix whose rows are zero in pixels 40-49."""
+        from fastspecfit.resolution import Resolution, _mat_torows, _mat_tocolumns
+        npix = 100
+        kernel = np.exp(-0.5 * (np.arange(-5, 6) / 1.2)**2)
+        data = np.tile(kernel / kernel.sum(), (npix, 1)).T
+        rows = _mat_torows(data)
+        rows[:, 40:50] = 0.
+        return Resolution(data), Resolution(_mat_tocolumns(rows))
+
+    def test_gaps(self, gappy):
+        full, gap = gappy
+        assert not np.any(full.gaps())
+        assert np.array_equal(np.where(gap.gaps())[0], np.arange(40, 50))
+
+    def test_gaps_at_edge(self):
+        """Gaps are identified at the edges, irrespective of the unused elements."""
+        from fastspecfit.resolution import Resolution
+        data = np.ones((11, 100))
+        for i in range(11): # zero out rows 0-2 of the matrix
+            for row in range(3):
+                col = row + 5 - i
+                if col >= 0:
+                    data[i, col] = 0.
+        assert np.array_equal(np.where(Resolution(data).gaps())[0], np.arange(3))
+
+    def test_interpolate_gaps(self, gappy):
+        """Models are zero in the gap; interpolating recovers the full model."""
+        full, gap = gappy
+        filled = gap.interpolate_gaps()
+        model = 1. + np.exp(-0.5 * ((np.arange(100.) - 45.) / 3.)**2)
+        for dot in ('dot', 'dot_deconv'):
+            truth = getattr(full, dot)(model)
+            assert np.allclose(getattr(gap, dot)(model)[40:50], 0.)
+            assert np.allclose(getattr(filled, dot)(model), truth)
+
+    def test_no_gaps_returns_self(self, gappy):
+        full, _ = gappy
+        assert full.interpolate_gaps() is full

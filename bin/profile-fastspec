@@ -41,7 +41,7 @@ Usage examples
 Environment variables
 ---------------------
 FTEMPLATES_DIR        Local template checkout, checked before any network
-                      download (e.g. $FTEMPLATES_DIR/3.0.0/ftemplates-chabrier-3.0.0.fits).
+                      download (e.g. $FTEMPLATES_DIR/2.2.0/ftemplates-chabrier-2.2.0.fits).
 FTEMPLATES_CACHE_DIR  Directory where downloaded template files are cached
                       between runs. If set, the template is not deleted
                       after the run.
@@ -59,7 +59,10 @@ from importlib import resources
 from urllib.request import urlretrieve
 
 
-TEMPLATE_VERSION = '3.0.0'
+from fastspecfit.templates import Templates
+
+# use the same default templates as fastspec
+TEMPLATE_VERSION = Templates.DEFAULT_TEMPLATEVERSION
 TEMPLATE_FILENAME = f'ftemplates-chabrier-{TEMPLATE_VERSION}.fits'
 TEMPLATE_URL = (
     f'https://data.desi.lbl.gov/public/external/templates/fastspecfit/'
@@ -81,8 +84,8 @@ def parse_args(argv=None):
                    help='Path to template FITS file.  Overrides FTEMPLATES_CACHE_DIR lookup.')
     p.add_argument('--nwarm', type=int, default=2,
                    help='Number of warm fitting passes after the cold pass (default: 2).')
-    p.add_argument('--nmonte', type=int, default=10,
-                   help='Monte Carlo realizations per object (default: 10).')
+    p.add_argument('--nmonte', type=int, default=50,
+                   help='Monte Carlo realizations per object (default: 50).')
     p.add_argument('--cprofile', action='store_true',
                    help='Run cProfile on the warm fitting loop and write <mode>.prof.')
     p.add_argument('--no-cprofile-io', dest='cprofile_io', default=True, action='store_false',
@@ -200,8 +203,7 @@ def build_init_args(paths, templates, mode):
     return {
         'emlines_file':      None,
         'fphotofile':        None,
-        'fastphot':          (mode == 'fastphot'),
-        'fitstack':          (mode == 'stackfit'),
+        'mode':              mode,
         'ignore_photometry': (mode == 'stackfit'),
         'template_file':     templates,
         'template_version':  TEMPLATE_VERSION,
@@ -292,24 +294,27 @@ def phase_io(paths, mode, args, timer):
 def build_fitargs(Spec, data, meta, mode, nmonte):
     """Build the list of per-object argument dicts for fastspec_one."""
     import numpy as np
+    from fastspecfit.continuum import n_smooth_knots
     from fastspecfit.io import get_output_dtype
     from fastspecfit.singlecopy import sc_data
 
     fastphot = (mode == 'fastphot')
-    fitstack = (mode == 'stackfit')
 
     ncoeff   = sc_data.templates.ntemplates
-    cameras  = None if fastphot else data[0]['cameras']
+    cameras, nsmoothknots = None, None
+    if not fastphot:
+        cameras = data[0]['cameras']
+        nsmoothknots = [n_smooth_knots(wave[0], wave[-1]) for wave in data[0]['wave0']]
 
-    fastfit_dtype, _ = get_output_dtype(
+    fastfit_dtype, _, _ = get_output_dtype(
         Spec.specprod, phot=sc_data.photometry,
         linetable=sc_data.emlines.table, ncoeff=ncoeff,
-        cameras=cameras, fastphot=fastphot, fitstack=fitstack,
+        cameras=cameras, mode=mode, nsmoothknots=nsmoothknots,
     )
-    specphot_dtype, _ = get_output_dtype(
+    specphot_dtype, _, _ = get_output_dtype(
         Spec.specprod, phot=sc_data.photometry,
         linetable=sc_data.emlines.table, ncoeff=ncoeff,
-        cameras=cameras, fastphot=fastphot, fitstack=fitstack, specphot=True,
+        cameras=cameras, mode=mode, specphot=True,
     )
 
     rng   = np.random.default_rng(seed=1)
@@ -319,7 +324,7 @@ def build_fitargs(Spec, data, meta, mode, nmonte):
         dict(
             iobj=i, data=data[i], meta=meta[i],
             fastfit_dtype=fastfit_dtype, specphot_dtype=specphot_dtype,
-            broadlinefit=True, fastphot=fastphot, fitstack=fitstack,
+            broadlinefit=True, mode=mode,
             constrain_age=False, no_smooth_continuum=False,
             debug_plots=False, uncertainty_floor=0.01,
             minsnr_balmer_broad=2.5, nmonte=nmonte, seed=int(seeds[i]),
