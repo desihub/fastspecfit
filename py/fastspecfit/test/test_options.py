@@ -83,6 +83,14 @@ def test_check_fitting_options(kwargs):
         check_fitting_options(args)
 
 
+def test_dust_slope_bounds():
+    """The slope is fixed by default, and either option frees it."""
+    from fastspecfit.options import get_dust_slope_bounds
+    assert get_dust_slope_bounds(_get_args()) == (-0.7, -0.7)
+    assert get_dust_slope_bounds(_get_args(fit_dust_slope=True)) == (-1.3, -0.4)
+    assert get_dust_slope_bounds(_get_args(dust_slope_bounds=[-1., -1.])) == (-1., -1.)
+
+
 def _infer(header, **kwargs):
     """Infer the options from a header; by default none are specified."""
     from fastspecfit.options import infer_model_options

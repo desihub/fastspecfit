@@ -225,7 +225,7 @@ def test_fastspec_fixedvdisp(fastspec_fixedvdisp_output):
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_fastspec_fixedtauv(fastspec_fixedtauv_output):
     """--tauv-bounds 0.3 0.3 fixes tau(V): TAUV == 0.3, TAUV_IVAR == 0, and
-    the bounds are recorded in the primary header."""
+    the bounds are recorded in the primary header. The dust slope is fitted."""
     import fitsio
     data = fitsio.read(fastspec_fixedtauv_output, ext='SPECPHOT')
     assert np.allclose(data['TAUV'], 0.3, rtol=1e-4) # rounded in the catalog
@@ -233,6 +233,11 @@ def test_fastspec_fixedtauv(fastspec_fixedtauv_output):
     assert np.all(data['LOGMSTAR'] > 0.)
     hdr = fitsio.read_header(fastspec_fixedtauv_output)
     assert hdr['TAUVBND'].strip() == '0.3,0.3'
+    assert hdr['SLOPEBND'].strip() == '-1.3,-0.4'
+    assert np.all((data['DUST_SLOPE'] > -1.301) & (data['DUST_SLOPE'] < -0.399))
+    assert np.all(data['DUST_SLOPE'] != np.float32(-0.7))
+    assert np.all(data['DUST_SLOPE_IVAR'] > 0.)
+    assert np.all(data['NFREE_CONT'] == data['COEFF'].shape[1] + 1)
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")

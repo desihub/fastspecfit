@@ -98,6 +98,27 @@ def test_fixed_tauv(tools):
     assert np.isclose(vdisp, 180., rtol=2e-3)
 
 
+@pytest.mark.parametrize('tauv, dust_slope', [(0.8, -1.1), (-0.05, -0.7)])
+def test_free_dust_slope(tools, tauv, dust_slope):
+    """The slope of the attenuation curve is nominal if there is no attenuation,
+    e.g., if the spectrum is bluer than the templates because of noise."""
+    from fastspecfit.components import StellarContinuum
+    from fastspecfit.continuum import ContinuumSolver
+    from fastspecfit.templates import DUST_SLOPE_BOUNDS
+
+    T = tools.templates
+    component = StellarContinuum(T.flux_nolines, T.wave, T.dust_klambda, tools.zfactors)
+    coeff = np.zeros(T.ntemplates)
+    coeff[-1], coeff[1] = 1., 0.02
+    flux = tools.continuum_to_spectroscopy_batch(component.model(coeff, tauv, dust_slope)[np.newaxis, :])[0]
+
+    solver = ContinuumSolver(tools, component, specistd=np.full(len(flux), 1e3 / np.median(flux)),
+                             dust_slope_bounds=DUST_SLOPE_BOUNDS)
+    tauv_fit, dust_slope_fit, _, _, _ = solver.solve(specflux=flux)
+    assert np.isclose(tauv_fit, max(tauv, 0.), atol=0.01)
+    assert np.isclose(dust_slope_fit, dust_slope, atol=0.02)
+
+
 def test_zero_spectrum(tools):
     """A spectrum with no (or negative) flux has no stellar continuum."""
     from fastspecfit.vdisp import VdispSolver
