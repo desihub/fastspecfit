@@ -227,7 +227,9 @@ results:
     points (or arrows) show the observed *grz* (optical) and *W1-W4* (infrared)
     fluxes or :math:`2\sigma` upper limits from the *Legacy Surveys*, and the
     open square markers represent the photometry synthesized from the
-    best-fitting model. The blue, green, and red spectra in this panel are the
+    best-fitting model. Open circles were not fit, and those with a cross were
+    excluded because of :ref:`flux from neighboring sources<photometry cuts
+    notes>`. The blue, green, and red spectra in this panel are the
     best-fitting DESI model after multiplying by the derived aperture correction
     (shown in the bottom portion of the panel as the factor of 1.32).
 
@@ -265,6 +267,8 @@ To use a custom photometric dataset, pass the same two arguments:
 * ``--fphotofile`` — path to a YAML file that defines the photometric bands,
   filter curves, flux column names, and fitting strategy. See
   ``py/fastspecfit/data/legacysurvey-dr9.yaml`` for an annotated example.
+  The ``fracfluxcols`` and ``max_fracflux`` entries, which exclude photometry
+  :ref:`contaminated by neighboring sources<photometry cuts notes>`, are optional.
 
 The example below fits a high-redshift galaxy observed with the *loa*
 spectroscopic production against Subaru Suprime-Cam and HSC photometry.
@@ -406,7 +410,9 @@ description of the output file.
    The orange points (or arrows) show the observed *grz* (optical) and
    *W1-W4* (infrared) fluxes or :math:`2\sigma` upper limits from the
    *Legacy Surveys*, and the open square markers represent the photometry
-   synthesized from the best-fitting model.
+   synthesized from the best-fitting model. Open circles were not fit, and
+   those with a cross were excluded because of :ref:`flux from neighboring
+   sources<photometry cuts notes>`.
 
 Plotting the Best-Fit Model
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

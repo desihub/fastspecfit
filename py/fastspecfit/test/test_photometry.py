@@ -259,7 +259,8 @@ def test_legacysurvey_files(dr):
     assert set(phot.filters) == ({'S'} if dr == 'dr10' else {'N', 'S'})
 
     nband = len(phot.bands)
-    for col in (phot.bands_to_fit, phot.min_uncertainty, phot.fluxcols, phot.fluxivarcols):
+    for col in (phot.bands_to_fit, phot.min_uncertainty, phot.fluxcols, phot.fluxivarcols,
+                phot.fracfluxcols, phot.max_fracflux):
         assert len(col) == nband
     for photsys in phot.filters:
         assert len(phot.filters[photsys]) == nband
@@ -274,7 +275,56 @@ def test_legacysurvey_files(dr):
     assert np.all(phot.band_shift < 1.)
 
     columns = set(tractorphot_datamodel(datarelease=dr).colnames)
-    assert set(phot.readcols) | set(phot.fluxcols) | set(phot.fluxivarcols) <= columns
+    assert set(phot.readcols) | set(phot.fluxcols) | set(phot.fluxivarcols) | set(phot.fracfluxcols) <= columns
+
+
+def test_select_bands(phot, phot_ignore):
+    """Bands at or above the FRACFLUX limit are not fit."""
+    from importlib import resources
+    from fastspecfit.photometry import Photometry
+
+    # by default, there is no limit in the optical
+    meta = dict(zip(phot.fracfluxcols, [100., 0., 0., 0.99, 1., 0.49, np.nan]))
+    assert phot.select_bands(meta).tolist() == [True, True, True, True, False, True, False]
+    assert np.all(phot.bands_to_fit) # not modified
+
+    phot.bands_to_fit[3] = False
+    assert not phot.select_bands(meta)[3]
+    assert not np.any(phot_ignore.select_bands(meta))
+
+    # no cuts (and no FRACFLUX columns) if they are not in the parameter file
+    nocuts = Photometry(resources.files('fastspecfit').joinpath('test/data/suprime-photinfo.yaml'))
+    assert len(nocuts.fracfluxcols) == 0
+    assert np.all(nocuts.select_bands({}))
+
+
+@pytest.mark.parametrize('key, value', [
+    ('fracfluxcols', ['FRACFLUX_G']), ('max_fracflux', [1.]), ('fracfluxcols', [])])
+def test_invalid_fracflux(phot, tmp_path, key, value):
+    """Wrong number of elements, or limits without the columns."""
+    import yaml
+    from fastspecfit.photometry import Photometry
+
+    with open(phot.fphotofile) as F:
+        params = yaml.safe_load(F)
+    params[key] = value
+    fphotofile = tmp_path / 'phot.yaml'
+    fphotofile.write_text(yaml.safe_dump(params))
+    with pytest.raises(ValueError, match='fracflux'):
+        Photometry(fphotofile)
+
+
+def test_unpack_fitbits(phot):
+    from fastspecfit.photometry import unpack_fitbits
+
+    fit = unpack_fitbits(np.array([63, 31, 0], dtype='i4'), phot.bands) # full catalog
+    assert list(fit) == ['g', 'r', 'z', 'W1', 'W2', 'W3', 'W4']
+    assert fit['g'].tolist() == [True, True, False]
+    assert fit['W3'].tolist() == [True, False, False]
+    assert not np.any(fit['W4'])
+
+    fit = unpack_fitbits(63, phot.bands) # one object
+    assert fit['W3'] and not fit['W4']
 
 
 def test_gather_tractorphot_direct_match(legacysurveydir):
