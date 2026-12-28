@@ -151,6 +151,12 @@ Notes
   reinstalling (see the "Install into FSPS" step in the README linked
   above if they need to be copied in separately).
 
+* The nebular emission has the same metallicity as the stars, but the FSPS
+  (MIST) nebular grid only covers -1.3 to +0.3 dex. There is no extrapolation:
+  more metal-poor templates have the nebular emission of -1.3 dex, and more
+  metal-rich ones have that of +0.3 dex. In templates built before version
+  4.0.0, the gas is always at solar metallicity.
+
 * Figure 3 of Leja et al. (2017) illustrates how the various free SPS
   parameters affect the resulting SED.
 
@@ -256,28 +262,26 @@ def _qa_dustem_templates(dustwave, mduste, qpah, umin, gamma, png):
     fig.savefig(png)
 
 
-def build_dustem_templates(origdir, qpah=3.5, umin=1., gamma=0.01, png=None):
-    """Build the DL07 dust emission templates.
+def read_dustem_grid(origdir):
+    """Read the DL07 dust emission spectra.
 
     Parameters
     ----------
     origdir : :class:`str`
         Directory containing the raw ``DL07_MW3.1_*.dat`` input files.
-    qpah : :class:`float`, optional
-        PAH fraction. Default is 3.5.
-    umin : :class:`float`, optional
-        Minimum radiation field strength. Default is 1.0.
-    gamma : :class:`float`, optional
-        Fraction of dust heated by PDRs. Default is 0.01.
-    png : :class:`str` or None, optional
-        If not ``None``, write a QA figure to this path.
 
     Returns
     -------
-    dustwave : :class:`numpy.ndarray`
-        Wavelength array in Angstroms.
-    mduste : :class:`numpy.ndarray`
-        Normalized dust emission spectrum.
+    qpah_grid : :class:`numpy.ndarray` [nqpah]
+        Percentage of the dust mass in PAHs.
+    umin_grid : :class:`numpy.ndarray` [numin]
+        Minimum radiation field strength.
+    dustwave : :class:`numpy.ndarray` [nwave]
+        Wavelengths in Angstroms.
+    dustem : :class:`numpy.ndarray` [nqpah, 2*numin, nwave]
+        Emissivity (F_nu). For each Umin, there is one spectrum for a single
+        intensity, U=Umin (the diffuse dust), and then one for a power law
+        between Umin and Umax (the PDRs).
 
     """
     # Umin and qpah parameter grids
@@ -316,6 +320,34 @@ def build_dustem_templates(origdir, qpah=3.5, umin=1., gamma=0.01, png=None):
             raise ValueError(f'Unexpected number of rows or columns in {dustfile}.')
         dustem[imodel, :, :] = dustem1[:, 1:].T
     dustwave *= 1e4 # [mu --> Angstrom]
+    return qpah_grid, umin_grid, dustwave, dustem
+
+
+def build_dustem_templates(origdir, qpah=3.5, umin=1., gamma=0.01, png=None):
+    """Build the DL07 dust emission templates.
+
+    Parameters
+    ----------
+    origdir : :class:`str`
+        Directory containing the raw ``DL07_MW3.1_*.dat`` input files.
+    qpah : :class:`float`, optional
+        PAH fraction. Default is 3.5.
+    umin : :class:`float`, optional
+        Minimum radiation field strength. Default is 1.0.
+    gamma : :class:`float`, optional
+        Fraction of dust heated by PDRs. Default is 0.01.
+    png : :class:`str` or None, optional
+        If not ``None``, write a QA figure to this path.
+
+    Returns
+    -------
+    dustwave : :class:`numpy.ndarray`
+        Wavelength array in Angstroms.
+    mduste : :class:`numpy.ndarray`
+        Normalized dust emission spectrum.
+
+    """
+    qpah_grid, umin_grid, dustwave, dustem = read_dustem_grid(origdir)
 
     # linearly interpolate over Umin and qpah
     dumin = interpn((qpah_grid, umin_grid, dustwave), dustem[:, 0::2, :], (qpah, umin, dustwave))
@@ -558,7 +590,11 @@ def build_fsps_templates(models, logages, agebins=None, imf='chabrier',
 
     t0 = time.time()
     for imodel, model in enumerate(models):
+        # The gas has the same metallicity as the stars. FSPS does not
+        # extrapolate its nebular grid, so it uses the emission at -1.3 (+0.3)
+        # dex for all lower (higher) metallicities.
         sp.params['logzsol'] = model['logmet']
+        sp.params['gas_logz'] = model['logmet']
 
         # lookback time of constant SFR
         agebin_indx = np.where(model['logage'] == np.float32(logages))[0]
@@ -711,6 +747,62 @@ def update_dust(infile, version, templatedir, origdir, qpah=3.5, umin=1.,
     return outfile
 
 
+def get_age_bins(agelims=None):
+    """Lookback time bins of the star formation histories.
+
+    Parameters
+    ----------
+    agelims : :class:`list` of :class:`float` or None, optional
+        See :func:`main`.
+
+    Returns
+    -------
+    agebins : :class:`numpy.ndarray` [nages, 2]
+        Edges of each bin in Gyr.
+    logages : :class:`numpy.ndarray` [nages]
+        log10(age/yr) of the middle of each bin.
+
+    """
+    # Choose lookback time bin edges (Gyr). If not supplied explicitly, fall
+    # back to the production default: nbins=5 edges following the
+    # prospect.templates.adjust_continuity_agebins prescription (one edge at
+    # ~30 Myr for young-population resolution, then log-spaced edges out to
+    # 0.85*tuniv, then a final bin out to tuniv).
+    if agelims is None:
+        nbins = 5
+        tuniv = 13.7
+        tbinmax = (tuniv * 0.85) * 1e9
+        lim1, lim2 = 7.4772, 8.0
+        agelims = np.array([0, lim1] + np.linspace(lim2, np.log10(tbinmax), nbins-2).tolist() + [np.log10(tuniv*1e9)]) # log10(yr)
+        agelims = 10.**agelims / 1e9 # [Gyr]
+    else:
+        agelims = np.asarray(agelims, dtype=float) # [Gyr]
+
+    agebins = np.array([agelims[:-1], agelims[1:]]).T # [Gyr]
+    logages = np.log10(1e9*np.sum(agebins, axis=1) / 2) # mean age [log10(yr)] in each bin
+    print('   <Ages>: '+', '.join(['{:.4f}'.format(10.**logage/1e9) for logage in logages]) + ' Gyr')
+
+    return agebins, logages
+
+
+def _add_provenance(header, libraries):
+    """Record the versions of the software and FSPS libraries."""
+    import fsps
+    from desiutil.depend import add_dependencies, possible_dependencies, setdep
+
+    add_dependencies(header, module_names=possible_dependencies+['fastspecfit'],
+                     envvar_names=('FTEMPLATES_DIR',))
+    # python-fsps isn't in possible_dependencies (so add_dependencies never
+    # auto-detects it), and the FSPS libraries in use aren't module versions
+    # at all but configuration choices baked into this specific templates
+    # file -- both recorded explicitly here as dependency entries.
+    setdep(header, 'PYFSPSV', fsps.__version__)
+    setdep(header, 'FSPSHASH', fsps.fsps_version.commit_id)
+    setdep(header, 'ISOCHRON', libraries[0])
+    setdep(header, 'SPECLIB', libraries[1])
+    setdep(header, 'DUSTLIB', libraries[2])
+
+
 def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0.01,
          agntau=10., include_agn=True, test=False, version='1.0.0', tag=None,
          templatedir=None, origdir=None):
@@ -778,9 +870,6 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
         ``$FTEMPLATES_DIR/original`` when ``None``.
 
     """
-    import fsps
-    from desiutil.depend import add_dependencies, possible_dependencies, setdep
-
     if origdir is None:
         ftemplates_dir = os.environ.get('FTEMPLATES_DIR')
         if not ftemplates_dir:
@@ -798,25 +887,7 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
 
     print(f'<IR Dust>: q_PAH = {qpah}, U_min = {umin}, gamma = {gamma}')
 
-    # Choose lookback time bin edges (Gyr). If not supplied explicitly, fall
-    # back to the production default: nbins=5 edges following the
-    # prospect.templates.adjust_continuity_agebins prescription (one edge at
-    # ~30 Myr for young-population resolution, then log-spaced edges out to
-    # 0.85*tuniv, then a final bin out to tuniv).
-    if agelims is None:
-        nbins = 5
-        tuniv = 13.7
-        tbinmax = (tuniv * 0.85) * 1e9
-        lim1, lim2 = 7.4772, 8.0
-        agelims = np.array([0, lim1] + np.linspace(lim2, np.log10(tbinmax), nbins-2).tolist() + [np.log10(tuniv*1e9)]) # log10(yr)
-        agelims = 10.**agelims / 1e9 # [Gyr]
-    else:
-        agelims = np.asarray(agelims, dtype=float) # [Gyr]
-
-    agebins = np.array([agelims[:-1], agelims[1:]]).T # [Gyr]
-    logages = np.log10(1e9*np.sum(agebins, axis=1) / 2) # mean age [log10(yr)] in each bin
-    print('   <Ages>: '+', '.join(['{:.4f}'.format(10.**logage/1e9) for logage in logages]) + ' Gyr')
-
+    agebins, logages = get_age_bins(agelims)
     nages = len(logages)
 
     # for testing
@@ -874,17 +945,7 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
     hduflux1.header['EXTNAME'] = 'FLUX'
     hduflux1.header['VERSION'] = version
     hduflux1.header['BUNIT'] = 'erg/(s cm2 Angstrom)'
-    add_dependencies(hduflux1.header, module_names=possible_dependencies+['fastspecfit'],
-                     envvar_names=('FTEMPLATES_DIR',))
-    # python-fsps isn't in possible_dependencies (so add_dependencies never
-    # auto-detects it), and the FSPS libraries in use aren't module versions
-    # at all but configuration choices baked into this specific templates
-    # file -- both recorded explicitly here as dependency entries.
-    setdep(hduflux1.header, 'PYFSPSV', fsps.__version__)
-    setdep(hduflux1.header, 'FSPSHASH', fsps.fsps_version.commit_id)
-    setdep(hduflux1.header, 'ISOCHRON', libraries[0])
-    setdep(hduflux1.header, 'SPECLIB', libraries[1])
-    setdep(hduflux1.header, 'DUSTLIB', libraries[2])
+    _add_provenance(hduflux1.header, libraries)
 
     hduflux2 = fits.ImageHDU(lineflux)
     hduflux2.header['EXTNAME'] = 'LINEFLUX'
