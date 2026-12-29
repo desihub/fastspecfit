@@ -2507,12 +2507,18 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             # Add chi2 metrics
             add_field('DELTA_LINECHI2', dtype='f4') # delta-reduced chi2 with and without broad line-emission
             add_field('DELTA_LINENDOF', dtype=np.int32)
+            add_field('BROAD_SNR', dtype='f4') # S/N of the broad Balmer lines, even if they are not adopted
             add_field('DELTA_KINECHI2', dtype='f4') # delta-reduced chi2 with and without final-pass optimization
             add_field('DELTA_KINENDOF', dtype=np.int32)
 
-            # special columns for the fixed and fitted amplitude ratios
+            # tests of the optional kinematic groups
             if constraints is None:
                 constraints = sc_data.constraints
+            for gname in constraints.group_tests:
+                for col, dtype in zip(constraints.get_test_columns(gname), ('f4', np.int32, 'f4')):
+                    add_field(col, dtype=dtype)
+
+            # special columns for the fixed and fitted amplitude ratios
             for col in constraints.ratio_columns(linetable):
                 add_field(col, dtype='f4')
                 add_field(f'{col}_IVAR', dtype='f4')
@@ -2557,6 +2563,14 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
                                       unit=1/u.Angstrom**2)
                 add_field(f'{line}_CHI2', dtype='f4')
                 add_field(f'{line}_NPIX', dtype=np.int32)
+
+            # sums of several components of the same line
+            for line in constraints.combined:
+                add_field(f'{line}_FLUX', dtype='f4', unit=10**(-17)*u.erg/(u.second*u.cm**2))
+                add_field(f'{line}_FLUX_IVAR', dtype='f4', unit=10**34*u.second**2*u.cm**4/u.erg**2)
+                for col in ('VSHIFT', 'FWHM'):
+                    add_field(f'{line}_{col}', dtype='f4', unit=u.kilometer/u.second)
+                    add_field(f'{line}_{col}_IVAR', dtype='f4', unit=u.second**2/u.kilometer**2)
 
             for line in constraints.moments:
                 for n in range(1, 4):

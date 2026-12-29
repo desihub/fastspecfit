@@ -209,12 +209,27 @@ class EmlineConstraints:
             if 'test' in g:
                 gname = f'global.{g["name"]}'
                 self.group_tests[gname] = self._parse_test(g['test'], gname)
+                # used for the names of the output columns
+                if (re.fullmatch('[a-z][a-z0-9_]*', g['name']) is None or
+                        g['name'] in ('line', 'kine', 'broad')):
+                    self._raise(f"optional kinematic group '{gname}' must have a name with lower-case letters, "
+                                'numbers, and underscores, other than line, kine, or broad.')
 
         # non-parametric moment groups: {output_label: [line_names]}
         self.moments = {
             entry['label']: list(entry['lines'])
             for entry in _getlist(raw, 'moments')
         }
+
+        # sums of several components of a line: {output_label: [line_names]}
+        self.combined = {}
+        for entry in _getlist(raw, 'combined'):
+            if set(entry) != {'label', 'lines'} or not entry['lines']:
+                self._raise(f"every entry in 'combined' must have a label and lines, not {entry}.")
+            label = entry['label'].upper()
+            if label in self.combined:
+                self._raise(f"combined line '{label}' is defined more than once.")
+            self.combined[label] = list(entry['lines'])
 
         # {line: role}, for all the lines to fit
         self.line_roles = self._check_placements()
@@ -508,10 +523,15 @@ class EmlineConstraints:
         for context, lines in (
                 [(f"amplitude constraint of '{entry['line']}'", [entry['line'], entry['ref']])
                  for entry in self.amplitude_fixed + self.doublet_ratios] +
-                [(f"moment group '{label}'", lines) for label, lines in self.moments.items()]):
+                [(f"moment group '{label}'", lines) for label, lines in self.moments.items()] +
+                [(f"combined line '{label}'", lines) for label, lines in self.combined.items()]):
             unknown = sorted(set(lines) - everything)
             if unknown:
                 self._raise(f'{context} references lines which are not fit: {unknown}')
+
+        duplicates = sorted(set(self.combined) & {line.upper() for line in everything})
+        if duplicates:
+            self._raise(f'combined lines which have the same name as a line: {duplicates}')
 
         return roles
 
@@ -555,7 +575,15 @@ class EmlineConstraints:
         return line_table
 
 
-    def select_lines(self, line_table):
+    @staticmethod
+    def get_test_columns(gname):
+        """Names of the output columns with the change in chi2, the number of free
+        parameters, and the S/N from the test of an optional kinematic group."""
+        name = gname.partition('.')[2].upper()
+        return f'DELTA_{name}CHI2', f'DELTA_{name}NDOF', f'{name}_SNR'
+
+
+    def select_lines(self, line_table, columns=None):
         """Return the table of the emission lines to fit.
 
         Parameters
@@ -563,6 +591,10 @@ class EmlineConstraints:
         line_table : :class:`astropy.table.Table`
             Table of all the known emission lines; see
             :class:`fastspecfit.linetable.LineTable`.
+        columns : iterable of str or None, optional
+            Names of the columns of an existing catalog, to only select the
+            lines which it has. This is needed if lines were added to the
+            constraints file after the catalog was made.
 
         Returns
         -------
@@ -576,6 +608,19 @@ class EmlineConstraints:
         line_table = self.add_components(line_table)
         line_table = line_table[np.isin(line_table['name'], list(self.line_roles))]
         line_table['role'] = [self.line_roles[name] for name in line_table['name']]
+
+        restwave = dict(line_table.iterrows('name', 'restwave'))
+        for label, lines in self.combined.items():
+            if len({restwave[line] for line in lines}) > 1:
+                self._raise(f"combined line '{label}' has lines with different wavelengths.")
+
+        if columns is not None:
+            columns = set(columns)
+            measured = np.array([f'{name.upper()}_AMP' in columns for name in line_table['name']])
+            if not np.all(measured):
+                log.warning(f'Ignoring lines in {self.file} which are not in the catalog: '
+                            f'{", ".join(line_table["name"][~measured])}')
+                line_table = line_table[measured]
 
         # List each ion once per panel, e.g., HeI 4388,4471.
         titles = {}
@@ -1643,7 +1688,7 @@ class EMFitTools(object):
 
                     # keep track of sigma and z but only using XX-sigma lines
                     linesnr = obsamps[line_amp] * np.sqrt(amp_ivar)
-                    if linesnr > 1.5:
+                    if linesnr > 1.5 and name not in self.constraints.components:
                         stats = {'narrow': narrow_stats, 'broad': uv_stats, 'broad_balmer': broad_stats}[role]
                         stats.append((linesigma, linez))
 
@@ -1723,6 +1768,29 @@ class EMFitTools(object):
                     if mom_ivar < F32MAX:
                         fastfit[f'{moment_col}_MOMENT{n+1}_IVAR'] = mom_ivar
 
+        # Measure the sum of several components of the same line.
+        for label, names in self.constraints.combined.items():
+            # only use the components which were measured, above
+            I = np.array([self.line_map[name] for name in names if name in self.line_map and
+                          fastfit[f'{name.upper()}_MODELAMP'] != 0.], dtype=int)
+            if len(I) == 0:
+                continue
+            params = self.line_table['params'].value[I]
+            linewave = self.line_table['restwave'][I[0]] * (1. + redshift)
+            for col, value in zip(COMBINED_COLUMNS, combine_components(*parameters[params.T], linewave)):
+                fastfit[f'{label}_{col}'] = value
+
+            if results_monte is not None:
+                res = np.array([combine_components(*pp[params.T], linewave) for pp in parameters_monte])
+                for col, value_monte in zip(COMBINED_COLUMNS, res.T):
+                    # the width and velocity shift are zero if the flux is negative
+                    if fastfit[f'{label}_{col}'] != 0.:
+                        good = value_monte != 0.
+                        if np.sum(good) > 2:
+                            value_ivar = monte_ivar(value_monte[good])
+                            if value_ivar < F32MAX:
+                                fastfit[f'{label}_{col}_IVAR'] = value_ivar
+
         # get the per-group average emission-line redshifts and velocity widths
         for stats, groupname in zip((narrow_stats, broad_stats, uv_stats),
                                     ('NARROW', 'BROAD', 'UV')):
@@ -1740,6 +1808,64 @@ class EMFitTools(object):
 
 
         return line_stats
+
+
+# Measurements returned by combine_components, i.e., the suffixes of the columns.
+COMBINED_COLUMNS = ('FLUX', 'VSHIFT', 'FWHM')
+
+
+def combine_components(amps, vshifts, sigmas, linewave):
+    """Measure the sum of several components of one emission line.
+
+    These are the intrinsic properties of the model, i.e., without the
+    instrumental resolution.
+
+    Parameters
+    ----------
+    amps, vshifts, sigmas : :class:`numpy.ndarray`
+        Model amplitude, velocity shift [km/s], and line width [km/s] of each
+        component.
+    linewave : float
+        Rest wavelength of the line times (1+z) [Angstrom].
+
+    Returns
+    -------
+    flux : float
+        Total flux, in the units of the amplitudes times Angstrom.
+    vshift : float
+        Flux-weighted mean velocity shift [km/s].
+    fwhm : float
+        Full width at half maximum [km/s], i.e., the separation of the first and
+        last velocities where the profile is half of its peak.
+
+    The width and velocity shift are zero if the total flux is not positive.
+
+    """
+    fluxes = np.sqrt(2. * np.pi) * amps * linewave * (1. + vshifts / C_LIGHT) * sigmas / C_LIGHT
+    flux = np.sum(fluxes)
+
+    good = sigmas > 0.
+    if flux <= 0. or not np.any(good):
+        return flux, 0., 0.
+    vshift = np.sum(fluxes * vshifts) / flux
+
+    # The components are Gaussian in the logarithm of the wavelength. Sample
+    # each one finely, since their widths can be very different.
+    amps, sigmas = amps[good], sigmas[good]
+    centers = C_LIGHT * np.log1p(vshifts[good] / C_LIGHT)
+    vel = np.unique(centers[:, np.newaxis] + sigmas[:, np.newaxis] * np.linspace(-5., 5., 501))
+    profile = np.sum(amps[:, np.newaxis] * np.exp(
+        -0.5 * ((vel - centers[:, np.newaxis]) / sigmas[:, np.newaxis])**2), axis=0)
+
+    half = 0.5 * np.max(profile)
+    I = np.where(profile >= half)[0]
+    lo, hi = I[0], I[-1]
+    if half <= 0. or lo == 0 or hi == len(vel) - 1:
+        return flux, vshift, 0.
+    vlo = np.interp(half, profile[[lo-1, lo]], vel[[lo-1, lo]])
+    vhi = np.interp(half, profile[[hi+1, hi]], vel[[hi+1, hi]])
+
+    return flux, vshift, vhi - vlo
 
 
 def synthphot_spectrum(phot, data, specphot, modelwave, modelflux, smoothflux):
@@ -1890,6 +2016,8 @@ def test_broad_model(EMFit,
         model, i.e., the ``fixed_lines`` of the ``narrow_only`` profile.
     delta_linendof_balmer : int
         Change in degrees of freedom at the same lines.
+    broadsnr : float
+        Per-pixel S/N of the best-detected line in the S/N test.
 
     """
     from fastspecfit.util import quantile
@@ -1922,7 +2050,7 @@ def test_broad_model(EMFit,
         adopt_broad = False
         delta_linechi2_balmer = 0
         delta_linendof_balmer = np.int32(0)
-        return adopt_broad, delta_linechi2_balmer, delta_linendof_balmer
+        return adopt_broad, delta_linechi2_balmer, delta_linendof_balmer, 0.
 
     # Determine how many lines (free parameters) are in wavelengths in and
     # around the Balmer lines, with and without broad lines.
@@ -2006,7 +2134,9 @@ def test_broad_model(EMFit,
         elif broadsnrtest == False:
             log.debug(f'Dropping broad-line model: {_broadsnr} < {minsnr_balmer_broad:.1f}')
 
-    return adopt_broad, delta_linechi2_balmer, delta_linendof_balmer
+    broadsnr = np.max(balmer_linesnrs[snrlines]) if snrlines else 0.
+
+    return adopt_broad, delta_linechi2_balmer, delta_linendof_balmer, broadsnr
 
 
 def get_group_pixels(EMFit, gname, linemodel, emlinewave, emlineivar, redshift):
@@ -2059,6 +2189,8 @@ def test_group(EMFit, gname, linemodel_without, emlineflux_model_without,
         Decrease in chi2 from adding the group.
     delta_ndof : int
         Number of free parameters of the group.
+    snr : float
+        Integrated S/N of the best-detected line of the group.
 
     """
     test = EMFit.constraints.group_tests[gname]
@@ -2087,7 +2219,7 @@ def test_group(EMFit, gname, linemodel_without, emlineflux_model_without,
               f"delta-ndof={delta_ndof:.0f}, S/N={snr:.1f} (minimum {test['min_snr']:.1f}), "
               f'sigma={sigma:.0f} km/s (minimum {minsigma:.0f} km/s)')
 
-    return adopt, delta_chi2, delta_ndof
+    return adopt, delta_chi2, delta_ndof, snr
 
 
 def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflux,
@@ -2129,8 +2261,8 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
         Candidates which are in the best model: :data:`BROAD_MODEL` and the
         names of the kinematic groups.
     tests : dict
-        Change in chi2 and in the number of degrees of freedom from the last test
-        of each candidate, if it was tested individually.
+        Change in chi2 and in the number of degrees of freedom, and the S/N, from
+        the last test of each candidate, if it was tested individually.
 
     """
     weights = np.sqrt(emlineivar)
@@ -2202,16 +2334,16 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
             linemodel_without, emlineflux_model_without, _, _ = fit(model - set(names))
             for name in names:
                 if name == BROAD_MODEL:
-                    adopt, delta_chi2, delta_ndof = test_broad_model(
+                    adopt, delta_chi2, delta_ndof, snr = test_broad_model(
                         EMFit, linemodel_without, emlineflux_model_without,
                         linemodel, emlineflux_model, emlinewave, emlineflux, emlineivar, redshift,
                         minsnr_balmer_broad, minsigma_balmer_broad)
                 else:
-                    adopt, delta_chi2, delta_ndof = test_group(
+                    adopt, delta_chi2, delta_ndof, snr = test_group(
                         EMFit, name, linemodel_without, emlineflux_model_without,
                         linemodel, emlineflux_model, pixels[name], emlinewave, emlineflux,
                         emlineivar, redshift, resolution_matrix, camerapix)
-                tests[name] = (delta_chi2, delta_ndof)
+                tests[name] = (delta_chi2, delta_ndof, snr)
                 if not adopt:
                     failed[name] = delta_chi2
 
@@ -2523,7 +2655,6 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
 
     linemodel_pref, emlineflux_model_pref, nfree_pref, chi2_pref = best
     adopt_broad = BROAD_MODEL in adopted
-    delta_linechi2_balmer, delta_linendof_balmer = tests.get(BROAD_MODEL, (0, np.int32(0)))
 
     # Optional final pass: relax per-group kinematic ties and re-optimise.
     # What is relaxed is specified per kinematic group in the constraint file;
@@ -2741,8 +2872,13 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     specphot['CHI2_LINE'] = np.sum(emlineivar * (emlineflux - emlineflux_model_pref)**2)
     specphot['NDATA_LINE'] = np.sum(emlineivar > 0)
     specphot['NFREE_LINE'] = nfree_pref
-    fastfit['DELTA_LINECHI2'] = delta_linechi2_balmer  # chi2_nobroad - chi2_broad
-    fastfit['DELTA_LINENDOF'] = delta_linendof_balmer  # ndof_nobroad - ndof_broad
+    for name, test in tests.items():
+        if name == BROAD_MODEL:
+            columns = ('DELTA_LINECHI2', 'DELTA_LINENDOF', 'BROAD_SNR')
+        else:
+            columns = constraints.get_test_columns(name)
+        for col, value in zip(columns, test): # chi2_without - chi2_with, ndof_without - ndof_with, S/N
+            fastfit[col] = value
     fastfit['DELTA_KINECHI2'] = delta_kinechi2 # chi2_constrained - chi2_relaxed
     fastfit['DELTA_KINENDOF'] = delta_kinendof # ndof_constrained - ndof_relaxed
 

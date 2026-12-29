@@ -231,6 +231,8 @@ global:
 #                                              i.e., at least one line must be in emission)
 #                                 min_sigma  - minimum line width [km/s] (default 0)
 #                                 wider_than - name of a line which must be narrower
+#                               The results are in the DELTA_<NAME>CHI2, DELTA_<NAME>NDOF, and
+#                               <NAME>_SNR columns, where <NAME> is the name of the group.
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
 #   final_pass      [mapping] : per-group relaxation policy (see below)
 #
@@ -440,3 +442,17 @@ moments:
     lines: [hbeta]
   - label: OIII_5007
     lines: [oiii_5007]
+
+
+# =============================================================================
+# SECTION 5: Sums of several components of a line  (optional)
+# =============================================================================
+# If a line has more than one component (SECTION 0), its individual Gaussians may
+# not be meaningful, so also measure their sum. Each entry maps a new output
+# column prefix (label) to components of the same line. The columns are the total
+# flux, the flux-weighted velocity shift, and the FWHM (_FLUX, _VSHIFT, and _FWHM,
+# and their inverse variances). They only include the components which are in the
+# best-fitting model. For example:
+#
+#   combined:
+#     - {label: OIII_5007_TOTAL, lines: [oiii_5007, oiii_5007_wing]}

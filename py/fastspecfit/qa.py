@@ -238,6 +238,10 @@ def format_niceline(line):
         case 'siii_9532':
             return r'[SIII] $\lambda9532$'
         case _:
+            # additional component of a line, e.g., oiii_5007_wing
+            base, _, suffix = line.rpartition('_')
+            if base and format_niceline(base) != base:
+                return f'{format_niceline(base)} ({suffix})'
             return line
 
 
@@ -344,7 +348,7 @@ def _compute_line_stats(EMFit, fastspec, data, redshift, snrcut=1.5):
         linesnr = fastspec[f'{name.upper()}_AMP'] * np.sqrt(fastspec[f'{name.upper()}_AMP_IVAR'])
         linez = (1. + redshift) * (1. + fastspec[f'{name.upper()}_VSHIFT'] / C_LIGHT) - 1.
         linesigma = fastspec[f'{name.upper()}_SIGMA']
-        if linesnr > snrcut:
+        if linesnr > snrcut and name not in EMFit.constraints.components:
             stats = {'narrow': narrow_stats, 'broad': uv_stats, 'broad_balmer': broad_stats}[role]
             stats.append((linesigma, linez))
 
@@ -502,6 +506,33 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg_broad['ewbalmer_broad'] = r'EW(H$\beta)_{\mathrm{broad}}=$'+r'${:.1f}$'.format(fastspec['HBETA_BROAD_EW'])+r' $\AA$'
         elif 'HGAMMA_BROAD_AMP' in fastspec.colnames and fastspec['HGAMMA_BROAD_AMP']*np.sqrt(fastspec['HGAMMA_BROAD_AMP_IVAR']) > snrcut:
             leg_broad['ewbalmer_broad'] = r'EW(H$\gamma)_{\mathrm{broad}}=$'+r'${:.1f}$'.format(fastspec['HGAMMA_BROAD_EW'])+r' $\AA$'
+
+        # Optional kinematic groups which are in the best-fitting model. The
+        # kinematics and EW are those of the first line which was measured,
+        # starting with the anchor of the group.
+        def _value(col):
+            value, ivar = fastspec[col], fastspec[f'{col}_IVAR']
+            return f'${value:.0f}' + (r'\pm' + f'{1./np.sqrt(ivar):.0f}' if ivar > 0. else '') + '$'
+
+        leg['groups'] = []
+        constraints = sc_data.constraints
+        for gname in constraints.group_tests:
+            chi2col, ndofcol, _ = constraints.get_test_columns(gname)
+            lines = [line for line in constraints.group_lines[gname] if
+                     f'{line.upper()}_AMP' in fastspec.colnames and fastspec[f'{line.upper()}_AMP'] != 0.]
+            if len(lines) == 0 or chi2col not in fastspec.colnames:
+                continue
+            line = lines[0]
+            label = r'_{\mathrm{' + gname.partition('.')[2].replace('_', r'\ ') + r'}}'
+            leg['groups'] += [
+                r'$\sigma' + label + '=$' + _value(f'{line.upper()}_SIGMA') + ' km/s',
+                r'$\Delta v' + label + '=$' + _value(f'{line.upper()}_VSHIFT') + ' km/s']
+            leg_broad[chi2col] = r'$\Delta\chi^{2}' + label + '=$' + f'${fastspec[chi2col]:.0f}$'
+            leg_broad[ndofcol] = r'$\Delta\nu' + label + '=$' + f'${fastspec[ndofcol]:.0f}$'
+            if fastspec[f'{line.upper()}_EW_IVAR'] > 0.: # zero if not measured
+                name = format_niceline(constraints.components.get(line, line))
+                leg_broad[f'ew_{gname}'] = f'EW({name}' + '$)' + label + '=$' + \
+                    f'${fastspec[f"{line.upper()}_EW"]:.1f}$' + r' $\AA$'
 
         if (fastspec['OII_3726_AMP']*np.sqrt(fastspec['OII_3726_AMP_IVAR']) > snrcut or
                 fastspec['OII_3729_AMP']*np.sqrt(fastspec['OII_3729_AMP_IVAR']) > snrcut):
@@ -1996,11 +2027,13 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             ]
             _ = leg_broad.pop('sigma_broad')
             _ = leg_broad.pop('dv_broad')
+        if leg.get('groups'):
+            txt += ([] if '' in txt else ['']) + leg['groups']
 
-        ibox = 0
+        ibox, boxes = 0, []
         #fig.text(startpos, toppos, '\n'.join(txt), ha='left', va='top', fontsize=legfntsz,
-        fig.text(boxpos[ibox], toppos, '\n'.join(txt), ha='left', va='top', fontsize=legfntsz,
-                 bbox=bbox, linespacing=1.4)
+        boxes += [fig.text(boxpos[ibox], toppos, '\n'.join(txt), ha='left', va='top', fontsize=legfntsz,
+                 bbox=bbox, linespacing=1.4)]
         ibox += 1
 
         txt = [r'{}'.format(leg['absmag_r'])]
@@ -2013,8 +2046,8 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             txt += [r'{}'.format(leg['dn4000_spec'])]
 
         #fig.text(startpos+deltapos, toppos, '\n'.join(txt), ha='left', va='top',
-        fig.text(boxpos[ibox], toppos, '\n'.join(txt), ha='left', va='top',
-                 fontsize=legfntsz, bbox=bbox, linespacing=1.4)
+        boxes += [fig.text(boxpos[ibox], toppos, '\n'.join(txt), ha='left', va='top',
+                 fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
         ibox += 1
 
         #factor = 2
@@ -2023,8 +2056,8 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             for key in leg_narrow.keys():
                 txt += [r'{}'.format(leg_narrow[key])]
             #fig.text(startpos+deltapos*factor, toppos, '\n'.join(txt), ha='left', va='top',
-            fig.text(boxpos[ibox]-adjust*2, toppos, '\n'.join(txt), ha='left', va='top',
-                     fontsize=legfntsz, bbox=bbox, linespacing=1.4)
+            boxes += [fig.text(boxpos[ibox]-adjust*2, toppos, '\n'.join(txt), ha='left', va='top',
+                     fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
             ibox += 1
             #factor += 1.25
 
@@ -2043,8 +2076,18 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
         if bool(leg_uv) or bool(leg_broad):
             #fig.text(startpos+deltapos*factor, toppos, '\n'.join(txt), ha='left', va='top',
-            fig.text(boxpos[ibox]-adjust*1, toppos, '\n'.join(txt), ha='left', va='top',
-                     fontsize=legfntsz, bbox=bbox, linespacing=1.4)
+            boxes += [fig.text(boxpos[ibox]-adjust*1, toppos, '\n'.join(txt), ha='left', va='top',
+                     fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
+
+        # use a smaller font if the text does not fit, e.g., with several
+        # optional kinematic groups
+        renderer = fig.canvas.get_renderer()
+        top = toppos * fig.bbox.height
+        bottom = min(box.get_window_extent(renderer).y0 for box in boxes)
+        margin = 0.015 * fig.bbox.height # includes the edge of the box
+        if bottom < margin:
+            for box in boxes:
+                box.set_fontsize(legfntsz * (top - margin) / (top - bottom))
 
     log.info('Writing {}'.format(pngfile))
     fig.savefig(pngfile)#, dpi=150)
@@ -2314,6 +2357,7 @@ def fastqa(args=None, comm=None):
         'mapdir':            args.mapdir,
         'cosmology':         build_cosmology(args.cosmology, args),
         'vdisp_nominal':     vdisp_nominal,
+        'catalog_columns':   None if fastphot else tuple(fastfit.colnames),
     }
 
     sc_data.initialize(**init_sc_args)

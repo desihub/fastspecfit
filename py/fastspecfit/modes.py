@@ -14,7 +14,7 @@ from importlib import import_module
 
 # The most commonly used measurements of each emission line, e.g.,
 # HALPHA_FLUX_IVAR (but not HALPHA_BOXFLUX or HALPHA_MODELAMP).
-LINE_COLUMNS = re.compile(r'_(AMP|FLUX|EW|SIGMA|VSHIFT)(_IVAR)?$')
+LINE_COLUMNS = re.compile(r'_(AMP|FLUX|EW|SIGMA|VSHIFT|FWHM)(_IVAR)?$')
 
 # Smallest credible (one-sigma) uncertainties of the parameters of each
 # continuum component, which are shared by all the modes which fit it. The Monte

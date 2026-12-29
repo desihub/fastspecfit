@@ -139,7 +139,7 @@ def build_models(cat, row=0, wave=None, coadd=None, templates=None):
     if mode.fit_spectra and (cat.fastfit is None or 'APERCORR' not in cat.fastfit.colnames):
         _raise(f'All the columns of the {mode.hdu} table are needed to build the models.')
 
-    tools = _load_tools(cat.header, templates, fit_lines=cat.fastfit is not None)
+    tools = _load_tools(cat.header, templates, columns=None if cat.fastfit is None else cat.fastfit.colnames)
 
     specphot = cat.specphot[row]
     fastfit = None if cat.fastfit is None else cat.fastfit[row]
@@ -189,23 +189,24 @@ def _read_models(cat, row):
     return ModelSpectra(cat.models_wave, {'stellar': stellar}, smooth, lines)
 
 
-def _load_tools(header, templates=None, fit_lines=True):
-    """Load everything needed to build the models from the catalog header."""
+def _load_tools(header, templates=None, columns=None):
+    """Load everything needed to build the models from the catalog header and,
+    if the lines were fit, the columns of the table with their measurements."""
     from types import SimpleNamespace
     from fastspecfit.options import infer_model_options
 
     args = SimpleNamespace(templates=templates, templateversion=None, imf=None, emlinesfile=None,
                            constraintsfile=None, fphotofile='', cosmology=None, omega_m=None)
-    if not fit_lines:
+    if columns is None:
         args.emlinesfile, args.constraintsfile = '', '' # not needed
     infer_model_options(args, header)
 
     return _cached_tools(args.templates, args.emlinesfile, args.constraintsfile,
-                         args.cosmology, args.omega_m, fit_lines)
+                         args.cosmology, args.omega_m, None if columns is None else tuple(columns))
 
 
 @lru_cache(maxsize=2)
-def _cached_tools(template_file, emlines_file, constraints_file, cosmology, omega_m, fit_lines):
+def _cached_tools(template_file, emlines_file, constraints_file, cosmology, omega_m, columns):
     from types import SimpleNamespace
     from fastspecfit.cosmo import TabulatedDESI, build_cosmology
     from fastspecfit.emlines import EmlineConstraints, EMFitTools
@@ -214,9 +215,9 @@ def _cached_tools(template_file, emlines_file, constraints_file, cosmology, omeg
     from fastspecfit.templates import Templates
 
     emfit = None
-    if fit_lines:
+    if columns is not None:
         constraints = EmlineConstraints(constraints_file)
-        emfit = EMFitTools(constraints.select_lines(LineTable(emlines_file).table), constraints)
+        emfit = EMFitTools(constraints.select_lines(LineTable(emlines_file).table, columns), constraints)
 
     return {
         'templates': Templates(template_file=template_file),

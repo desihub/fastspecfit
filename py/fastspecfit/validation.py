@@ -69,7 +69,11 @@ def read_constraints(filename, constraintsfile=None):
 
     line_table = LineTable(args.emlinesfile).table
     constraints = EmlineConstraints(args.constraintsfile, line_table)
-    return constraints, constraints.select_lines(line_table)
+    # not all the lines, if some were added to the constraints file more recently
+    fastfit = read_fastspecfit(str(filename), rows=[0], metadata_columns=['TARGETID'],
+                               specphot_columns=['TARGETID']).fastfit
+    columns = None if fastfit is None else fastfit.colnames
+    return constraints, constraints.select_lines(line_table, columns)
 
 
 def read_lines(filenames, constraints, line_table, survey=None, program=None, spectype=None):
