@@ -10,10 +10,14 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.1.0 (unreleased)
 ------------------
 
+* Use version 4.0.0 of the templates by default, still at solar metallicity.
+  The nebular continuum is about 20% stronger, which hardly changes the
+  results for BGS galaxies and LRGs but slightly changes the physical
+  properties of ELGs, and changes those of quasars more [`PR #355`_].
+
 * Read and build templates with a new file layout (version 4.0.0), which has
   separate stars, nebular emission, and dust emission on a grid of
-  metallicities; the default templates and results do not change. See
-  :ref:`templates` [`PR #354`_].
+  metallicities. See :ref:`templates` [`PR #354`_].
 
 * Use one general solver for all the continuum fits, which is about 40%
   faster and occasionally finds a better solution but otherwise hardly
@@ -21,9 +25,9 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
   ``--dust-slope-bounds`` options and ``DUST_SLOPE`` column to fit the slope
   of the dust attenuation curve, which is fixed by default [`PR #353`_].
 
-* Correct the dust emission spectrum in the new default templates, version
-  2.3.0, which makes the models brighter in W3 and W4 but hardly changes
-  the other measurements; add ``--update-dust`` to ``build-templates``
+* Correct the dust emission spectrum in version 2.3.0 of the templates,
+  which makes the models brighter in W3 and W4 but hardly changes the
+  other measurements; add ``--update-dust`` to ``build-templates``
   [`PR #351`_].
 
 * Include a correlated, 5% flux-calibration uncertainty when jointly
@@ -47,6 +51,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #351`: https://github.com/desihub/fastspecfit/pull/351
 .. _`PR #353`: https://github.com/desihub/fastspecfit/pull/353
 .. _`PR #354`: https://github.com/desihub/fastspecfit/pull/354
+.. _`PR #355`: https://github.com/desihub/fastspecfit/pull/355
 
 4.0.0 (2026-12-27)
 ------------------

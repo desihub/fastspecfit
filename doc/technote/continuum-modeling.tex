@@ -80,7 +80,9 @@ van Dokkum 2009; Conroy \& Gunn 2010) using:
     defaulting to solar.
   \item \textbf{Nebular emission}: included via the FSPS built-in
     photoionization grid; a separate set of templates without nebular emission
-    is produced simultaneously.
+    is produced simultaneously. Starting with version 4.0.0 of the templates,
+    the nebular continuum is instead from PyNeb, with an electron temperature
+    that depends on metallicity.
 \end{itemize}
 
 Each template spectrum is normalized so that one solar mass of stars formed

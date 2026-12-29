@@ -19,11 +19,21 @@ There are two file layouts, and ``FastSpecFit`` reads both of them.
 
 * **Before version 4.0.0**, there is one set of templates at solar metallicity.
   The stars and nebular emission are added together, and there is a single dust
-  emission spectrum. The default version is still ``2.3.0``.
-* **Starting with version 4.0.0**, which has not been released, each component is
-  separate, and the stars and nebular emission lines are on a grid of
-  metallicities. For now, ``FastSpecFit`` only uses the templates with solar
-  metallicity.
+  emission spectrum. The last default version with this layout is ``2.3.0``.
+* **Starting with version 4.0.0**, which is the default, each component is
+  separate, and the stars and nebular emission lines are on a grid of seven
+  metallicities, :math:`\log_{10}(Z/Z_{\odot})` between -1 and +0.5. For now,
+  ``FastSpecFit`` only uses the templates with solar metallicity.
+
+At solar metallicity, the main difference between versions 2.3.0 and 4.0.0 is
+that the nebular continuum, which only matters for the youngest template, is about
+20% stronger. This hardly changes the results for BGS galaxies and LRGs, and the
+changes are small for most ELGs. The differences are larger for quasars, whose
+stellar properties are not reliable with either version.
+
+To use an older version, download it and use, for example, ``--templateversion
+2.3.0``. ``fastqa`` and ``build_models`` use the same version of the templates as
+the catalog, so keep the older files if you have older catalogs.
 
 In the newer layout:
 
@@ -78,6 +88,9 @@ example, for young, metal-poor galaxies with hot gas::
     --logmets=-1.6 --te-grid 20000,25000,30000 --te 26000
 
 Use the ``--templates`` option of ``fastspec`` to fit with them.
+
+The unit tests on GitHub download the default templates, so a new version has to
+be installed in the public directory before it can become the default.
 
 .. _`FSPS`: https://github.com/cconroy20/fsps
 .. _`PyNeb`: https://github.com/Morisset/PyNeb_devel
