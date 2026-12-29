@@ -1057,7 +1057,10 @@ class EMFitTools(object):
             linemodel.meta['obsamps'] = np.zeros(len(self.line_table))
             linemodel.meta['line_fluxes'] = np.zeros(len(self.line_table))
             linemodel['value'] = 0.
-            return linemodel
+            if continuum_patches is None:
+                return linemodel
+            else:
+                return linemodel, continuum_patches
         else:
             if prior_mean is None:
                 prior_mean = self.get_prior_mean(linemodel, initials)
