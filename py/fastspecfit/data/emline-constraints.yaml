@@ -221,6 +221,16 @@ global:
 #                               they replace those of the role, and the width of the line mask
 #                               is measured separately for this group, from its best-detected
 #                               line (or is the starting width, if no line is detected)
+#   test            [mapping] : makes the group optional, i.e., the object is fit with and
+#                               without it, and its lines are set to zero if it is not needed.
+#                               Only for groups in the global section. All the criteria must be
+#                               met, and each one is optional ("test: {}" uses the defaults):
+#                                 pvalue     - maximum probability that noise alone would give
+#                                              the same decrease in chi2 (default 0.01)
+#                                 min_snr    - minimum S/N of the best-detected line (default 0,
+#                                              i.e., at least one line must be in emission)
+#                                 min_sigma  - minimum line width [km/s] (default 0)
+#                                 wider_than - name of a line which must be narrower
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
 #   final_pass      [mapping] : per-group relaxation policy (see below)
 #
