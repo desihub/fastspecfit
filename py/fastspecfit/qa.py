@@ -496,9 +496,10 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             if fastspec['MGII_DOUBLET_RATIO_IVAR'] > 0: # zero if the ratio is fixed
                 leg_uv['mgii_doublet'] = r'MgII $\lambda2796/\lambda2803={:.3f}$'.format(fastspec['MGII_DOUBLET_RATIO'])
 
-        leg_broad['linerchi2'] = r'$\chi^{2}_{\nu,\mathrm{line}}=$'+r'${:.2f}$'.format(reduced_chi2(specphot, 'LINE'))
-        leg_broad['deltachi2'] = r'$\Delta\chi^{2}_{\mathrm{nobroad}}=$'+r'${:.0f}$'.format(fastspec['DELTA_LINECHI2'])
-        leg_broad['deltandof'] = r'$\Delta\nu_{\mathrm{nobroad}}=$'+r'${:.0f}$'.format(fastspec['DELTA_LINENDOF'])
+        leg['rchi2_line'] = r'$\chi^{2}_{\nu,\mathrm{line}}=$'+r'${:.2f}$'.format(reduced_chi2(specphot, 'LINE'))
+        if fastspec['DELTA_LINENDOF'] > 0: # zero if not tested
+            leg_broad['deltachi2'] = r'$\Delta\chi^{2}_{\mathrm{broad}}=$'+r'${:.0f}\ (\Delta\nu={:.0f})$'.format(
+                fastspec['DELTA_LINECHI2'], fastspec['DELTA_LINENDOF'])
 
         if 'HALPHA_BROAD_AMP' in fastspec.colnames and fastspec['HALPHA_BROAD_AMP']*np.sqrt(fastspec['HALPHA_BROAD_AMP_IVAR']) > snrcut:
             leg_broad['ewbalmer_broad'] = r'EW(H$\alpha)_{\mathrm{broad}}=$'+r'${:.1f}$'.format(fastspec['HALPHA_BROAD_EW'])+r' $\AA$'
@@ -527,8 +528,10 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             leg['groups'] += [
                 r'$\sigma' + label + '=$' + _value(f'{line.upper()}_SIGMA') + ' km/s',
                 r'$\Delta v' + label + '=$' + _value(f'{line.upper()}_VSHIFT') + ' km/s']
-            leg_broad[chi2col] = r'$\Delta\chi^{2}' + label + '=$' + f'${fastspec[chi2col]:.0f}$'
-            leg_broad[ndofcol] = r'$\Delta\nu' + label + '=$' + f'${fastspec[ndofcol]:.0f}$'
+            if leg_broad:
+                leg_broad[f'blank_{gname}'] = ''
+            leg_broad[chi2col] = r'$\Delta\chi^{2}' + label + '=$' + \
+                f'${fastspec[chi2col]:.0f}' + r'\ (\Delta\nu=' + f'{fastspec[ndofcol]:.0f})$'
             if fastspec[f'{line.upper()}_EW_IVAR'] > 0.: # zero if not measured
                 name = format_niceline(constraints.components.get(line, line))
                 leg_broad[f'ew_{gname}'] = f'EW({name}' + '$)' + label + '=$' + \
@@ -1992,7 +1995,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             offset, leftpos, rightpos, adjust = 1.15, 0.03, 0.62, 0.01
         toppos = specax.get_position().y0 - offset / fig.get_figheight()
 
-        nbox = 2 + 1*bool(leg_narrow) + bool(leg_broad)
+        nbox = 4
         boxpos = np.arange(nbox) * (rightpos - leftpos)/nbox + leftpos
 
         txt = [
@@ -2050,34 +2053,22 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                  fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
         ibox += 1
 
-        #factor = 2
-        if bool(leg_narrow):
-            txt = []
-            for key in leg_narrow.keys():
-                txt += [r'{}'.format(leg_narrow[key])]
-            #fig.text(startpos+deltapos*factor, toppos, '\n'.join(txt), ha='left', va='top',
-            boxes += [fig.text(boxpos[ibox]-adjust*2, toppos, '\n'.join(txt), ha='left', va='top',
-                     fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
-            ibox += 1
-            #factor += 1.25
+        # emission-line fit: chi2, equivalent widths, and line ratios
+        lines = {**leg_uv, **leg_narrow}
+        ews = [value for key, value in lines.items() if key.startswith('ew')]
+        ratios = [value for key, value in lines.items() if not key.startswith('ew')]
+        txt = [leg['rchi2_line']]
+        for section in (ews, ratios):
+            if section:
+                txt += [''] + section
+        boxes += [fig.text(boxpos[ibox]-adjust*2, toppos, '\n'.join(txt), ha='left', va='top',
+                           fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
+        ibox += 1
 
-        if bool(leg_broad):
-            txt = []
-            for key in leg_broad.keys():
-                txt += [r'{}'.format(leg_broad[key])]
-
-        if bool(leg_uv):
-            if bool(leg_broad):
-                txt += ['']
-            else:
-                txt = []
-            for key in leg_uv.keys():
-                txt += [r'{}'.format(leg_uv[key])]
-
-        if bool(leg_uv) or bool(leg_broad):
-            #fig.text(startpos+deltapos*factor, toppos, '\n'.join(txt), ha='left', va='top',
-            boxes += [fig.text(boxpos[ibox]-adjust*1, toppos, '\n'.join(txt), ha='left', va='top',
-                     fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
+        # tests of the broad Balmer lines and any optional kinematic groups
+        if leg_broad:
+            boxes += [fig.text(boxpos[ibox]-adjust*1, toppos, '\n'.join(leg_broad.values()), ha='left', va='top',
+                               fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
 
         # use a smaller font if the text does not fit, e.g., with several
         # optional kinematic groups

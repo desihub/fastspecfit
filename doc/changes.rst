@@ -13,9 +13,9 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 * Allow any number of components of each emission line in the constraints file,
   with optional tests of whether they are needed; see :ref:`custom line list`.
   The default line list and results do not change, except for the new
-  ``BROAD_SNR`` column [`issue #298`_].
+  ``BROAD_SNR`` column [`PR #356`_].
 
-.. _`issue #298`: https://github.com/desihub/fastspecfit/issues/298
+.. _`PR #356`: https://github.com/desihub/fastspecfit/pull/356
 
 4.1.0 (2026-12-29)
 ------------------
