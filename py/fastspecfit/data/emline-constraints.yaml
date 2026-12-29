@@ -19,7 +19,8 @@
 #   - Every line must be in emlines.ecsv, or be one of the components (SECTION 0).
 #   - Every component must be placed in the profiles, like any other line.
 #   - Every profile must place the same lines, each of them only once (including
-#     the global placements), and give each line the same role and bounds.
+#     the global placements), and give each line the same role, bounds, and
+#     initial values.
 #   - Every line must be in a kinematic group or in free_lines in at least one
 #     profile.
 #   - If any lines are in narrow_only.fixed_lines, then halpha and halpha_broad
@@ -27,7 +28,7 @@
 #   - Both lines of an amplitude constraint must be placed in this file, and in
 #     the same kinematic group.
 #   - bounds.sigma: 0 <= min < max; bounds.vshift: min = -max.
-#   - The center of a prior must be within the bounds.
+#   - The center of a prior and the initial values must be within the bounds.
 #   - Every kinematic group (global and profile-level) must contain a role and a
 #     final_pass block.
 #   - profiles.<name>.final_pass.adopt_if in {always, chi2_improves}, where
@@ -216,6 +217,10 @@ global:
 #                               the prior is centered on the starting value, or
 #                               {center: X, width: Y} [km/s]. Lines freed in the final
 #                               pass are centered on their group's fit.
+#   initial         [mapping] : starting values, {vshift: X, sigma: Y} [km/s]; optional. If set,
+#                               they replace those of the role, and the width of the line mask
+#                               is measured separately for this group, from its best-detected
+#                               line (or is the starting width, if no line is detected)
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
 #   final_pass      [mapping] : per-group relaxation policy (see below)
 #

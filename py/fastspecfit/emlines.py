@@ -176,6 +176,23 @@ class EmlineConstraints:
                 'inherit_in_mc': bool(fp['inherit_in_mc']),
             }
 
+        # Lines and (optional) starting velocity shift and line width [km/s] of
+        # every kinematic group, with the same keys as group_final_pass. Without
+        # starting values, a group uses those of its role, from the line mask.
+        self.group_lines, self.group_initial = {}, {}
+        for prefix, groups in ([('global', self.global_kinematic_groups)] +
+                               [(pname, _getlist(profile, 'kinematic_groups'))
+                                for pname, profile in self.profiles.items()]):
+            for g in groups:
+                gname = f'{prefix}.{g["name"]}'
+                self.group_lines[gname] = [g['anchor']] + _getlist(g, 'members')
+                if g.get('initial') is not None:
+                    self.group_initial[gname] = self._parse_initial(g['initial'], gname)
+
+        # the same starting values for each line
+        self.line_initial = {line: initial for gname, initial in self.group_initial.items()
+                             for line in self.group_lines[gname]}
+
         # non-parametric moment groups: {output_label: [line_names]}
         self.moments = {
             entry['label']: list(entry['lines'])
@@ -269,6 +286,15 @@ class EmlineConstraints:
             log.critical(errmsg)
             raise ValueError(errmsg)
         return tuple(widths), tuple(centers)
+
+
+    def _parse_initial(self, initial, context):
+        """Parse the starting velocity shift and line width of a kinematic group."""
+        if (not isinstance(initial, dict) or set(initial) != {'vshift', 'sigma'} or
+                None in initial.values()):
+            self._raise(f"the initial values of kinematic group '{context}' must be "
+                        f'{{vshift, sigma}}, not {initial}.')
+        return float(initial['vshift']), float(initial['sigma'])
 
 
     def ratio_columns(self, line_table):
@@ -384,10 +410,10 @@ class EmlineConstraints:
                 self._raise(f'the center of the prior of {context} is outside its bounds.')
             return lo, hi, vhi
 
-        roles, self._line_bounds = {}, {}
+        roles, self._line_bounds, initials = {}, {}, {}
         placed = {}
         for pname, profile in self.profiles.items():
-            fitted = [] # (line, role, bounds)
+            fitted = [] # (line, role, bounds, initial)
             for prefix, groups in (('global', self.global_kinematic_groups),
                                    (pname, _getlist(profile, 'kinematic_groups'))):
                 for g in groups:
@@ -397,7 +423,11 @@ class EmlineConstraints:
                         self._raise(f'{context} must have a role ({", ".join(self.ROLES)}), not '
                                     f'{g.get("role")}; files from before version 4.0.0 need to be updated.')
                     bounds = _parse_bounds(g['bounds'], gname, context)
-                    fitted += [(line, g['role'], bounds) for line in [g['anchor']] + _getlist(g, 'members')]
+                    initial = self.group_initial.get(gname)
+                    if initial is not None and not (abs(initial[0]) <= bounds[2] and
+                                                    bounds[0] <= initial[1] <= bounds[1]):
+                        self._raise(f'the initial values of {context} are outside its bounds.')
+                    fitted += [(line, g['role'], bounds, initial) for line in self.group_lines[gname]]
 
             free_lines = self.global_free_lines + _getlist(profile, 'free_lines')
             if free_lines:
@@ -405,18 +435,20 @@ class EmlineConstraints:
                     self._raise(f'global.default_role must be one of {", ".join(self.ROLES)}, not '
                                 f'{self.default_role}; files from before version 4.0.0 need to be updated.')
                 bounds = _parse_bounds(self.global_default_bounds, '', 'global.default_bounds')
-                fitted += [(line, self.default_role, bounds) for line in free_lines]
+                fitted += [(line, self.default_role, bounds, None) for line in free_lines]
 
-            lines = [line for line, _, _ in fitted] + _getlist(profile, 'fixed_lines')
+            lines = [line for line, _, _, _ in fitted] + _getlist(profile, 'fixed_lines')
             duplicates = sorted({line for line in lines if lines.count(line) > 1})
             if duplicates:
                 self._raise(f"profile '{pname}' has lines which are placed more than once: {duplicates}")
             placed[pname] = set(lines)
 
-            for line, role, bounds in fitted:
+            for line, role, bounds, initial in fitted:
                 if (roles.setdefault(line, role) != role or
                         self._line_bounds.setdefault(line, bounds) != bounds):
                     self._raise(f"line '{line}' must have the same role and bounds in every profile.")
+                if initials.setdefault(line, initial) != initial:
+                    self._raise(f"line '{line}' must have the same initial values in every profile.")
 
         everything = set().union(*placed.values())
         for pname, lines in placed.items():
@@ -576,6 +608,9 @@ class EMFitTools(object):
         self.isBalmerBroad = (line_role == 'broad_balmer')
 
         line_names = self.line_table['name'].value
+
+        # lines with their own starting values, i.e., not those of their role
+        self.hasInitial = np.isin(line_names, list(constraints.line_initial))
 
         # strong lines added by the narrow+broad model (i.e., fixed to zero in
         # the narrow_only profile); used to test the narrow+broad model
@@ -865,7 +900,12 @@ class EMFitTools(object):
                                     initial_linevshift_narrow=0.,
                                     initial_linevshift_balmer_broad=0.,
                                     subtract_local_continuum=False):
-        """Build data-informed initial parameter guesses and bounds for all in-range lines."""
+        """Build data-informed initial parameter guesses and bounds for all in-range lines.
+
+        The input line widths and velocity shifts are for each role, and are not
+        used for kinematic groups with their own initial values.
+
+        """
         from fastspecfit.util import quantile, median
 
         initials = np.empty(len(self.param_table), dtype=np.float64)
@@ -892,7 +932,8 @@ class EMFitTools(object):
 
             sigma_min, sigma_max, vshift_max = self.constraints.line_bounds(line_name)
 
-            initials[vshift], initials[sigma] = initial_kinematics[line_role]
+            initials[vshift], initials[sigma] = \
+                self.constraints.line_initial.get(line_name, initial_kinematics[line_role])
             bounds[vshift] = (-vshift_max, +vshift_max)
             bounds[sigma]  = (sigma_min, sigma_max)
 

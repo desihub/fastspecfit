@@ -408,6 +408,17 @@ class LineMasker(object):
             return continuum_patches
 
 
+        def set_group_kinematics(EMFit, linevshifts, linesigmas, group_kinematics):
+            """Set the velocity shifts and line widths of the lines in kinematic
+            groups with their own initial values, in place."""
+            kinematics = self.constraints.line_initial.copy()
+            for gname, value in group_kinematics.items():
+                kinematics.update(dict.fromkeys(self.constraints.group_lines[gname], value))
+            for line, value in kinematics.items():
+                if line in EMFit.line_map:
+                    linevshifts[EMFit.line_map[line]], linesigmas[EMFit.line_map[line]] = value
+
+
         def fit_patches(continuum_patches, patchMap, linemodel,
                         testBalmerBroad=False, minsnr=1.5, modelname='',
                         suffix='nobroad', debug_plots=False,
@@ -425,6 +436,14 @@ class LineMasker(object):
             linevshifts[EMFit.isNarrow] = initvshift_narrow
             if testBalmerBroad:
                 linevshifts[EMFit.isBalmerBroad] = initvshift_balmer_broad
+
+            # groups with their own initial values
+            group_kinematics = {gname: kinematics for gname, kinematics in self.constraints.group_initial.items()
+                                if gname in linemodel['group_name']}
+            set_group_kinematics(EMFit, linevshifts, linesigmas, group_kinematics)
+            if not testBalmerBroad:
+                # lines which are fixed to zero in this model
+                linesigmas[EMFit.hasInitial & EMFit.isBroadModel_Strong] = 0.
 
             initial_guesses = None
 
@@ -556,6 +575,9 @@ class LineMasker(object):
             # initial values.
             strong = linesnrs > minsnr
             Ifree = linefit[EMFit.line_table['params'][:, ParamType.SIGMA]]['free']
+            # broad Balmer lines which determine whether to adopt this model
+            testlines = EMFit.isBalmerBroad & (Ifree | EMFit.hasInitial)
+            Ifree = Ifree & ~EMFit.hasInitial # measured separately, below
             isBroad = EMFit.isBroad * Ifree * strong
             isNarrow = EMFit.isNarrow * Ifree * strong
             isBalmerBroad = EMFit.isBalmerBroad * Ifree * strong
@@ -603,6 +625,25 @@ class LineMasker(object):
                     linesigma_balmer_broad = 0. # initsigma_balmer_broad
                     linevshift_balmer_broad = initvshift_balmer_broad
                     maxsnr_balmer_broad = 0.
+
+            if np.any(testlines & EMFit.hasInitial):
+                maxsnr_balmer_broad = np.max(linesnrs[testlines])
+
+            # In each group with its own initial values, adopt the kinematics of
+            # the best-detected line, whether or not it is the anchor of the
+            # group. As above, do not narrow or shift the mask of broad lines.
+            for gname, (initvshift, initsigma) in group_kinematics.items():
+                I = [EMFit.line_map[line] for line in self.constraints.group_lines[gname]
+                     if line in EMFit.line_map]
+                if len(I) == 0 or not np.any(strong[I]):
+                    continue
+                best = I[np.argmax(linesnrs[I])]
+                if EMFit.isBroad[best]:
+                    group_kinematics[gname] = (initvshift, max(linesigmas[best], initsigma))
+                else:
+                    group_kinematics[gname] = (linevshifts[best], linesigmas[best])
+                log.debug(f'{gname}: S/N={linesnrs[best]:.1f}, (sigma,dv)=({group_kinematics[gname][1]:.0f},'
+                          f'{group_kinematics[gname][0]:.0f}) km/s')
 
             final_linesigmas = (linesigma_broad, linesigma_narrow, linesigma_balmer_broad)
             final_linevshifts = (linevshift_broad, linevshift_narrow, linevshift_balmer_broad)
@@ -721,7 +762,8 @@ class LineMasker(object):
                     'camerapix': camerapix,
                 }
 
-            return linefit, contfit, residuals, final_linesigmas, final_linevshifts, maxsnrs, patchfit
+            return (linefit, contfit, residuals, final_linesigmas, final_linevshifts, maxsnrs,
+                    group_kinematics, patchfit)
 
 
         # main function begins here
@@ -785,7 +827,7 @@ class LineMasker(object):
         if refit:
             # Need to pass copies of continuum_patches and patchMap because they can
             # get modified dynamically by fit_patches.
-            linefit_nobroad, contfit_nobroad, residuals_nobroad, linesigmas_nobroad, linevshifts_nobroad, maxsnrs_nobroad, patchfit_nobroad = \
+            linefit_nobroad, contfit_nobroad, residuals_nobroad, linesigmas_nobroad, linevshifts_nobroad, maxsnrs_nobroad, groups_nobroad, patchfit_nobroad = \
                 fit_patches(continuum_patches.copy(), patchMap.copy(),
                             linemodel_nobroad, testBalmerBroad=False,
                             debug_plots=debug_plots, suffix='nobroad',
@@ -796,7 +838,7 @@ class LineMasker(object):
             # broad line.
             B = contfit_nobroad['balmerbroad']
             if np.any(B):
-                linefit_broad, contfit_broad, residuals_broad, linesigmas_broad, linevshifts_broad, maxsnrs_broad, patchfit_broad = \
+                linefit_broad, contfit_broad, residuals_broad, linesigmas_broad, linevshifts_broad, maxsnrs_broad, groups_broad, patchfit_broad = \
                     fit_patches(continuum_patches.copy(), patchMap.copy(),
                                 linemodel_broad, testBalmerBroad=True,
                                 debug_plots=debug_plots, suffix='broad',
@@ -811,6 +853,7 @@ class LineMasker(object):
                     finalsigma_broad, finalsigma_narrow, finalsigma_balmer_broad = linesigmas_broad
                     finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = linevshifts_broad
                     maxsnr_broad, maxsnr_narrow, maxsnr_balmer_broad = maxsnrs_broad
+                    group_kinematics = groups_broad
                     patchfit = patchfit_broad
                 else:
                     log.debug(f'Adopting narrow Balmer-line masking: S/N(broad Balmer) ' + \
@@ -819,6 +862,7 @@ class LineMasker(object):
                     finalsigma_broad, finalsigma_narrow, finalsigma_balmer_broad = linesigmas_nobroad
                     finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = linevshifts_nobroad
                     maxsnr_broad, maxsnr_narrow, maxsnr_balmer_broad = maxsnrs_nobroad
+                    group_kinematics = groups_nobroad
                     patchfit = patchfit_nobroad
             else:
                 log.debug(f'Adopting narrow Balmer-line masking: no Balmer lines in wavelength range.')
@@ -826,6 +870,7 @@ class LineMasker(object):
                 finalsigma_broad, finalsigma_narrow, finalsigma_balmer_broad = linesigmas_nobroad
                 finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = linevshifts_nobroad
                 maxsnr_broad, maxsnr_narrow, maxsnr_balmer_broad = maxsnrs_nobroad
+                group_kinematics = groups_nobroad
                 patchfit = patchfit_nobroad
 
             balmerbroad = np.any(contfit_nobroad['balmerbroad'])
@@ -838,6 +883,7 @@ class LineMasker(object):
             finalvshift_broad, finalvshift_narrow, finalvshift_balmer_broad = \
                 initvshift_broad, initvshift_narrow, initvshift_balmer_broad
             balmerbroad = np.any(continuum_patches['balmerbroad'])
+            group_kinematics = {} # adopt the initial values
             patchfit = None
 
         log.debug(f'Masking line-widths: broad {finalsigma_broad:.0f} km/s; narrow {finalsigma_narrow:.0f} km/s; ' + \
@@ -858,6 +904,7 @@ class LineMasker(object):
         linevshifts[EMFit.isBroad] = finalvshift_broad
         linevshifts[EMFit.isNarrow] = finalvshift_narrow
         linevshifts[EMFit.isBalmerBroad] = finalvshift_balmer_broad
+        set_group_kinematics(EMFit, linevshifts, linesigmas, group_kinematics)
 
         pix = self.linepix_and_contpix(wave, ivar,
                                        EMFit.line_table[EMFit.line_in_range],
@@ -967,6 +1014,7 @@ class LineMasker(object):
             finalsigma_balmer_broad = initsigma_balmer_broad
             linesigmas[EMFit.isBalmerBroad] = finalsigma_balmer_broad
             linevshifts[EMFit.isBalmerBroad] = finalvshift_balmer_broad
+            set_group_kinematics(EMFit, linevshifts, linesigmas, group_kinematics)
             newpix = self.linepix_and_contpix(wave, ivar,
                                               EMFit.line_table[EMFit.line_in_range],
                                               linesigmas[EMFit.line_in_range],
