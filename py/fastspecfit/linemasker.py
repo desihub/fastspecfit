@@ -984,11 +984,12 @@ class LineMasker(object):
 
         # remove low signal-to-noise ratio lines from the mask, but always keep
         # the "expected" strong lines (see, e.g., CIV 1549 in
-        # sv3-dark-25960-39627770216580342).
-        linenames = snrpix.keys()
-        for linename, isstrong in zip(linenames, EMFit.line_table[EMFit.line_in_range]['isstrong'].value):
-            if not isstrong and snrpix[linename] < minsnr_linemask:
-                log.debug(f'Removing {linename} from linepix: S/N={snrpix[linename]:.1f}<{minsnr_linemask:.1f}.')
+        # sv3-dark-25960-39627770216580342). Match by name, because lines with no
+        # good pixels are in the line table but not in snrpix.
+        stronglines = set(EMFit.line_table['name'][EMFit.line_table['isstrong']])
+        for linename, snr in snrpix.items():
+            if linename not in stronglines and snr < minsnr_linemask:
+                log.debug(f'Removing {linename} from linepix: S/N={snr:.1f}<{minsnr_linemask:.1f}.')
                 linepix.pop(linename)
 
         out = {

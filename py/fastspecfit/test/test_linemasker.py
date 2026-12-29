@@ -4,7 +4,8 @@ fastspecfit.test.test_linemasker
 Unit tests for LineMasker.linepix_and_contpix in linemasker.py.
 
 build_linemask is mostly covered indirectly by the integration tests in
-test_fastspecfit.py; here, we only test the masking width of the broad lines.
+test_fastspecfit.py; here, we only test the masking width of the broad lines,
+and which lines are kept in the mask.
 """
 import numpy as np
 import pytest
@@ -165,3 +166,29 @@ def test_broad_mask_width():
     out = LM.build_linemask(wave, flux, ivar, (Resolution(np.ones((1, len(wave)))), ), redshift=redshift)
     assert out['linesigma_broad'] >= 3000.
     assert out['linevshift_broad'] == 0.
+
+
+def test_masked_line_keeps_strong_lines():
+    """A line with no good pixels must not change which of the other lines are
+    treated as strong, i.e., always kept in the mask."""
+    from fastspecfit.emlines import EmlineConstraints
+    from fastspecfit.linemasker import LineMasker
+    from fastspecfit.linetable import LineTable
+    from fastspecfit.resolution import Resolution
+
+    constraints = EmlineConstraints()
+    table = constraints.select_lines(LineTable().table)
+    redshift = 0.3
+    wave = np.arange(3600., 9800., 0.8)
+    flux = 1. + np.random.default_rng(1).normal(scale=0.1, size=len(wave))
+    ivar = np.full(len(wave), 100.)
+    zwave = table['restwave'][table['name'] == 'nev_3426'][0] * (1. + redshift)
+    ivar[np.abs(wave - zwave) < 50.] = 0.
+
+    LM = LineMasker(table, constraints)
+    out = LM.build_linemask(wave, flux, ivar, (Resolution(np.ones((1, len(wave)))), ),
+                            redshift=redshift, minsnr_linemask=100.)
+    zwaves = table['restwave'] * (1. + redshift)
+    inrange = (zwaves > wave[0]) & (zwaves < wave[-1])
+    assert 'nev_3426' not in out['coadd_linepix']
+    assert set(out['coadd_linepix']) == set(table['name'][inrange & table['isstrong']])
