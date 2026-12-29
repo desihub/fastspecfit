@@ -567,6 +567,69 @@ def test_line_snr():
     assert snr[emfit.line_map['siii_9532']] == 0. # out of range
 
 
+# ── optional components ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('wing_amp', [0., 3.])
+def test_select_linemodel(wing_constraints, tmp_path, wing_amp):
+    """An optional wing is only kept if it is needed, even if it is redshifted."""
+    import yaml
+    from fastspecfit.emlines import EmlineConstraints, EMFitTools, select_linemodel
+    from fastspecfit.linetable import LineTable
+    from fastspecfit.resolution import Resolution
+    from fastspecfit.util import C_LIGHT
+
+    filename = tmp_path / 'wing.yaml'
+    filename.write_text(yaml.dump(wing_constraints))
+    constraints = EmlineConstraints(str(filename))
+    emfit = EMFitTools(constraints.select_lines(LineTable().table), constraints)
+
+    wave = np.arange(4900., 5100., 0.8)
+    flux = np.zeros(len(wave))
+    restwave = dict(emfit.line_table.iterrows('name', 'restwave'))
+    for line, factor in (('oiii_5007', 1.), ('oiii_4959', 0.33735)):
+        for amp, vshift, sigma in ((10., 0., 80.), (wing_amp, 150., 400.)):
+            vel = C_LIGHT * np.log(wave / restwave[line] / (1. + vshift / C_LIGHT))
+            flux += factor * amp * np.exp(-0.5 * (vel / sigma)**2)
+
+    profile = np.exp(-0.5 * (np.arange(-5, 6) / 1.1)**2)
+    profile /= profile.sum()
+    res = Resolution(np.repeat(profile[:, np.newaxis], len(wave), axis=1))
+    flux = np.convolve(flux, profile, mode='same')
+    flux += np.random.default_rng(1).normal(scale=0.1, size=len(wave))
+
+    emfit.compute_inrange_lines(0., wavelims=(wave[0], wave[-1]))
+    initials, bounds = emfit._initial_guesses_and_bounds({}, flux)
+    best, adopted, tests = select_linemodel(
+        emfit, initials, bounds, wave, flux, np.full(len(wave), 100.), 0.,
+        (res,), np.array([[0, len(wave)]]), broadlinefit=False)
+
+    values = best[0]['value'].value[emfit.line_table['params'].value[emfit.line_map['oiii_5007_wing']]]
+    _, delta_ndof, snr = tests['global.wing']
+    assert delta_ndof == 3
+    if wing_amp > 0.:
+        assert adopted == {'global.wing'} and snr > 3.
+        assert np.allclose(values, (wing_amp, 150., 400.), rtol=0.1)
+    else:
+        assert not adopted and np.all(values == 0.)
+
+
+def test_combine_components():
+    from fastspecfit.emlines import combine_components
+    from fastspecfit.util import C_LIGHT
+
+    # two identical components are the same as one
+    flux, vshift, fwhm = combine_components(np.ones(2), np.full(2, -100.), np.full(2, 300.), 5000.)
+    assert np.isclose(flux, 2. * np.sqrt(2. * np.pi) * 300. / C_LIGHT * 5000. * (1. - 100. / C_LIGHT))
+    assert np.isclose(vshift, -100.)
+    assert np.isclose(fwhm, 2. * np.sqrt(2. * np.log(2.)) * 300., rtol=1e-4)
+
+    # a faint, broad component changes the velocity shift but hardly the width
+    _, vshift, fwhm = combine_components(np.array([10., 0.1]), np.array([0., 500.]), np.array([50., 3000.]), 5000.)
+    assert vshift > 100. and np.isclose(fwhm, 118., rtol=0.05)
+
+    assert combine_components(-np.ones(1), np.zeros(1), np.ones(1), 5000.)[1:] == (0., 0.)
+
+
 # ── line_flux_error ───────────────────────────────────────────────────────────
 
 def _flux_error_inputs():

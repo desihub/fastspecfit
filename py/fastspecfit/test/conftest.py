@@ -140,16 +140,39 @@ def fastspec_output(filenames, templates):
 
 
 @pytest.fixture(scope='session')
-def fastspec_nondefault_output(filenames, templates, outdir):
+def wing_constraints():
+    """Default constraints plus an optional [OIII] wing, as a dictionary."""
+    import yaml
+    from importlib import resources
+    with open(resources.files('fastspecfit').joinpath('data/emline-constraints.yaml')) as F:
+        raw = yaml.safe_load(F)
+    raw['components'] = [{'suffix': 'wing', 'lines': ['oiii_4959', 'oiii_5007']}]
+    raw['combined'] = [{'label': 'OIII_5007_TOTAL', 'lines': ['oiii_5007', 'oiii_5007_wing']}]
+    raw['global']['kinematic_groups'].append({
+        'name': 'wing', 'role': 'narrow', 'anchor': 'oiii_5007_wing', 'members': ['oiii_4959_wing'],
+        'bounds': {'sigma': {'min': 1., 'max': 1500.}, 'vshift': {'min': -1000., 'max': 1000.}},
+        'initial': {'vshift': 0., 'sigma': 400.}, 'prior': {'vshift': 300., 'sigma': 200.},
+        'test': {'min_snr': 3., 'wider_than': 'oiii_5007'},
+        'final_pass': {'free_vshift': False, 'free_sigma': False}})
+    yield raw
+
+
+@pytest.fixture(scope='session')
+def fastspec_nondefault_output(filenames, templates, outdir, wing_constraints):
     """fastspec with non-default options which fastqa and build_models must
     get from the header."""
+    import yaml
     from fastspecfit.fastspecfit import fastspec, parse
     outfile = os.path.join(outdir, 'fastspec-nondefault.fits')
+    constraintsfile = os.path.join(outdir, 'wing.yaml')
+    with open(constraintsfile, 'w') as F:
+        yaml.safe_dump(wing_constraints, F)
     cmd = (f'fastspec {filenames["redrockfile"]} -o {outfile} '
            f'--redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--specprod {filenames["specprod"]} --templates {templates} --write-models '
-           f'--nmonte 0 --cosmology flatLCDM --omega-m 0.25 --vdisp-nominal 220 --ignore-quasarnet')
+           f'--nmonte 0 --cosmology flatLCDM --omega-m 0.25 --vdisp-nominal 220 --ignore-quasarnet '
+           f'--constraintsfile {constraintsfile}')
     fastspec(args=parse(options=cmd.split()[1:]))
     yield outfile
 
