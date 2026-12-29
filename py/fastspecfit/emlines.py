@@ -6,13 +6,14 @@ Methods and tools for fitting emission lines.
 
 """
 import os
+import re
 import time
 import logging
 import numpy as np
 from enum import IntEnum
 from itertools import chain
 
-from astropy.table import Table
+from astropy.table import Table, vstack
 from scipy.special import chdtri
 
 from fastspecfit.logger import log
@@ -75,6 +76,10 @@ class EmlineConstraints:
         ac = raw['amplitude_constraints']
         self.amplitude_fixed = _getlist(ac, 'fixed')
         self.doublet_ratios  = _getlist(ac, 'doublet_ratios')
+
+        # additional components of the lines in the line table
+        self.components = self._parse_components(_getlist(raw, 'components'))
+        self._add_component_ratios(_getlist(raw, 'components'))
 
         # allow all line amplitudes to go negative, unless told otherwise
         allow_negative = ac.get('allow_negative', True)
@@ -188,6 +193,54 @@ class EmlineConstraints:
         errmsg = f'Constraints file {self.file}: {errmsg}'
         log.critical(errmsg)
         raise ValueError(errmsg)
+
+
+    def _parse_components(self, components):
+        """Parse the additional components of the emission lines.
+
+        Returns
+        -------
+        :class:`dict`
+            Name of the line in the line table of every component, e.g.,
+            ``{'oiii_5007_wing': 'oiii_5007'}``.
+
+        """
+        names = {}
+        for entry in components:
+            if set(entry) != {'suffix', 'lines'} or not entry['lines']:
+                self._raise(f"every entry in 'components' must have a suffix and lines, not {entry}.")
+            suffix = entry['suffix']
+            if not isinstance(suffix, str) or re.fullmatch('[a-z][a-z0-9]*', suffix) is None:
+                self._raise(f'the suffix of a component must be lower-case letters and numbers, not {suffix!r}.')
+            for line in entry['lines']:
+                name = f'{line}_{suffix}'
+                if name in names:
+                    self._raise(f"component '{name}' is defined more than once.")
+                names[name] = line
+        return names
+
+
+    def _add_component_ratios(self, components):
+        """Constrain the amplitude ratio of each component of a doublet in the
+        same way as the doublet itself, unless the file has its own constraint."""
+        constrained = {entry['line'] for entry in self.amplitude_fixed + self.doublet_ratios}
+
+        def _get_ratios(entries):
+            ratios = []
+            for component in components:
+                suffix, lines = component['suffix'], component['lines']
+                for entry in entries:
+                    line = f"{entry['line']}_{suffix}"
+                    if entry['line'] in lines and entry['ref'] in lines and line not in constrained:
+                        ratio = dict(entry, line=line, ref=f"{entry['ref']}_{suffix}")
+                        if entry.get('param_name'):
+                            ratio['param_name'] = f"{entry['param_name']}_{suffix}"
+                        ratios.append(ratio)
+            return ratios
+
+        # new lists, so that the original ones are not modified in place
+        self.amplitude_fixed = self.amplitude_fixed + _get_ratios(self.amplitude_fixed)
+        self.doublet_ratios = self.doublet_ratios + _get_ratios(self.doublet_ratios)
 
 
     @staticmethod
@@ -373,6 +426,10 @@ class EmlineConstraints:
         if everything - set(roles):
             self._raise(f'lines which are not fit in any profile: {sorted(everything - set(roles))}')
 
+        missing = sorted(set(self.components) - everything)
+        if missing:
+            self._raise(f'components which are not placed in any profile: {missing}')
+
         # test_broad_model compares the widths of narrow and broad H-alpha
         if _getlist(self.profiles.get('narrow_only', {}), 'fixed_lines'):
             missing = sorted({'halpha', 'halpha_broad'} - everything)
@@ -392,9 +449,42 @@ class EmlineConstraints:
 
 
     def _check_known_lines(self, line_table):
-        unknown = sorted(set(self.line_roles) - set(line_table['name']))
+        known = set(line_table['name'])
+        unknown = sorted((set(self.line_roles) - set(self.components) | set(self.components.values())) - known)
         if unknown:
             self._raise(f'references lines which are not in the emission-line table: {unknown}')
+        duplicates = sorted(set(self.components) & known)
+        if duplicates:
+            self._raise(f'components which are already in the emission-line table: {duplicates}')
+
+
+    def add_components(self, line_table):
+        """Add the components in the constraints file to a table of lines.
+
+        Parameters
+        ----------
+        line_table : :class:`astropy.table.Table`
+            Table of all the known emission lines; see
+            :class:`fastspecfit.linetable.LineTable`.
+
+        Returns
+        -------
+        line_table : :class:`astropy.table.Table`
+            Table with a row for each component, which only differs from the row
+            of the line itself by its name. It is the input table if there are
+            no components.
+
+        """
+        self._check_known_lines(line_table)
+        if not self.components:
+            return line_table
+
+        index = {name: iline for iline, name in enumerate(line_table['name'])}
+        rows = line_table[[index[line] for line in self.components.values()]]
+        rows['name'] = list(self.components)
+        line_table = vstack((line_table, rows))
+        line_table.sort('restwave', kind='stable') # each line before its components
+        return line_table
 
 
     def select_lines(self, line_table):
@@ -409,12 +499,13 @@ class EmlineConstraints:
         Returns
         -------
         line_table : :class:`astropy.table.Table`
-            Subset of the input table, with two additional columns: ``role``
-            (one of :attr:`ROLES`) and ``nicename``, the title of the panel of
-            the QA figure which shows the line.
+            Subset of the input table and any additional components (see
+            :meth:`add_components`), with two additional columns: ``role`` (one
+            of :attr:`ROLES`) and ``nicename``, the title of the panel of the QA
+            figure which shows the line.
 
         """
-        self._check_known_lines(line_table)
+        line_table = self.add_components(line_table)
         line_table = line_table[np.isin(line_table['name'], list(self.line_roles))]
         line_table['role'] = [self.line_roles[name] for name in line_table['name']]
 
@@ -2039,7 +2130,6 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
         on a uniform wavelength grid.
 
     """
-    from astropy.table import vstack
     from fastspecfit.util import ivar2var
 
     tall = time.time()

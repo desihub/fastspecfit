@@ -16,7 +16,8 @@
 # velocity, so the observed line center is restwave*(1+z)*(1+vshift/c).
 #
 # Rules (enforced at startup):
-#   - Every line must be in emlines.ecsv.
+#   - Every line must be in emlines.ecsv, or be one of the components (SECTION 0).
+#   - Every component must be placed in the profiles, like any other line.
 #   - Every profile must place the same lines, each of them only once (including
 #     the global placements), and give each line the same role and bounds.
 #   - Every line must be in a kinematic group or in free_lines in at least one
@@ -33,6 +34,23 @@
 #     chi2_improves requires a decrease in chi2 which noise alone would produce
 #     less than 1% of the time, given the number of additional free parameters.
 #   - Every profile must contain a final_pass block with all required keys.
+
+
+# =============================================================================
+# SECTION 0: Additional components of the emission lines  (optional)
+# =============================================================================
+# Each line in emlines.ecsv is one Gaussian. To fit a line with more than one,
+# list its additional components here and place each one in the profiles, below,
+# as for any other line. For example, this adds oiii_4959_wing and oiii_5007_wing
+# (i.e., the output columns OIII_4959_WING_* and OIII_5007_WING_*):
+#
+#   components:
+#     - {suffix: wing, lines: [oiii_4959, oiii_5007]}
+#
+# A line can have any number of components with different suffixes. If both lines
+# of a doublet have a component, its amplitude ratio is constrained in the same
+# way as the doublet (with the suffix added to param_name), unless SECTION 1 has
+# an entry for the component.
 
 
 # =============================================================================

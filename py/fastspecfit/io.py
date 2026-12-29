@@ -1983,10 +1983,19 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
             from fastspecfit.linetable import LineTable
             linetable = LineTable(emlines_file=emlinesfile).table
 
-            # the table has all the known lines, not just the ones which are fit
-            weaklines = [name.upper() for name, isstrong in
-                         zip(linetable['name'], linetable['isstrong'])
-                         if not isstrong and f'{name.upper()}_AMP' in fastfit.colnames]
+            # The table has all the known lines, not just the ones which are fit,
+            # but not their additional components (e.g., HEI_5876_WING), which
+            # are kept with the line.
+            known = [name.upper() for name in linetable['name']]
+            components = {}
+            for col in fastfit.colnames:
+                name = col.removesuffix('_MODELAMP')
+                if name != col and name not in known:
+                    components.setdefault(name.rpartition('_')[0], []).append(name)
+
+            weaklines = [name for line, isstrong in zip(known, linetable['isstrong']) if not isstrong
+                         for name in [line] + components.get(line, [])
+                         if f'{name}_AMP' in fastfit.colnames]
 
             morelines_cols = [f'{line}{suffix}' for line in weaklines
                               for suffix in LINE_COLUMN_SUFFIXES
