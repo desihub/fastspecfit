@@ -30,7 +30,7 @@ To load specific tagged versions, replace ``main`` with the desired
 release, for example::
 
   source /dvs_ro/cfs/cdirs/desi/software/desi_environment.sh 26.12
-  module load fastspecfit/4.0.0
+  module load fastspecfit/4.1.0
 
 Development Checkout
 ~~~~~~~~~~~~~~~~~~~~

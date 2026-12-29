@@ -7,8 +7,11 @@ Change Log
 Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 <versioning policy>` at the bottom of this page.
 
-4.1.0 (unreleased)
+4.1.0 (2026-12-29)
 ------------------
+
+* Fix the line mask when a line has no good pixels, which changes the results
+  for about 0.3% of objects [`issue #339`_].
 
 * Use version 4.0.0 of the templates by default, still at solar metallicity.
   The nebular continuum is about 20% stronger, which hardly changes the
@@ -45,6 +48,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
   the regular fitting modes, and its interface and output columns may
   change [`PR #276`_].
 
+.. _`issue #339`: https://github.com/desihub/fastspecfit/issues/339
 .. _`PR #276`: https://github.com/desihub/fastspecfit/pull/276
 .. _`PR #346`: https://github.com/desihub/fastspecfit/pull/346
 .. _`PR #348`: https://github.com/desihub/fastspecfit/pull/348
