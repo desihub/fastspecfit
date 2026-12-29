@@ -244,6 +244,68 @@ results:
   * *Lower-right panel*: Zoomed panels showing the data and best-fit model for
     all the emission lines within the observed spectral range.
 
+.. _`custom line list`:
+
+Customizing the Emission Lines
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The lines to fit, and how, are set in a YAML file. To use your own, copy the default
+one, edit it, and pass it to ``fastspec`` with ``--constraintsfile``::
+
+  cp $(python -c "from importlib.resources import files; print(files('fastspecfit') / 'data/emline-constraints.yaml')") wing.yaml
+
+The comments in the file describe all the settings. A line is only fit if it is placed
+in the file, so to remove a line, delete it everywhere. Existing files can be used
+without any changes.
+
+Each line is one Gaussian, but you can add any number of components, e.g., to model
+the wings of [OIII] 4959,5007 in galaxies with outflows. First, add these two sections
+to the end of the file:
+
+.. code-block:: yaml
+
+  components:
+    - {suffix: wing, lines: [oiii_4959, oiii_5007]}
+
+  combined:
+    - {label: OIII_5007_TOTAL, lines: [oiii_5007, oiii_5007_wing]}
+
+``components`` defines ``oiii_4959_wing`` and ``oiii_5007_wing``, which have the same
+amplitude ratio as the [OIII] doublet. The optional ``combined`` section measures the
+sum of the two components of [OIII] 5007.
+
+Next, place the new lines in a kinematic group, i.e., a set of lines with the same
+velocity shift and width, by adding this to the ``kinematic_groups`` list in the
+``global`` section:
+
+.. code-block:: yaml
+
+    - name: wing
+      role: narrow
+      anchor: oiii_5007_wing
+      members:
+        - oiii_4959_wing
+      bounds:
+        sigma:  {min: 1.0,     max: 1500.0}
+        vshift: {min: -1000.0, max: 1000.0}
+      initial: {vshift: 0.0, sigma: 400.0}
+      prior: {vshift: 300.0, sigma: 200.0}
+      test: {min_snr: 3.0, wider_than: oiii_5007}
+      final_pass: {free_vshift: false, free_sigma: false}
+
+* ``initial`` sets the starting values, in km/s, and the line mask is then measured
+  separately for this group.
+* ``test`` makes the group optional: the wing is only kept if it significantly improves
+  the fit, has a signal-to-noise ratio of at least 3, and is wider than the original
+  component of [OIII] 5007. Without ``test``, the wing is always fit.
+
+These values are only an example, so check them on your own sample. Each optional group
+also needs additional fits, which take more time.
+
+See :ref:`Multiple Components<multiple components notes>` for the new output columns.
+``fastqa`` and ``build_models`` get the name of the line list from the header of the
+catalog, so do not change or move the file.
+
 .. _`fastspec external photometry`:
 
 Running fastspec with External Photometry
