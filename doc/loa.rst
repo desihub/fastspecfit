@@ -288,8 +288,8 @@ v2.0 (latest release)
     properties and emission lines is negligible: for example, ``TAUV``,
     ``AGE``, and ``LOGMSTAR`` each change by more than one sigma for less than
     1% of galaxies. This applies to this and previous versions of this VAC
-    (fixed in ``4.1.0``, using version ``2.3.0`` of the templates; see
-    `issue/#349`_).
+    (fixed in ``4.1.0``, and in version ``2.3.0`` and later of the templates;
+    see `issue/#349`_).
   * **Bug**: ``DN4000_IVAR`` is far too large for about half the objects at
     0.92<z<0.96, where the Dn(4000) blue band falls in the camera overlap, and
     ``DN4000_OBS`` is unreliable there; at other redshifts, the uncertainties

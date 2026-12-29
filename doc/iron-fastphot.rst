@@ -207,7 +207,7 @@ v2.0 (latest release)
     properties is negligible: for example, ``TAUV``, ``AGE``, and ``LOGMSTAR``
     each change by more than one sigma for less than 1% of galaxies. This
     applies to this and previous versions of this VAC (fixed in ``4.1.0``,
-    using version ``2.3.0`` of the templates; see `issue/#349`_).
+    and in version ``2.3.0`` and later of the templates; see `issue/#349`_).
 
 v1.0
 ~~~~
