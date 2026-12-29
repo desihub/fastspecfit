@@ -79,6 +79,9 @@ example, for young, metal-poor galaxies with hot gas::
 
 Use the ``--templates`` option of ``fastspec`` to fit with them.
 
+The unit tests on GitHub download the default templates, so a new version has to
+be installed in the public directory before it can become the default.
+
 .. _`FSPS`: https://github.com/cconroy20/fsps
 .. _`PyNeb`: https://github.com/Morisset/PyNeb_devel
 .. _`python-fsps`: https://github.com/moustakas/python-fsps

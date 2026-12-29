@@ -130,21 +130,58 @@ class TestConvolveVdispEdges:
             assert np.allclose(conv[edges] / flux[edges], 1., rtol=0., atol=1e-3)
 
 
-# ── files with separate components (version 4.0.0 and later) ──────────────────
+# ── file layouts ──────────────────────────────────────────────────────────────
 
 @pytest.fixture(scope='module')
-def components_file(templates, tmp_path_factory):
-    """File with separate components at three metallicities, made from the
-    templates with the older layout; only the youngest age has nebular emission."""
+def all_T(templates):
+    """The default templates at every wavelength, and the header of WAVE."""
     import fitsio
+    from fastspecfit.templates import Templates
+    return Templates(template_file=templates, maxtemplatewave=np.inf), fitsio.read_header(templates, 'WAVE')
+
+
+def test_combined(all_T, tmp_path):
+    """Read a file with the older layout (before version 4.0.0)."""
     from astropy.io import fits
-    from astropy.table import Table
     from fastspecfit.templates import Templates
 
-    with fitsio.FITS(templates) as T:
-        wave, wavehdr = T['WAVE'].read(), T['WAVE'].read_header()
-        stars = (T['FLUX'].read() - T['LINEFLUX'].read()).T
-        info = T['METADATA'].read()
+    T, wavehdr = all_T
+    hdus = fits.HDUList([
+        fits.PrimaryHDU(T.flux.T), fits.ImageHDU((T.flux - T.flux_nolines).T, name='LINEFLUX'),
+        fits.ImageHDU(T.dustflux, name='DUSTFLUX'), fits.ImageHDU(T.wave, name='WAVE'),
+        fits.BinTableHDU(T.info, name='METADATA')])
+    hdus[0].header['EXTNAME'], hdus[0].header['VERSION'] = 'FLUX', '2.3.0'
+    hdus['METADATA'].header['IMF'] = 'chabrier'
+    for key in ('PIXWAVLO', 'PIXWAVHI', 'PIXKMS', 'SIGC3K'):
+        hdus['WAVE'].header[key] = wavehdr[key]
+    outfile = str(tmp_path / 'ftemplates-chabrier-2.3.0.fits')
+    hdus.writeto(outfile)
+
+    old = Templates(template_file=outfile, maxtemplatewave=np.inf)
+    assert (old.version, old.imf, old.logzsol, old.has_components) == ('2.3.0', 'chabrier', 0., False)
+    np.testing.assert_array_equal(old.flux, T.flux)
+    np.testing.assert_allclose(old.flux_nolines, T.flux_nolines, rtol=1e-6)
+    np.testing.assert_array_equal(old.dustflux, T.dustflux)
+    for col in ('age', 'mstar', 'sfr', 'dt'):
+        np.testing.assert_array_equal(old.info[col], T.info[col])
+
+    # there is only one metallicity and one dust emission spectrum
+    with pytest.raises(ValueError, match='no templates with'):
+        Templates(template_file=outfile, logzsol=-0.5)
+    with pytest.raises(ValueError, match='is fixed'):
+        old.dust_emission()
+
+
+@pytest.fixture(scope='module')
+def components_file(all_T, tmp_path_factory):
+    """File with separate components (version 4.0.0 and later) at three
+    metallicities, made from the default templates; only the youngest age has
+    additional nebular emission."""
+    from astropy.io import fits
+    from astropy.table import Table
+
+    T, wavehdr = all_T
+    wave, stars, info = T.wave, T.flux_nolines, T.info
     nage = len(info)
     logzsol = np.array([-0.5, 0., 0.3])
     hbeta = np.zeros((3, nage))
@@ -201,7 +238,7 @@ def test_components(components_file, loaded_T):
         Templates(template_file=components_file, logzsol=-1.)
 
 
-def test_dust_emission(components_file, loaded_T):
+def test_dust_emission(components_file):
     """The spectrum has unit luminosity, and the PDRs change its shape."""
     from fastspecfit.templates import Templates
     from fastspecfit.util import trapz
@@ -216,5 +253,3 @@ def test_dust_emission(components_file, loaded_T):
 
     with pytest.raises(ValueError, match='qpah'):
         T.dust_emission(qpah=10.)
-    with pytest.raises(ValueError, match='fixed'): # older layout
-        loaded_T.dust_emission()
