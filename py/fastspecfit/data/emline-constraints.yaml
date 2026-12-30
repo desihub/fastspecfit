@@ -245,6 +245,10 @@ global:
 #                                                group (if not, it is not tried, which saves
 #                                                time) and with it (default 0)
 #                                 min_sigma    - minimum line width [km/s] (default 0)
+#                               The broad_balmer group of the narrow_broad profile can also
+#                               have a test, but only with min_snr (default 2.5), of either of
+#                               the two reddest lines, and min_sigma (default 250). These lines
+#                               must also be broader than the narrow ones and improve chi2.
 #                               The results are in the DELTA_<NAME>CHI2, DELTA_<NAME>NDOF, and
 #                               <NAME>_SNR columns, where <NAME> is the name of the group.
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
@@ -425,6 +429,7 @@ profiles:
         # Keep broad Balmer lines fully tied: faint higher-order members need
         # the constraint provided by the bright halpha_broad anchor.
         prior: {vshift: 500.0, sigma: 1000.0}
+        test: {min_snr: 2.5, min_sigma: 250.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
     free_lines:  []
@@ -461,12 +466,20 @@ moments:
 # =============================================================================
 # SECTION 5: Sums of several components of a line  (optional)
 # =============================================================================
-# If a line has more than one component (SECTION 0), its individual Gaussians may
-# not be meaningful, so also measure their sum. Each entry maps a new output
-# column prefix (label) to components of the same line. The columns are the total
-# flux, the flux-weighted velocity shift, and the FWHM (_FLUX, _VSHIFT, and _FWHM,
-# and their inverse variances). They only include the components which are in the
-# best-fitting model. For example:
+# If a line has more than one component, including the narrow and broad Balmer
+# lines, also measure their sum. Each entry maps a new output column prefix (label)
+# to components of the same line. The columns are the total flux, the flux-weighted
+# velocity shift, and the full width at half maximum of the summed profile (_FLUX,
+# _VSHIFT, and _FWHM), and their inverse variances, which cannot be calculated from
+# the columns of the components because these are correlated. They only include the
+# components which are in the best-fitting model.
+# For example (the first one needs the components in SECTION 0):
 #
 #   combined:
 #     - {label: OIII_5007_TOTAL, lines: [oiii_5007, oiii_5007_wing]}
+#     - {label: HALPHA_TOTAL,    lines: [halpha, halpha_broad]}
+#     - {label: HBETA_TOTAL,     lines: [hbeta, hbeta_broad]}
+#     - {label: HGAMMA_TOTAL,    lines: [hgamma, hgamma_broad]}
+#     - {label: HDELTA_TOTAL,    lines: [hdelta, hdelta_broad]}
+#     - {label: HEPSILON_TOTAL,  lines: [hepsilon, hepsilon_broad]}
+#     - {label: H8_TOTAL,        lines: [h8, h8_broad]}

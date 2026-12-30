@@ -62,6 +62,11 @@ class EmlineConstraints:
     # Types of lines: narrow, broad (UV/QSO), and broad Balmer.
     ROLES = ('narrow', 'broad', 'broad_balmer')
 
+    # Default criteria for adopting an optional kinematic group, and the broad
+    # Balmer lines (which must also improve chi2; see test_broad_model).
+    GROUP_TEST = {'nsigma': 4., 'min_snr': 0., 'min_core_snr': 0., 'min_sigma': 0.}
+    BROAD_TEST = {'min_snr': 2.5, 'min_sigma': 250.}
+
     def __init__(self, constraints_file=None, line_table=None):
         import yaml
         from importlib import resources
@@ -199,16 +204,20 @@ class EmlineConstraints:
                              for line in self.group_lines[gname]}
 
         # Criteria for adopting each optional kinematic group, with the same keys.
+        # The broad Balmer lines are also optional, but with different criteria.
         self.group_tests = {}
+        self.broad_test = self._parse_test(None, 'broad_balmer', self.BROAD_TEST)
         for pname, profile in self.profiles.items():
             for g in _getlist(profile, 'kinematic_groups'):
-                if 'test' in g:
+                if 'test' in g and pname == 'narrow_broad' and g.get('role') == 'broad_balmer':
+                    self.broad_test = self._parse_test(g['test'], f"{pname}.{g['name']}", self.BROAD_TEST)
+                elif 'test' in g:
                     self._raise(f"kinematic group '{pname}.{g['name']}' cannot have a test; "
                                 "optional groups must be in the 'global' section.")
         for g in self.global_kinematic_groups:
             if 'test' in g:
                 gname = f'global.{g["name"]}'
-                self.group_tests[gname] = self._parse_test(g['test'], gname)
+                self.group_tests[gname] = self._parse_test(g['test'], gname, self.GROUP_TEST)
                 # used for the names of the output columns
                 if (re.fullmatch('[a-z][a-z0-9_]*', g['name']) is None or
                         g['name'] in ('line', 'kine', 'broad')):
@@ -341,16 +350,15 @@ class EmlineConstraints:
         return float(initial['vshift']), float(initial['sigma'])
 
 
-    def _parse_test(self, test, context):
-        """Parse the criteria for adopting an optional kinematic group."""
-        defaults = {'nsigma': 4., 'min_snr': 0., 'min_core_snr': 0., 'min_sigma': 0.}
+    def _parse_test(self, test, context, defaults):
+        """Parse the criteria for adopting a kinematic group."""
         test = test or {}
         if not isinstance(test, dict) or not set(test) <= set(defaults):
             self._raise(f"the test of kinematic group '{context}' can only have {', '.join(defaults)}, not {test}.")
         test = {key: default if test.get(key) is None else test[key] for key, default in defaults.items()}
-        if test['nsigma'] <= 0. or any(test[key] < 0. for key in defaults):
-            self._raise(f"the test of kinematic group '{context}' must have nsigma > 0, and "
-                        'min_snr, min_core_snr, and min_sigma >= 0.')
+        if test.get('nsigma', 1.) <= 0. or any(value < 0. for value in test.values()):
+            self._raise(f"the test of kinematic group '{context}' must have nsigma > 0 and all "
+                        f'other values >= 0, not {test}.')
         return test
 
 
@@ -2307,8 +2315,7 @@ def test_group(EMFit, gname, profile_name, siblings, linemodel, emlineflux_model
 
 
 def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflux,
-                     emlineivar, redshift, resolution_matrix, camerapix, broadlinefit=True,
-                     minsnr_balmer_broad=2.5, minsigma_balmer_broad=250.):
+                     emlineivar, redshift, resolution_matrix, camerapix, broadlinefit=True):
     """Fit the emission lines, and choose which of the optional ones are needed.
 
     First, we fit the spectrum with and without the broad Balmer lines (i.e., with
@@ -2334,8 +2341,6 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
         Resolution matrix and starting and ending pixels of each camera.
     broadlinefit : bool, optional
         If ``False``, do not fit the broad Balmer lines.
-    minsnr_balmer_broad, minsigma_balmer_broad : float, optional
-        See :func:`test_broad_model`.
 
     Returns
     -------
@@ -2379,7 +2384,7 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
         broad = fit('narrow_broad')
         adopt, *tests[BROAD_MODEL] = test_broad_model(
             EMFit, best[0], best[1], broad[0], broad[1], emlinewave, emlineflux, emlineivar,
-            redshift, minsnr_balmer_broad, minsigma_balmer_broad)
+            redshift, constraints.broad_test['min_snr'], constraints.broad_test['min_sigma'])
         if adopt:
             best = broad
             adopted.append(BROAD_MODEL)
@@ -2581,8 +2586,7 @@ def linefit(EMFit, linemodel, initial_guesses, param_bounds,
 
 
 def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
-                   phot, emline_table, constraints, minsnr_balmer_broad=2.5,
-                   minsigma_balmer_broad=250., minsnr_relax=5.,
+                   phot, emline_table, constraints, minsnr_relax=5.,
                    continuummodel_monte=None, smooth_continuum_monte=None, specflux_monte=None,
                    synthphot=True, broadlinefit=True,
                    debug_plots=False):
@@ -2608,12 +2612,6 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     constraints : :class:`EmlineConstraints`
         Parsed kinematic constraint file; controls kinematic groups,
         amplitude constraints, and optional final relaxation pass.
-    minsnr_balmer_broad : float, optional
-        Minimum S/N required to adopt the broad Balmer component.
-        Defaults to 2.5.
-    minsigma_balmer_broad : float, optional
-        Minimum velocity width [km/s] required for a broad Balmer component.
-        Defaults to 250.
     minsnr_relax : float, optional
         Minimum S/N required to relax the kinematic ties of a line in the final
         pass. Defaults to 5.
@@ -2711,8 +2709,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
 
     best, adopted, tests = select_linemodel(
         EMFit, initial_guesses, param_bounds, emlinewave, emlineflux, emlineivar,
-        redshift, resolution_matrix, camerapix, broadlinefit=broadlinefit and data['balmerbroad'],
-        minsnr_balmer_broad=minsnr_balmer_broad, minsigma_balmer_broad=minsigma_balmer_broad)
+        redshift, resolution_matrix, camerapix, broadlinefit=broadlinefit and data['balmerbroad'])
 
     linemodel_pref, emlineflux_model_pref, nfree_pref, chi2_pref = best
     adopt_broad = BROAD_MODEL in adopted

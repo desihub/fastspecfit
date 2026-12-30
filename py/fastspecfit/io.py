@@ -1845,7 +1845,7 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
                          inputz=False, inputseeds=None, nmonte=50, vdisp_nominal=VDISP_NOMINAL,
                          vdisp_bounds=VDISP_BOUNDS, tauv_bounds=TAUV_BOUNDS, seed=1,
                          dust_slope_bounds=(DUST_SLOPE, DUST_SLOPE),
-                         uncertainty_floor=0.01, minsnr_balmer_broad=2.5, nside=None,
+                         uncertainty_floor=0.01, nside=None,
                          no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                          fluxcal_uncertainty=FLUXCAL_UNCERTAINTY, ignore_photometry=False,
                          broadlinefit=True, use_quasarnet=True, constrain_age=False, cosmology=None, omega_m=None):
@@ -1891,7 +1891,6 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
         primhdr.append(('BRDLFIT', (broadlinefit is True, 'carry out broad-line fitting')))
         primhdr.append(('UFLOOR', (uncertainty_floor, 'fractional uncertainty floor')))
         primhdr.append(('FLUXCAL', (fluxcal_uncertainty, 'fractional flux-calibration uncertainty')))
-        primhdr.append(('SNRBBALM', (minsnr_balmer_broad, 'minimum broad Balmer S/N')))
 
     if nside:
         primhdr.append(('NSIDE', (nside, 'HEALPix nside number')))

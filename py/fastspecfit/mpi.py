@@ -518,7 +518,6 @@ def _read_header_options(filename):
     deps['BRDLFIT'] = True
     deps['UFLOOR'] = 0.01
     deps['FLUXCAL'] = 0. # not in older catalogs
-    deps['SNRBBALM'] = 2.5
     deps['VDISPNOM'] = VDISP_NOMINAL
     deps['COSMO'] = None
     deps['OMEGAM'] = None
@@ -549,7 +548,6 @@ def _read_header_options(filename):
         'nmonte': deps['NMONTE'], 'seed': deps['SEED'],
         'uncertainty_floor': deps['UFLOOR'],
         'fluxcal_uncertainty': deps['FLUXCAL'],
-        'minsnr_balmer_broad': deps['SNRBBALM'],
         'vdisp_nominal': deps['VDISPNOM'],
         'vdisp_bounds': bounds['VDISPBND'], 'tauv_bounds': bounds['TAUVBND'],
         'dust_slope_bounds': bounds['SLOPEBND'],
