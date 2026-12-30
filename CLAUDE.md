@@ -52,6 +52,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 
 - `fastspec` — full spectrophotometric fitting (continuum + emission lines)
 - `fastphot` — photometry-only continuum fitting
+- `fastqso` — like `fastspec`, but with a continuum model and line list for quasars (experimental; see `doc/fastqso.rst` and issue #360)
 - `stackfit` — fit stacked/coadded spectra
 - `fastqa` — generate QA figures from output catalogs
 - `mpi-fastspecfit` (bin script) — MPI parallel execution across many files
@@ -63,7 +64,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 - `build-mini-specprod` (bin script) — subset Redrock/coadd/afterburner/Tractor files for a sample of TARGETIDs into a mini `$DESI_ROOT`-like tree, for testing off-NERSC; `--select` chooses the pixels of a validation sample
 - `vac-statistics` (bin script) — print summary statistics for a FastSpecFit VAC
 - `validate-fast-vac` (bin script) — run fitsverify, HDF5 checksum, and NaN checks across a VAC directory, or write per-directory SHA-256 checksums
-- `build-templates` (bin script) — build the SPS template files; requires `python-fsps` and PyNeb (see `doc/templates.rst`), except with `--update-dust`, which only replaces the dust emission spectrum of an existing file
+- `build-templates` (bin script) — build the SPS template files; requires `python-fsps` and PyNeb (see `doc/templates.rst`), except with `--update-dust` or `--update-agn`, which only replace the dust emission spectrum or the iron templates of an existing file
 - `get-cutouts` (bin script) — MPI wrapper to generate image cutouts ahead of a VAC release
 - `fastbayes` (bin script) — grid-based Bayesian broadband-photometry-only fitting (see `fastspecfit.fastbayes`)
 - `fastbayes-qa` (bin script) — regenerate `fastbayes` QA figures from an already-written output file
@@ -99,10 +100,10 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | Module | Role |
 |---|---|
 | `fastspecfit.py` | CLI parsing, top-level `fastspec`/`fastphot` drivers, per-object dispatch |
-| `modes.py` | `FitMode` registry of the fitting modes (`fastspec`, `fastphot`, `stackfit`): driver, output HDU and file prefix, the companion file of each column in merged catalogs, and continuum components (which define the `SPECPHOT` columns) |
+| `modes.py` | `FitMode` registry of the fitting modes (`fastspec`, `fastphot`, `fastqso`, `stackfit`): driver, default line list, output HDU and file prefix, the companion file of each column in merged catalogs, and continuum components (which define the `SPECPHOT` columns) |
 | `options.py` | Command-line options shared by all the drivers and `mpi-fastspecfit`, which forwards them automatically; add new fitting options here. `infer_model_options` gets the model options from a catalog header for `fastqa` and `build_models` |
-| `continuum.py` | `ContinuumTools` class — stellar SED fitting against SPS templates with dust attenuation and velocity dispersion |
-| `components.py` | Continuum components, i.e., linear combinations of templates which depend on a few nonlinear parameters (`StellarContinuum`) |
+| `continuum.py` | `ContinuumTools` class — stellar SED fitting against SPS templates with dust attenuation and velocity dispersion; `QuasarSolver`, `find_absorption`, and `continuum_fastqso` for quasars |
+| `components.py` | Continuum components, i.e., linear combinations of templates which depend on a few nonlinear parameters (`StellarContinuum`, `QuasarContinuum`) |
 | `varpro.py` | `VarProSolver` class — general variable-projection solver for the nonlinear parameters (up to about three) and non-negative coefficients of all the continuum fits, shared by all Monte Carlo realizations of an object; used by `ContinuumSolver` in `continuum.py` and `VdispSolver` |
 | `vdisp.py` | `VdispSolver` class — solver for the stellar velocity dispersion and tau(V) |
 | `emlines.py` | `EMFitTools` class — emission-line fitting orchestration |
@@ -111,7 +112,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | `hdf5.py` | Merged catalogs in HDF5 format: `CatalogWriter` (streaming), `read_catalog`, and `check_file`; use `io.read_fastspecfit` to read them |
 | `io.py` | `DESISpectra` class for reading DESI spectra; output FITS writing |
 | `photometry.py` | `Photometry` class — filter curves (via speclite), photometric bands, dust reddening |
-| `templates.py` | `Templates` class — reads SPS template FITS files, in either the older (2.x) or newer (4.0.0, separate components on a metallicity grid) layout, and convolves them to a given velocity dispersion |
+| `templates.py` | `Templates` class — reads SPS template FITS files, in either the older (2.x) or newer (4.0.0 and later, separate components on a metallicity grid) layout, and the iron templates (4.1.0 and later) used by `fastqso`, and convolves them to a given velocity dispersion |
 | `resolution.py` | DESI resolution matrix handling; deconvolution using Koposov/rvspecfit approach; defines `SIGMA0_ANGSTROM` pre-convolution Gaussian sigma |
 | `linetable.py` | Reads `data/emlines.ecsv`, the table of all known emission lines; `EmlineConstraints` (in `emlines.py`) reads `data/emline-constraints.yaml`, which sets which of them are fit (`select_lines`) and their kinematic groups, doublet bounds, and fitting-strategy parameters |
 | `igm.py` | `Inoue14` IGM attenuation (Ly-α forest) |
@@ -138,6 +139,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 
 - `emlines.ecsv` — table of all known emission lines (wavelengths, references, labels); shared by all the line lists
 - `emline-constraints.yaml` — default line list, including an optional [OIII] wing: a line is fit only if it is placed in this file. Also sets the role (narrow, broad, or broad_balmer) and priors of each line, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters. Optional sections and settings (`components`, `combined`, and `initial` and `test` of a kinematic group) add components to a line and test whether they are needed (`select_linemodel` in `emlines.py`). Existing files must keep working with the same results
+- `emline-constraints-qso.yaml` — default line list of `fastqso`; a copy of the default one with O I 1304, He II 1640, an optional C IV wing, and narrower masks for the weaker UV lines, so make any other changes in both files
 - `emline-constraints-hii.yaml` — line list for HII-region fitting; select with `--constraintsfile`
 - `emline-constraints-v3.yaml` — line list of the catalogs from before version 4.0.0, for `fastqa` and `build_models`; do not use it for new fits
 - `legacysurvey-dr9.yaml` (default) / `legacysurvey-dr10.yaml` / `legacysurvey-dr11.yaml` — photometric filter/band configuration

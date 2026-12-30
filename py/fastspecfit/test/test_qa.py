@@ -18,7 +18,7 @@ def test_wrap_title():
     assert _wrap_title('A' * 40) == 'A' * 40 # cannot be split
 
 
-@pytest.mark.parametrize('constraints_file', ['emline-constraints.yaml', 'emline-constraints-hii.yaml'])
+@pytest.mark.parametrize('constraints_file', ['emline-constraints.yaml', 'emline-constraints-hii.yaml', 'emline-constraints-qso.yaml'])
 @pytest.mark.parametrize('fitstack', [False, True])
 def test_line_panels_fit(constraints_file, fitstack):
     """There is room for a panel for every group of lines."""

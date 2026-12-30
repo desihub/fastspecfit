@@ -58,7 +58,7 @@ class ModelSpectra:
         return self.continuum + self.smooth + self.lines
 
 
-def _stellar_continuum(specphot, redshift, tools, fluxnorm):
+def _stellar_continuum(specphot, redshift, tools, fluxnorm, lines=False):
     from fastspecfit.continuum import build_stellar_continuum
     from fastspecfit.io import get_dust_slope
 
@@ -66,16 +66,38 @@ def _stellar_continuum(specphot, redshift, tools, fluxnorm):
     return build_stellar_continuum(
         np.asarray(specphot['COEFF'], dtype='f8'), specphot['TAUV'], redshift,
         templates, tools['cosmology'], tools['igm'], fluxnorm=fluxnorm,
-        vdisp=templates.vdisp_kernel(specphot['VDISP']), nebular=False,
+        vdisp=templates.vdisp_kernel(specphot['VDISP']), nebular=lines,
         dust_slope=get_dust_slope(specphot))
+
+
+def _quasar_spectra(specphot, redshift, tools, fluxnorm):
+    """Spectrum of each component of :class:`fastspecfit.components.QuasarContinuum`."""
+    from fastspecfit.continuum import build_quasar_component
+
+    templates = tools['templates']
+    component = build_quasar_component(templates, redshift, tools['igm'],
+                                       dust_slope=float(specphot['DUST_SLOPE']))
+    coeff = np.array([specphot[component.COLUMNS[name]] for name in component.names], dtype='f8')
+    columns = component.columns(float(specphot['PL_SLOPE']), float(specphot['TAUV']),
+                                float(specphot['FE_SIGMA']))
+    spectra = columns * coeff[:, np.newaxis] * (fluxnorm / FLUXNORM)
+    return templates.wave * (1. + redshift), dict(zip(component.names, spectra))
+
+
+def _quasar_continuum(specphot, redshift, tools, fluxnorm, lines=False):
+    # the emission lines are never part of this model
+    wave, spectra = _quasar_spectra(specphot, redshift, tools, fluxnorm)
+    return wave, sum(spectra.values())
 
 
 # Functions which build each of the continuum components in FitMode.components
 # from the SPECPHOT columns of one object. They return the observed-frame
 # wavelengths (which can be different for each component) and flux, without the
-# aperture correction or the DESI resolution.
+# aperture correction or the DESI resolution. With lines=True, they include the
+# emission lines which are part of the model of the photometry, if any.
 CONTINUUM_MODELS = {
     'stellar': _stellar_continuum,
+    'quasar': _quasar_continuum,
 }
 
 

@@ -19,7 +19,7 @@ without the aperture correction or the DESI resolution.
 import numpy as np
 from numba import jit
 
-from fastspecfit.templates import DUST_SLOPE
+from fastspecfit.templates import DUST_SLOPE, Templates
 
 
 @jit(nopython=True, nogil=True, fastmath=True, cache=True)
@@ -204,3 +204,224 @@ class StellarContinuum(object):
         else:
             attenuate(flux, A, self.zfactors, self.wave, self.dustflux)
         return flux
+
+
+def planck(wave, temperature):
+    """Blackbody spectrum normalized to unit luminosity.
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray` [npix]
+        Wavelengths in Angstroms.
+    temperature : float
+        Temperature in K.
+
+    Returns
+    -------
+    :class:`numpy.ndarray` [npix]
+        F_lambda in 1/Angstrom.
+
+    """
+    c2 = 1.438776877e8 # hc/k [Angstrom K]
+    x = c2 / (wave * temperature)
+    # the integral of x**3 / (exp(x) - 1) is pi**4 / 15
+    with np.errstate(over='ignore'):
+        return 15. / np.pi**4 * x**4 / (wave * np.expm1(x))
+
+
+class QuasarContinuum(object):
+    """Continuum of a quasar.
+
+    The components, with their names in the ``names`` attribute, are
+
+    * ``PL``, a power law, with a coefficient which is its flux density at
+      3000 A (rest);
+    * ``FE``, iron emission, broadened by a Gaussian. The coefficient is the flux
+      at 2250-2650 A (rest). If ``fe_edges`` is given, there is one coefficient
+      for each wavelength range (``FE1``, ``FE2``, etc.);
+    * ``BALMER``, the Balmer continuum, which is optically thick with a uniform
+      temperature (Grandi 1982, Dietrich et al. 2002). The coefficient is the flux
+      density at 3000 A (rest); and
+    * ``HOT`` and ``WARM``, dust emission which is modeled as two blackbodies, with
+      the median temperatures of luminous quasars (Hernan-Caballero et al.
+      2016). The coefficients are the bolometric fluxes.
+
+    All the coefficients are observed-frame fluxes, before absorption by the
+    intergalactic medium and dust. The dust attenuates everything but its own
+    emission, and energy is not conserved, since the dust which emits is not
+    necessarily along the line of sight. There is no attenuation by default,
+    because it is almost degenerate with the slope of the power law.
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray` [npix]
+        Rest-frame wavelengths.
+    redshift : float
+        Redshift.
+    transmission : :class:`numpy.ndarray` [npix]
+        Fraction of the light transmitted by the intergalactic medium.
+    fewave : :class:`numpy.ndarray` [nfewave]
+        Rest-frame wavelengths of the iron template, with a constant pixel size in
+        km/s.
+    feflux : :class:`numpy.ndarray` [nfewave]
+        Iron template.
+    fe_edges : tuple, optional
+        Rest-frame wavelengths at which to divide the iron template, in
+        increasing order. Defaults to a single template.
+    slope_break : tuple, optional
+        Rest-frame wavelength of a break in the power law, and the change in the
+        slope at longer wavelengths. Defaults to no break.
+    dust_slope : float, optional
+        Power-law slope of the dust attenuation curve.
+
+    """
+    FE_TEMPLATE = 'COMBINED' # default iron template
+    PL_WAVE = 3000.       # reference wavelength [Angstrom]
+    FE_FWHM = 900.        # intrinsic width of the lines of I Zw 1 [km/s]
+    FE_SIGMA = 2000.      # default width, including FE_FWHM [km/s]
+    TAUV = 0.             # default V-band optical depth
+    DUST_SLOPE = -1.2     # slope of the attenuation curve, similar to the SMC bar
+    BALMER_EDGE = 3646.   # [Angstrom]
+    BALMER_TEMP = 15000.  # [K]
+    BALMER_TAU = 1.       # optical depth at the edge
+    BALMER_FWHM = 5000.   # [km/s]
+    HOT_TEMP = 1200.      # [K]
+    WARM_TEMP = 400.      # [K]
+    WARM_HOT_RATIO = 0.65 # typical ratio of the luminosities
+
+    MIN_PHOTWAVE = 2e4 # shortest effective wavelength of the photometry to fit [Angstrom]
+
+    # output columns with the coefficients
+    COLUMNS = {'PL': 'PL_FLUX', 'FE': 'FE_FLUX', 'BALMER': 'BALMERCONT_FLUX',
+               'HOT': 'HOTDUST_FLUX', 'WARM': 'WARMDUST_FLUX'}
+
+    def __init__(self, wave, redshift, transmission, fewave, feflux,
+                 fe_edges=(), slope_break=(3880., 0.), dust_slope=DUST_SLOPE):
+        self.wave = wave
+        self.redshift = redshift
+        self.transmission = transmission
+        self.fewave = fewave
+        self.slope_break = slope_break
+        self.dust_slope = dust_slope
+
+        # Divide the template before it is broadened, so that the sum of the
+        # segments does not depend on the edges.
+        segment = np.searchsorted(fe_edges, fewave, 'right')
+        self.feflux = [feflux * (segment == i) for i in range(len(fe_edges) + 1)]
+        fenames = ['FE'] if len(fe_edges) == 0 else [f'FE{i+1}' for i in range(len(self.feflux))]
+        self.names = ['PL'] + fenames + ['BALMER', 'HOT', 'WARM']
+        self.ncoeff = len(self.names)
+
+        # rest-frame wavelengths where each component is not negligible
+        self.waverange = {'PL': (0., np.inf), 'BALMER': (2000., self.BALMER_EDGE),
+                          'HOT': (5000., np.inf), 'WARM': (15000., np.inf)}
+        for name, flux in zip(fenames, self.feflux):
+            self.waverange[name] = tuple(fewave[flux > 0.][[0, -1]])
+
+        self.klambda = Templates.klambda(wave)
+
+        # these only depend on the attenuation
+        self._fixed = np.array([
+            self._balmer(), planck(wave, self.HOT_TEMP) / (1. + redshift),
+            planck(wave, self.WARM_TEMP) / (1. + redshift)]) * transmission
+
+
+    def _broaden(self, flux, sigma):
+        """Broaden a spectrum with the wavelengths of the iron template, and
+        interpolate it onto the wavelengths of the model."""
+        from scipy.ndimage import gaussian_filter1d
+        flux = gaussian_filter1d(flux, sigma / Templates.FE_PIXKMS)
+        return np.interp(self.wave, self.fewave, flux, left=0., right=0.)
+
+
+    def _balmer(self):
+        """Balmer continuum with unit flux density at 3000 A."""
+        def model(wave):
+            tau = self.BALMER_TAU * (wave / self.BALMER_EDGE)**3
+            return planck(wave, self.BALMER_TEMP) * -np.expm1(-tau)
+
+        flux = model(self.fewave) * (self.fewave < self.BALMER_EDGE)
+        return self._broaden(flux, self.BALMER_FWHM / np.sqrt(8. * np.log(2.))) / model(self.PL_WAVE)
+
+
+    def _attenuate(self, flux, tauv):
+        """Attenuate one or more spectra by dust, in place."""
+        if tauv > 0.:
+            flux *= transmission(tauv, self.klambda, self.dust_slope)
+        return flux
+
+
+    def fixed(self, tauv=TAUV):
+        """``BALMER``, ``HOT``, and ``WARM``, which only depend on the V-band
+        optical depth."""
+        if tauv == 0.:
+            return self._fixed
+        flux = self._fixed.copy()
+        self._attenuate(flux[0], tauv)
+        return flux
+
+
+    def powerlaw(self, slope, tauv=TAUV):
+        """Power law.
+
+        Parameters
+        ----------
+        slope : float
+            Slope of F_nu as a function of frequency (blueward of the break).
+        tauv : float, optional
+            V-band optical depth, tau(V).
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [1, npix]
+
+        """
+        flux = (self.wave / self.PL_WAVE)**(-2. - slope)
+        breakwave, dslope = self.slope_break
+        if dslope != 0.:
+            flux *= np.maximum(self.wave / breakwave, 1.)**-dslope
+        return self._attenuate(flux * self.transmission, tauv)[np.newaxis, :]
+
+
+    def iron(self, sigma, tauv=TAUV):
+        """Iron emission.
+
+        Parameters
+        ----------
+        sigma : float
+            Gaussian width of the lines in km/s, including the intrinsic width of
+            the template.
+        tauv : float, optional
+            V-band optical depth, tau(V).
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [nsegment, npix]
+
+        """
+        kernel = np.sqrt(max(sigma**2 - self.FE_FWHM**2 / (8. * np.log(2.)), 0.))
+        flux = np.array([self._broaden(flux, kernel) for flux in self.feflux])
+        return self._attenuate(flux * self.transmission / (1. + self.redshift), tauv)
+
+
+    def columns(self, slope, tauv, fe_sigma):
+        """Observed-frame spectrum of every component; see :meth:`powerlaw` and
+        :meth:`iron`.
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [ncoeff, npix]
+
+        """
+        return np.vstack((self.powerlaw(slope, tauv), self.iron(fe_sigma, tauv), self.fixed(tauv)))
+
+
+    def model(self, coeff, slope, tauv, fe_sigma):
+        """Observed-frame spectrum for the given coefficients.
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [npix]
+
+        """
+        return coeff @ self.columns(slope, tauv, fe_sigma)

@@ -264,7 +264,9 @@ class Photometry(object):
         """
         bands_to_fit = self.bands_to_fit.astype(bool)
         for iband in np.where(np.isfinite(self.max_fracflux))[0]:
-            bands_to_fit[iband] &= bool(meta[self.fracfluxcols[iband]] < self.max_fracflux[iband])
+            # there was no limit in the older catalogs without these columns
+            if self.fracfluxcols[iband] in meta.colnames:
+                bands_to_fit[iband] &= bool(meta[self.fracfluxcols[iband]] < self.max_fracflux[iband])
         return bands_to_fit
 
 

@@ -281,16 +281,20 @@ def test_legacysurvey_files(dr):
 def test_select_bands(phot, phot_ignore):
     """Bands at or above the FRACFLUX limit are not fit."""
     from importlib import resources
+    from astropy.table import Table
     from fastspecfit.photometry import Photometry
 
     # by default, there is no limit in the optical
-    meta = dict(zip(phot.fracfluxcols, [100., 0., 0., 0.99, 1., 0.49, np.nan]))
+    meta = Table(rows=[[100., 0., 0., 0.99, 1., 0.49, np.nan]], names=phot.fracfluxcols)[0]
     assert phot.select_bands(meta).tolist() == [True, True, True, True, False, True, False]
     assert np.all(phot.bands_to_fit) # not modified
 
     phot.bands_to_fit[3] = False
     assert not phot.select_bands(meta)[3]
     assert not np.any(phot_ignore.select_bands(meta))
+
+    # older catalogs do not have these columns
+    assert np.array_equal(phot.select_bands(Table(rows=[[1]], names=['TARGETID'])[0]), phot.bands_to_fit)
 
     # no cuts (and no FRACFLUX columns) if they are not in the parameter file
     nocuts = Photometry(resources.files('fastspecfit').joinpath('test/data/suprime-photinfo.yaml'))

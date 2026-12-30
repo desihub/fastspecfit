@@ -10,7 +10,7 @@ mode. To add a mode, write its driver and add an entry to :data:`FITMODES`.
 """
 import re
 from dataclasses import dataclass
-from importlib import import_module
+from importlib import import_module, resources
 
 # The most commonly used measurements of each emission line, e.g.,
 # HALPHA_FLUX_IVAR (but not HALPHA_BOXFLUX or HALPHA_MODELAMP).
@@ -36,6 +36,19 @@ MIN_SIGMA = {
         'SFR': 1e-12,
         # only ~1-5% of objects are below this
         'DN4000_MODEL': 0.001,
+    },
+    'quasar': {
+        'PL_SLOPE': 0.01,
+        'TAUV': 0.01,
+        'FE_SIGMA': 50., # [km/s]
+        # All the fluxes are relative to the power law: the flux densities to its
+        # flux density at 3000 A, FE_FLUX to its flux in 400 A (the width of the
+        # range where FE_FLUX is defined), and the dust to lambda*F_lambda at 3000 A.
+        'PL_FLUX': 1e-3,
+        'FE_FLUX': 1e-3,
+        'BALMERCONT_FLUX': 1e-3,
+        'HOTDUST_FLUX': 1e-3,
+        'WARMDUST_FLUX': 1e-3,
     },
 }
 
@@ -75,6 +88,8 @@ class FitMode:
         ``True`` if the mode is supported by ``mpi-fastspecfit``.
     qa : :class:`str`
         Like ``driver`` but for the function which generates the QA figures.
+    constraints : :class:`str`
+        Default constraints file, i.e., line list, in the ``data`` directory.
 
     """
     name: str
@@ -87,6 +102,7 @@ class FitMode:
     gzip: bool = True
     production: bool = True
     qa: str = 'fastspecfit.qa:fastqa'
+    constraints: str = 'emline-constraints.yaml'
 
     @property
     def companions(self):
@@ -102,6 +118,11 @@ class FitMode:
 
         """
         return 'lines' if LINE_COLUMNS.search(column) else 'extra'
+
+    @property
+    def constraints_file(self):
+        """Full path to the default constraints file."""
+        return str(resources.files('fastspecfit').joinpath('data', self.constraints))
 
     def get_driver(self):
         """Import and return the driver function."""
@@ -122,6 +143,8 @@ FITMODES = {mode.name: mode for mode in (
     FitMode('fastspec', driver='fastspecfit.fastspecfit:fastspec', prefix='fastspec'),
     FitMode('fastphot', driver='fastspecfit.fastspecfit:fastphot', prefix='fastphot',
             hdu=None, fit_spectra=False, gzip=False),
+    FitMode('fastqso', driver='fastspecfit.fastspecfit:fastqso', prefix='fastqso',
+            components=('quasar',), constraints='emline-constraints-qso.yaml'),
     FitMode('stackfit', driver='fastspecfit.fastspecfit:stackfit', prefix='fastspec',
             stacked=True, production=False),
 )}

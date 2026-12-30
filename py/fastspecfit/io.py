@@ -2388,8 +2388,6 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
     if specphot:
         #add_field('Z', dtype='f8') # redshift
         add_field('SEED', dtype=np.int64)
-        if 'stellar' in mode.components:
-            add_field('COEFF', shape=(ncoeff,), dtype='f4', nbits=None)
 
         # chi2, number of data points, and number of free parameters of each fit
         # (for comparing models); CHI2 has the same data points as CHI2_LINE
@@ -2404,32 +2402,6 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
         add_field('NDATA_PHOT', dtype=np.int32)
         add_field('PHOT_FITBITS', dtype=np.int32) # bit i is set if phot.bands[i] was fit
         add_field('NFREE_CONT', dtype=np.int32) # also for CHI2_PHOT
-
-        # one block of columns for each continuum component
-        if 'stellar' in mode.components:
-            add_field('VDISP', dtype='f4', unit=u.kilometer/u.second)
-            if mode.fit_spectra:
-                add_field('VDISP_IVAR', dtype='f4', unit=u.second**2/u.kilometer**2)
-            add_field('TAUV', dtype='f4')
-            add_field('TAUV_IVAR', dtype='f4')
-            add_field('DUST_SLOPE', dtype='f4', nbits=None) # exact if fixed
-            add_field('DUST_SLOPE_IVAR', dtype='f4')
-            add_field('AGE', dtype='f4', unit=u.Gyr)
-            add_field('AGE_IVAR', dtype='f4', unit=1/u.Gyr**2)
-            add_field('ZZSUN', dtype='f4')
-            add_field('ZZSUN_IVAR', dtype='f4')
-            add_field('LOGMSTAR', dtype='f4', nbits=NBITS_LOG, unit=u.solMass)
-            add_field('LOGMSTAR_IVAR', dtype='f4', unit=1/u.solMass**2)
-            add_field('SFR', dtype='f4', unit=u.solMass/u.year)
-            add_field('SFR_IVAR', dtype='f4', unit=u.year**2/u.solMass**2)
-            #add_field('FAGN', dtype='f4')
-
-            if mode.fit_spectra:
-                add_field('DN4000', dtype='f4')
-                add_field('DN4000_OBS', dtype='f4')
-                add_field('DN4000_IVAR', dtype='f4')
-            add_field('DN4000_MODEL', dtype='f4')
-            add_field('DN4000_MODEL_IVAR', dtype='f4')
 
         if mode.fit_spectra:
             # observed-frame photometry synthesized from the spectra
@@ -2469,6 +2441,51 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             add_field(f'{line}_CONT', dtype='f4', unit=10**(-17)*u.erg/(u.second*u.cm**2*u.Angstrom))
             add_field(f'{line}_CONT_IVAR', dtype='f4',
                       unit=10**34*u.second**2*u.cm**4*u.Angstrom**2/u.erg**2)
+
+        # One block of columns for each continuum component, which must be last so
+        # that the first part of the table is the same for all the modes.
+        if 'stellar' in mode.components:
+            add_field('COEFF', shape=(ncoeff,), dtype='f4', nbits=None)
+            add_field('VDISP', dtype='f4', unit=u.kilometer/u.second)
+            if mode.fit_spectra:
+                add_field('VDISP_IVAR', dtype='f4', unit=u.second**2/u.kilometer**2)
+            add_field('TAUV', dtype='f4')
+            add_field('TAUV_IVAR', dtype='f4')
+            add_field('DUST_SLOPE', dtype='f4', nbits=None) # exact if fixed
+            add_field('DUST_SLOPE_IVAR', dtype='f4')
+            add_field('AGE', dtype='f4', unit=u.Gyr)
+            add_field('AGE_IVAR', dtype='f4', unit=1/u.Gyr**2)
+            add_field('ZZSUN', dtype='f4')
+            add_field('ZZSUN_IVAR', dtype='f4')
+            add_field('LOGMSTAR', dtype='f4', nbits=NBITS_LOG, unit=u.solMass)
+            add_field('LOGMSTAR_IVAR', dtype='f4', unit=1/u.solMass**2)
+            add_field('SFR', dtype='f4', unit=u.solMass/u.year)
+            add_field('SFR_IVAR', dtype='f4', unit=u.year**2/u.solMass**2)
+            #add_field('FAGN', dtype='f4')
+
+            if mode.fit_spectra:
+                add_field('DN4000', dtype='f4')
+                add_field('DN4000_OBS', dtype='f4')
+                add_field('DN4000_IVAR', dtype='f4')
+            add_field('DN4000_MODEL', dtype='f4')
+            add_field('DN4000_MODEL_IVAR', dtype='f4')
+
+        # The best-fitting values are not rounded because they are used to rebuild
+        # the model.
+        if 'quasar' in mode.components:
+            fluxunit = 10**(-17)*u.erg/(u.second*u.cm**2)
+            for col, unit in (('PL_SLOPE', None),                # F_nu ~ nu**slope
+                              ('PL_FLUX', fluxunit/u.Angstrom),  # flux density at 3000 A (rest)
+                              ('FE_FLUX', fluxunit),             # flux at 2250-2650 A (rest)
+                              ('FE_SIGMA', u.kilometer/u.second),
+                              ('BALMERCONT_FLUX', fluxunit/u.Angstrom), # like PL_FLUX
+                              ('HOTDUST_FLUX', fluxunit),        # bolometric
+                              ('WARMDUST_FLUX', fluxunit),
+                              ('TAUV', None)):
+                add_field(col, dtype='f4', unit=unit, nbits=None)
+                add_field(f'{col}_IVAR', dtype='f4', unit=None if unit is None else unit**-2)
+            add_field('DUST_SLOPE', dtype='f4', nbits=None)
+            add_field('NPIX_ABSORBED', dtype=np.int32) # pixels rejected from the continuum fit
 
     else:
 

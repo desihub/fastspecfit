@@ -13,7 +13,8 @@ optimized for speed and simplicity; it uses physically motivated stellar
 population synthesis and emission-line templates to jointly model UV/optical
 spectrophotometry and ultraviolet through infrared broadband photometry
 (``fastspec``). Alternatively, it can be used to model just the broadband
-photometry (``fastphot``).
+photometry (``fastphot``). There is also an experimental mode for quasars
+(:ref:`fastqso<fastqso datamodel>`).
 
 ``FastSpecFit`` currently only supports `DESI <https://desi.lbl.gov>`_
 spectrophotometric data, although contributions to develop the software for
@@ -39,6 +40,7 @@ other instruments and surveys are more than welcome.
 
    fastspec.rst
    fastphot.rst
+   fastqso.rst
 
 .. _vacs index:
 

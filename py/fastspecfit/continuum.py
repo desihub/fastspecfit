@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from numba import jit
 
-from fastspecfit.components import StellarContinuum, attenuate, attenuate_nodust
+from fastspecfit.components import QuasarContinuum, StellarContinuum, attenuate, attenuate_nodust
 from fastspecfit.logger import log
 from fastspecfit.modes import MIN_SIGMA
 from fastspecfit.photometry import Photometry
@@ -188,6 +188,7 @@ class ContinuumTools(object):
                  constrain_age=False, dust_slope_bounds=(DUST_SLOPE, DUST_SLOPE)):
 
         self.phot = phot
+        self.igm = igm
         self.templates = templates
         self.data = data
 
@@ -997,7 +998,7 @@ class ContinuumTools(object):
         if not phottable:
             modelphot = Photometry.get_photflam(modelmaggies, effwave)
         else:
-            modelmaggies /= self.fluxnorm * self.massnorm
+            modelmaggies /= self.fluxnorm
             modelphot = Photometry.parse_photometry(self.phot.bands, modelmaggies, effwave,
                                                     nanomaggies=False, get_abmag=get_abmag)
         return modelphot
@@ -1186,6 +1187,226 @@ class ContinuumTools(object):
         return monte_ivar(slopes, min_sigma=MIN_SIGMA['stellar']['DUST_SLOPE'], use_std=True)
 
 
+    @staticmethod
+    def realizations(specflux, specivar, objflam, objflamivar, nmonte, rng):
+        """Monte Carlo realizations of the spectrum and photometry.
+
+        Parameters
+        ----------
+        specflux, specivar : :class:`numpy.ndarray` [nspec]
+            Spectrum and inverse variance. The inverse variance should not be zero
+            in the emission-line mask, because the same realizations are used to
+            fit the emission lines.
+        objflam, objflamivar : :class:`numpy.ndarray` [nband]
+            Photometry and inverse variance.
+        nmonte : int
+            Number of realizations.
+        rng : :class:`numpy.random.Generator`
+            Random number generator.
+
+        Returns
+        -------
+        specflux_monte, objflam_monte : :class:`numpy.ndarray` or None
+            Realizations of the spectrum and photometry, or ``None`` if there are
+            no realizations or no data. Data with zero inverse variance do not vary.
+
+        """
+        if nmonte == 0 or not (np.any(specivar > 0.) or np.any(objflamivar > 0.)):
+            return None, None
+
+        def draw(flux, ivar):
+            istd = np.sqrt(ivar)
+            std = np.zeros_like(istd)
+            I = istd > 0.
+            std[I] = 1. / istd[I]
+            return rng.normal(flux[np.newaxis, :], std[np.newaxis, :], size=(nmonte, len(flux)))
+
+        specflux_monte = draw(specflux, specivar)
+        if np.any(objflamivar > 0.):
+            objflam_monte = draw(objflam, objflamivar)
+        else:
+            objflam_monte = np.tile(objflam, (nmonte, 1))
+        return specflux_monte, objflam_monte
+
+
+    def aperture_correction(self, contmodel):
+        """Ratio of the observed photometry to a model fit to the spectrum.
+
+        Parameters
+        ----------
+        contmodel : :class:`numpy.ndarray` [npix]
+            Full-wavelength model.
+
+        Returns
+        -------
+        median_apercorr : float
+            Median aperture correction, or 1 if it cannot be measured.
+        apercorrs : :class:`numpy.ndarray`
+            Aperture correction in each of the ``synth_bands``.
+
+        """
+        data, phot = self.data, self.phot
+
+        apercorrs = np.ones(len(phot.synth_bands))
+        median_apercorr = 1.
+
+        if not np.any(data['bands_to_fit']):
+            log.info('Skipping aperture correction since no bands were fit.')
+        elif np.any(contmodel != 0.):
+            sedflam = self.continuum_to_photometry(
+                contmodel, filters=phot.synth_filters[data['photsys']])
+
+            I = np.isin(data['photometry']['band'], phot.synth_bands)
+            objflam_aper = self.fluxnorm * data['photometry'][I]['flam'].value
+
+            I = ((objflam_aper > 0.) & (sedflam > 0.))
+            if np.any(I):
+                apercorrs[I] = objflam_aper[I] / sedflam[I]
+
+            I = (apercorrs > 0.)
+            if np.any(I):
+                median_apercorr = median(apercorrs[I])
+
+                if median_apercorr <= 0.:
+                    log.warning(f'Aperture correction not well-defined [{_uid(data)}]; adopting 1.0.')
+                    median_apercorr = 1.
+                else:
+                    log.info(f'Median aperture correction {median_apercorr:.3f} ' + \
+                             f'[{np.min(apercorrs):.3f}-{np.max(apercorrs):.3f}].')
+
+        return median_apercorr, apercorrs
+
+
+    def fluxcal_error(self, contmodel, fluxcal_uncertainty):
+        """Correlated (one-sigma) uncertainty of the flux calibration.
+
+        This is a tilt which is linear in log-wavelength; see
+        :func:`continuum_fastspec`. It is scaled to a model, not the data, which
+        would bias the fit.
+
+        Parameters
+        ----------
+        contmodel : :class:`numpy.ndarray` [npix]
+            Full-wavelength model.
+        fluxcal_uncertainty : float
+            Fractional uncertainty at either end of the spectrum.
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [nspec]
+            Flux uncertainty, which is zero for pixels without data.
+
+        """
+        specwave = np.hstack(self.data['wave'])
+        minwave, maxwave = FLUXCAL_WAVE
+        tilt = 2. * np.log(specwave / np.sqrt(minwave * maxwave)) / np.log(maxwave / minwave)
+        calerr = fluxcal_uncertainty * tilt * self.continuum_to_spectroscopy(contmodel)
+        calerr[np.hstack(self.data['ivar']) == 0.] = 0.
+        return calerr
+
+
+    def no_smooth_continuum(self):
+        """Output of :meth:`residual_continuum` without a smooth continuum."""
+        ncam = len(self.data['camerapix'])
+        stats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'rms': np.zeros(ncam),
+                 'knots': [np.array([])] * ncam, 'coeff': [np.array([])] * ncam}
+        return np.zeros(sum(map(len, self.data['wave']))), None, stats
+
+
+    def residual_continuum(self, continuummodel, apercorr, specflux_monte=None,
+                           continuummodel_monte=None, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+                           absorbed=None, debug_plots=False):
+        """Fit the smooth continuum to the residuals of the continuum model.
+
+        Parameters
+        ----------
+        continuummodel : :class:`numpy.ndarray` [nspec]
+            Continuum model without emission lines, multiplied by the aperture
+            correction.
+        apercorr : float
+            Aperture correction.
+        specflux_monte, continuummodel_monte : :class:`numpy.ndarray` [nmonte, nspec] or None, optional
+            Realizations of the spectrum and their continuum models. They are also
+            fitted, so that the uncertainty of the smooth continuum is propagated
+            into the emission-line fitting.
+        smooth_knot_spacing : float, optional
+            Approximate knot spacing in Angstroms.
+        absorbed : :class:`numpy.ndarray` [nspec] of bool or None, optional
+            Additional pixels to mask; see :func:`find_absorption`.
+        debug_plots : bool, optional
+            If ``True``, write a QA plot to the current directory.
+
+        Returns
+        -------
+        smoothcontinuum : :class:`numpy.ndarray` [nspec]
+            Smooth continuum, multiplied by the aperture correction.
+        smoothcontinuum_monte : :class:`numpy.ndarray` [nmonte, nspec] or None
+            Smooth continuum of each realization.
+        smoothstats : dict
+            Properties of the smooth continuum in each camera; all zero for a
+            camera without one.
+
+        """
+        data = self.data
+        specwave = np.hstack(data['wave'])
+        specflux = np.hstack(data['flux'])
+        specivar_nolinemask = np.hstack(data['ivar'])
+        linemask = np.hstack(data['linemask'])
+        specivar = specivar_nolinemask * np.logical_not(linemask)
+        gaps = ((specflux == 0.) & (specivar == 0.))
+        if absorbed is not None:
+            linemask = linemask | absorbed
+            specivar = specivar * np.logical_not(absorbed)
+
+        _, _, smoothstats = self.no_smooth_continuum()
+
+        # Need to be careful we don't pass a large negative residual where
+        # there are gaps in the data.
+        residuals = specflux * apercorr - continuummodel
+        residuals[gaps] = 0.
+
+        if specflux_monte is not None:
+            residuals_monte = specflux_monte * apercorr - continuummodel_monte
+            residuals_monte[:, gaps] = 0.
+        else:
+            residuals_monte = None
+
+        out = self.smooth_continuum(
+            specwave, residuals, specivar / apercorr**2,
+            linemask, uniqueid=data['uniqueid'],
+            camerapix=data['camerapix'], smooth_knot_spacing=smooth_knot_spacing,
+            flux_monte=residuals_monte, debug_plots=debug_plots, return_stats=True)
+
+        if residuals_monte is not None:
+            smoothcontinuum, smoothcontinuum_monte, stats = out
+        else:
+            smoothcontinuum, stats = out
+            smoothcontinuum_monte = None
+        smoothstats['dchi2'][:] = stats['dchi2']
+        smoothstats['ndof'][:] = stats['ndof']
+        smoothstats['knots'] = stats['knots']
+        smoothstats['coeff'] = stats['coeff']
+
+        # RMS of the smooth continuum relative to the median continuum model,
+        # over all the pixels with data (including the pixels in the
+        # emission-line mask). Only measured if this camera has a smooth
+        # continuum and a positive continuum model.
+        for icam, (ss, ee) in enumerate(data['camerapix']):
+            if smoothstats['ndof'][icam] == 0:
+                continue
+            I = specivar_nolinemask[ss:ee] > 0.
+            if np.count_nonzero(I) > 3:
+                norm = median(continuummodel[ss:ee][I])
+                if np.isfinite(norm) and norm > 0.:
+                    with np.errstate(over='ignore', invalid='ignore'):
+                        rms = np.sqrt(np.mean(smoothcontinuum[ss:ee][I]**2)) / norm
+                    # a tiny continuum must not overflow float32 [%]
+                    if 100. * rms < F32MAX:
+                        smoothstats['rms'][icam] = rms
+
+        return smoothcontinuum, smoothcontinuum_monte, smoothstats
+
+
 class ContinuumSolver(object):
     """Fit one object at fixed velocity dispersion.
 
@@ -1241,10 +1462,16 @@ class ContinuumSolver(object):
     def _design(self, tauv, dust_slope=None):
         """Full-wavelength templates, and at each data point in units of sigma,
         with the spectroscopy before the photometry."""
-        CTools = self.CTools
         if dust_slope is None:
             dust_slope = self.fixed_slope
         phi = self.component.columns(tauv, dust_slope)
+        return phi, self._project(phi)
+
+
+    def _project(self, phi):
+        """Full-wavelength spectra at each data point in units of sigma, with
+        the spectroscopy before the photometry."""
+        CTools = self.CTools
         design = []
         if self.specistd is not None:
             spec = CTools.continuum_to_spectroscopy_batch(phi).T * self.specistd[:, np.newaxis]
@@ -1253,7 +1480,25 @@ class ContinuumSolver(object):
             design.append(spec.T)
         if self.objflamistd is not None:
             design.append(CTools.continuum_to_photometry_batch(phi) * self.objflamistd)
-        return phi, np.hstack(design)
+        return np.hstack(design)
+
+
+    def _weighted_data(self, objflam=None, specflux=None):
+        """Data in units of sigma, in the same order as :meth:`_project`."""
+        data = []
+        for name, flux, istd in (('spectroscopic', specflux, self.specistd),
+                                 ('photometric', objflam, self.objflamistd)):
+            if istd is None:
+                continue
+            data.append(flux * istd)
+            nbad = np.count_nonzero(~np.isfinite(data[-1]))
+            if nbad > 0:
+                errmsg = f'{nbad} non-finite {name} value(s) [{_uid(self.CTools.data)}].'
+                log.critical(errmsg)
+                raise ValueError(errmsg)
+        if self.specistd is not None and self.calvec is not None:
+            whiten_fluxcal(data[0], self.calvec)
+        return np.hstack(data)
 
 
     def solve(self, objflam=None, specflux=None):
@@ -1281,20 +1526,7 @@ class ContinuumSolver(object):
             Residuals (model - data) in units of the uncertainties.
 
         """
-        data = []
-        for name, flux, istd in (('spectroscopic', specflux, self.specistd),
-                                 ('photometric', objflam, self.objflamistd)):
-            if istd is None:
-                continue
-            data.append(flux * istd)
-            nbad = np.count_nonzero(~np.isfinite(data[-1]))
-            if nbad > 0:
-                errmsg = f'{nbad} non-finite {name} value(s) [{_uid(self.CTools.data)}].'
-                log.critical(errmsg)
-                raise ValueError(errmsg)
-        if self.specistd is not None and self.calvec is not None:
-            whiten_fluxcal(data[0], self.calvec)
-        data = np.hstack(data)
+        data = self._weighted_data(objflam, specflux)
 
         # Solve for the coefficients again using the exact model.
         (tauv, *slope), _, _ = self.solver.solve(data)
@@ -1305,6 +1537,327 @@ class ContinuumSolver(object):
         coeff = solve_nonnegative(design, data)
 
         return tauv, dust_slope, coeff, coeff @ phi, coeff @ design - data
+
+
+class QuasarSolver(ContinuumSolver):
+    """Fit the continuum of one quasar.
+
+    The nonlinear parameters are the slope of the power law, the V-band optical
+    depth, and the width of the iron lines; see :class:`ContinuumSolver`. By
+    default, only the slope is free.
+
+    W1 and W2 cannot constrain both the hot and the warm dust, so their ratio has a
+    Gaussian prior, which is centered on the typical value and only matters if
+    there is no significant W3 or W4. The components without any data are not
+    fit, and have coefficients of zero. Neither is the Balmer continuum unless the
+    spectrum extends redward of the Balmer edge, because otherwise it is degenerate
+    with the power law, and biases its slope.
+
+    Parameters
+    ----------
+    CTools : :class:`ContinuumTools`
+        Initialized continuum-fitting tools for this object.
+    component : :class:`fastspecfit.components.QuasarContinuum`
+        Continuum model.
+    specistd : :class:`numpy.ndarray` [nspec]
+        Square root of the inverse variance of the spectrum.
+    objflamistd : :class:`numpy.ndarray` [nphot] or None, optional
+        Square root of the inverse variance of the photometry; ``None`` if
+        only fitting spectroscopy.
+    calvec : :class:`numpy.ndarray` [nspec] or None, optional
+        See :class:`ContinuumSolver`.
+    hotdust : float, optional
+        Approximate coefficient of the hot dust, which sets the width of the prior
+        on the ratio. Required if fitting photometry.
+    slope_bounds, tauv_bounds, fe_sigma_bounds : tuple or None, optional
+        Bounds on the slope, tau(V), and the iron width in km/s; equal bounds fix
+        them. tau(V) and the iron width default to ``None``, i.e., fixed at the
+        default values of ``component``; use ``TAUV_BOUNDS`` and
+        ``FE_SIGMA_BOUNDS`` to fit them.
+
+    """
+    SLOPE_BOUNDS = (-3., 1.)
+    TAUV_BOUNDS = (0., 1.)          # a factor of ~100 at 1500 A
+    FE_SIGMA_BOUNDS = (500., 6000.)
+    NFE_SIGMA = 9                   # number of nodes for the iron width
+    DUST_RATIO_SCATTER = 1.         # relative to the typical ratio
+    MINPIX = 50                     # smallest number of pixels to fit a component
+
+    def __init__(self, CTools, component, specistd, objflamistd=None, calvec=None,
+                 hotdust=0., slope_bounds=SLOPE_BOUNDS, tauv_bounds=None,
+                 fe_sigma_bounds=None):
+        self.CTools = CTools
+        self.component = component
+        self.objflamistd = objflamistd
+        self.specistd = specistd
+        self.calvec = calvec
+
+        if tauv_bounds is None:
+            tauv_bounds = (component.TAUV, component.TAUV)
+        if fe_sigma_bounds is None:
+            fe_sigma_bounds = (component.FE_SIGMA, component.FE_SIGMA)
+        self.fe_sigma_bounds = fe_sigma_bounds
+        self.fixed_tauv = tauv_bounds[0] == tauv_bounds[1]
+        self.fixed_fe_sigma = fe_sigma_bounds[0] == fe_sigma_bounds[1]
+
+        # Only fit the components with enough data.
+        zp1 = 1. + component.redshift
+        specwave = np.hstack(CTools.data['wave'])[specistd > 0.] / zp1
+        self.fit_dust = objflamistd is not None and hotdust > 0. and np.any(objflamistd > 0.)
+        self.keep = np.zeros(component.ncoeff, bool)
+        for i, name in enumerate(component.names):
+            if name in ('HOT', 'WARM'):
+                self.keep[i] = self.fit_dust
+            else:
+                lo, hi = component.waverange[name]
+                self.keep[i] = np.count_nonzero((specwave > lo) & (specwave < hi)) >= self.MINPIX
+                if name == 'BALMER':
+                    edge = hi * (1. + component.BALMER_FWHM / C_LIGHT) # include the broadening
+                    self.keep[i] &= np.count_nonzero(specwave > edge) >= self.MINPIX
+
+        self.penalty = np.zeros((component.ncoeff, 1))
+        if self.fit_dust:
+            ratio = component.WARM_HOT_RATIO
+            sigma = self.DUST_RATIO_SCATTER * ratio * hotdust
+            self.penalty[component.names.index('HOT')] = -ratio / sigma
+            self.penalty[component.names.index('WARM')] = 1. / sigma
+
+        # Each component depends on a subset of the parameters, so only compute it
+        # once for each of their values.
+        self._cache = {}
+
+        wave = [specwave] if len(specwave) > 0 else []
+        if self.fit_dust:
+            wave.append(CTools.phot_pre[1][objflamistd > 0.] / zp1)
+        rate = 0.5 * np.ptp(slope_bounds) * np.max(np.abs(np.log(np.hstack(wave) / component.PL_WAVE)))
+        tauv_rate = 0.5 * np.ptp(tauv_bounds) * CTools.templates.klambda(912., component.dust_slope)
+        params = [Parameter(slope_bounds, exponential_nodes(rate, tol=1e-5)),
+                  Parameter(tauv_bounds, exponential_nodes(tauv_rate)),
+                  Parameter(fe_sigma_bounds, self.NFE_SIGMA, log=True)]
+        self.solver = VarProSolver(self._design, params)
+        self._cache = {}
+
+
+    def _design(self, slope, tauv, fe_sigma):
+        """Components at each data point in units of sigma, followed by the prior
+        on the ratio of the hot and warm dust."""
+        design = []
+        for func, args in ((self.component.powerlaw, (slope, tauv)),
+                           (self.component.iron, (fe_sigma, tauv)),
+                           (self.component.fixed, (tauv,))):
+            key = (func.__name__,) + args
+            if key not in self._cache:
+                self._cache[key] = self._project(func(*args))
+            design.append(self._cache[key])
+        return np.hstack((np.vstack(design), self.penalty))[self.keep]
+
+
+    def solve(self, objflam=None, specflux=None, prior=0.):
+        """Fit one set of fluxes.
+
+        Parameters
+        ----------
+        objflam, specflux
+            See :meth:`ContinuumSolver.solve`.
+        prior : float, optional
+            Center of the prior on the ratio of the hot and warm dust, relative to
+            the typical ratio, in units of its width. The Monte Carlo realizations
+            should use random values from a unit Gaussian; otherwise, their scatter
+            does not include the uncertainty of the prior.
+
+        Returns
+        -------
+        slope : float
+            Best-fitting slope of the power law.
+        tauv : float
+            Best-fitting V-band optical depth.
+        fe_sigma : float
+            Best-fitting width of the iron lines in km/s.
+        coeff : :class:`numpy.ndarray` [ncoeff]
+            Best-fitting, non-negative coefficients.
+        contmodel : :class:`numpy.ndarray` [npix]
+            Full-wavelength, observed-frame model spectrum.
+        resid : :class:`numpy.ndarray` [nspec + nphot]
+            Residuals (model - data) in units of the uncertainties.
+
+        """
+        data = np.append(self._weighted_data(objflam, specflux), prior)
+
+        # Solve for the coefficients again using the exact model.
+        params, _, chi2 = self.solver.solve(data)
+        if not self.fixed_fe_sigma:
+            # The slope is well constrained and nearly independent of the iron
+            # width, which can have more than one minimum, so try several widths.
+            slope, tauv, _ = params
+            starts = [(slope, tauv, fe_sigma) for fe_sigma in np.geomspace(*self.fe_sigma_bounds, 7)[1:-1]]
+            trial, _, trial_chi2 = self.solver.solve(data, starts=starts)
+            if trial_chi2 < chi2:
+                params = trial
+        self._cache = {}
+        design = self._design(*params)
+        coeff = np.zeros(self.component.ncoeff)
+        coeff[self.keep] = solve_nonnegative(design, data)
+
+        return (*params, coeff, self.component.model(coeff, *params),
+                (coeff[self.keep] @ design - data)[:-1])
+
+
+def build_quasar_component(templates, redshift, igm, dust_slope=QuasarContinuum.DUST_SLOPE):
+    """Continuum model of a quasar at a given redshift.
+
+    Parameters
+    ----------
+    templates : :class:`fastspecfit.templates.Templates`
+        Templates, which must include the iron emission.
+    redshift : float
+        Redshift.
+    igm : :class:`fastspecfit.igm.Inoue14`
+        IGM attenuation model.
+    dust_slope : float, optional
+        Power-law slope of the dust attenuation curve.
+
+    Returns
+    -------
+    :class:`fastspecfit.components.QuasarContinuum`
+
+    """
+    return QuasarContinuum(
+        templates.wave, redshift, igm.full_IGM(redshift, templates.wave * (1. + redshift)),
+        templates.fewave, templates.fe[QuasarContinuum.FE_TEMPLATE], dust_slope=dust_slope)
+
+
+def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., mindepth=0.25):
+    """Find absorption lines in the spectrum of a quasar.
+
+    Broad troughs are found by comparing with the continuum model, but only at the
+    wavelengths where they can occur, i.e., within 25,000 km/s blueward of a few
+    strong lines. Otherwise we would reject the blue part of the spectrum of red
+    quasars. Narrow lines can be at any wavelength (blueward of 2900 A, to avoid
+    the host galaxy), so they are compared with the median spectrum nearby.
+
+    Parameters
+    ----------
+    restwave, specflux, model, specistd : :class:`numpy.ndarray` [nspec]
+        Rest-frame wavelengths, observed spectrum, model, and square root of the
+        inverse variance, which is zero for masked pixels.
+    camerapix : array-like [ncamera, 2]
+        First and last (exclusive) pixel of each camera.
+    minsnr : float, optional
+        Minimum significance of the absorption.
+    mindepth : float, optional
+        Minimum depth relative to the continuum.
+
+    Returns
+    -------
+    :class:`numpy.ndarray` [nspec]
+        ``True`` for the pixels with absorption.
+
+    """
+    from scipy.ndimage import median_filter
+
+    lines = np.array([1238.82, 1393.76, 1548.20, 1854.72, 2796.35]) # NV, SiIV, CIV, AlIII, MgII
+    maxvel, maxwave = 25000., 2900.
+    widths = {'narrow': (5, 11), 'broad': (15, 45)} # [pixels]
+    nmedian, nskip = 201, 5 # width of the running median, which is subsampled for speed
+
+    trough = np.any((restwave < lines[:, np.newaxis]) &
+                    (restwave > lines[:, np.newaxis] * (1. - maxvel / C_LIGHT)), axis=0)
+    blue = restwave < maxwave
+
+    absorbed = np.zeros(len(specflux), bool)
+    for s, e in camerapix:
+        if not np.any(blue[s:e]):
+            continue
+        ivar = specistd[s:e]**2 * blue[s:e]
+        flux, broad = specflux[s:e], model[s:e]
+
+        # running median of the good pixels, relative to the model
+        good = np.where((ivar > 0.) & (broad > 0.))[0]
+        if len(good) < nmedian:
+            continue
+        ratio = median_filter((flux[good] / broad[good])[::nskip], nmedian // nskip, mode='nearest')
+        narrow = broad * np.interp(np.arange(e - s), good[::nskip], ratio)
+
+        for kind, continuum in (('narrow', narrow), ('broad', broad)):
+            weight = ivar * trough[s:e] if kind == 'broad' else ivar
+            sums = np.cumsum(np.pad([(flux - continuum) * weight, continuum * weight, weight],
+                                    ((0, 0), (1, 0))), axis=1)
+            for width in widths[kind]:
+                diff, norm, total = sums[:, width:] - sums[:, :-width]
+                bad = (diff < -minsnr * np.sqrt(total)) & (diff < -mindepth * norm)
+                # mask all the pixels in each of these windows
+                count = np.zeros(e - s + 1, int)
+                count[:-width] += bad
+                count[width:] -= bad
+                absorbed[s:e] |= (np.cumsum(count)[:-1] > 0) & (weight > 0.)
+    return absorbed
+
+
+def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltachi2min=25.,
+                        tauv_bounds=None):
+    """Preliminary fit of the spectrum of a quasar, without the photometry.
+
+    This rejects absorption lines and measures the width of the iron lines, neither
+    of which has to be repeated when also fitting the photometry. Like the
+    velocity dispersion of the stars, the iron width is only measured if there is
+    enough rest-frame coverage, if it significantly improves the fit, and if the
+    best value is not at a bound.
+
+    Parameters
+    ----------
+    CTools : :class:`ContinuumTools`
+        Initialized continuum-fitting tools for this object.
+    component : :class:`fastspecfit.components.QuasarContinuum`
+        Continuum model.
+    specflux, specistd : :class:`numpy.ndarray` [nspec]
+        Spectrum and square root of its inverse variance.
+    maxiter : int, optional
+        Maximum number of times to reject absorption lines.
+    deltachi2min : float, optional
+        Minimum improvement in chi2 needed to measure the iron width.
+    tauv_bounds : tuple or None, optional
+        See :class:`QuasarSolver`.
+
+    Returns
+    -------
+    solver : :class:`QuasarSolver`
+        Solver for this spectrum. The iron width is free if it was measured, so
+        that it can be used for the Monte Carlo realizations.
+    fit : tuple
+        Output of :meth:`QuasarSolver.solve`.
+    absorbed : :class:`numpy.ndarray` [nspec]
+        ``True`` for the rejected pixels.
+
+    """
+    # rest-frame wavelengths with strong iron emission, and minimum number of pixels
+    fe_windows, fe_minpix = ((2200., 3100.), (4434., 4684.), (5100., 5400.)), 500
+
+    restwave = np.hstack(CTools.data['wave']) / (1. + component.redshift)
+    absorbed = np.zeros(len(specflux), bool)
+    for niter in range(maxiter + 1):
+        solver = QuasarSolver(CTools, component, specistd * ~absorbed, tauv_bounds=tauv_bounds)
+        fit = solver.solve(specflux=specflux)
+        if niter == maxiter:
+            break # always fit without all the rejected pixels
+        model = CTools.continuum_to_spectroscopy(fit[4])
+        new = find_absorption(restwave, specflux, model, solver.specistd, CTools.data['camerapix'])
+        # do not reject most of the spectrum if the model is wrong
+        if not np.any(new) or np.count_nonzero(absorbed | new) > 0.5 * np.count_nonzero(specistd > 0.):
+            break
+        absorbed |= new
+
+    npix = sum(np.count_nonzero((restwave > lo) & (restwave < hi) & (solver.specistd > 0.))
+               for lo, hi in fe_windows)
+    if npix >= fe_minpix:
+        lo, hi = QuasarSolver.FE_SIGMA_BOUNDS
+        free = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=tauv_bounds,
+                            fe_sigma_bounds=(lo, hi))
+        freefit = free.solve(specflux=specflux)
+        deltachi2 = fit[-1].dot(fit[-1]) - freefit[-1].dot(freefit[-1])
+        if deltachi2 > deltachi2min and 1.02 * lo < freefit[2] < 0.98 * hi:
+            solver, fit = free, freefit
+
+    return solver, fit, absorbed
 
 
 def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
@@ -1472,6 +2025,14 @@ class ContinuumFit:
         Properties of the smooth continuum in each camera.
     specflux_monte : :class:`numpy.ndarray` [nmonte, nspec]
         Realizations of the observed spectrum.
+    lumsmodel : :class:`numpy.ndarray` [npix] or None
+        Full-wavelength model used for the luminosities (but not the continuum
+        fluxes). Defaults to ``None``, i.e., ``sedmodel_nolines``.
+    columns : dict
+        Values of additional ``SPECPHOT`` columns.
+    phot_fitted : :class:`numpy.ndarray` [nband] of bool or None
+        Bandpasses which were fit. Defaults to ``None``, i.e., all of those with
+        data.
 
     """
     coeff: np.ndarray
@@ -1502,6 +2063,11 @@ class ContinuumFit:
     specflux_monte: np.ndarray | None = None
     continuummodel_monte: np.ndarray | None = None
     smoothcontinuum_monte: np.ndarray | None = None
+
+    lumsmodel: np.ndarray | None = None
+    lumsmodel_monte: tuple | None = None
+    columns: dict = field(default_factory=dict)
+    phot_fitted: np.ndarray | None = None
 
 
 def continuum_fastphot(redshift, objflam, objflamivar, CTools, uniqueid=0,
@@ -1840,7 +2406,6 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     from fastspecfit.vdisp import VdispSolver
 
     data = CTools.data
-    phot = CTools.phot
     templates = CTools.templates
     agekeep = CTools.agekeep
     nage = CTools.nage
@@ -1870,30 +2435,8 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     ndof_cont = np.sum(specivar > 0.)
     ndof_phot = np.sum(objflamivar > 0.)
 
-    if nmonte > 0 and (ndof_cont > 0 or ndof_phot > 0):
-        # ndof_cont==0 should never happen...
-
-        # Use specivar_nolinemask here rather than specivar because we are
-        # going to use the same set of realizations in line-fitting.
-        specstd = np.zeros_like(specivar_nolinemask)
-        I = specivar_nolinemask > 0.
-        specstd[I] = 1. / np.sqrt(specivar_nolinemask[I])
-        specflux_monte = rng.normal(specflux[np.newaxis, :],
-                                    specstd[np.newaxis, :],
-                                    size=(nmonte, len(specflux)))
-
-        if ndof_phot > 0:
-            objflamstd = np.zeros_like(objflamistd)
-            I = objflamistd > 0.
-            objflamstd[I] = 1. / objflamistd[I]
-            objflam_monte = rng.normal(objflam[np.newaxis, :],
-                                       objflamstd[np.newaxis, :],
-                                       size=(nmonte, len(objflam)))
-        else:
-            # should be all zeros
-            objflam_monte = np.repeat(objflam, nmonte).reshape(nmonte, len(objflam))
-    else:
-        specflux_monte = None
+    specflux_monte, objflam_monte = CTools.realizations(
+        specflux, specivar_nolinemask, objflam, objflamivar, nmonte, rng)
 
     # Attempt to solve for the velocity dispersion based on the rest-wavelength coverage.
     compute_vdisp, (vdisp_s, vdisp_e) = can_compute_vdisp(redshift, specwave)
@@ -2035,47 +2578,13 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         log.debug(fsftime('vdisp_fit', time.time()-t0))
 
     # Next, estimate the aperture correction.
-    apercorrs = np.ones(len(phot.synth_bands))
-    median_apercorr = 1.
+    median_apercorr, apercorrs = CTools.aperture_correction(contmodel)
 
-    if not np.any(data['bands_to_fit']):
-        log.info('Skipping aperture correction since no bands were fit.')
-    else:
-        if np.all(coeff == 0.):
-            #log.warning(f'Unable to estimate aperture correction because continuum '
-            #            f'coefficients are all zero [{data["uniqueid"]}]; adopting 1.0.')
-            pass
-        else:
-            sedflam = CTools.continuum_to_photometry(
-                contmodel, filters=phot.synth_filters[data['photsys']])
-
-            I = np.isin(data['photometry']['band'], phot.synth_bands)
-            objflam_aper = CTools.fluxnorm * data['photometry'][I]['flam'].value
-
-            I = ((objflam_aper > 0.) & (sedflam > 0.))
-            if np.any(I):
-                apercorrs[I] = objflam_aper[I] / sedflam[I]
-
-            I = (apercorrs > 0.)
-            if np.any(I):
-                median_apercorr = median(apercorrs[I])
-
-                if median_apercorr <= 0.:
-                    log.warning(f'Aperture correction not well-defined [{_uid(data)}]; adopting 1.0.')
-                    median_apercorr = 1.
-                else:
-                    log.info(f'Median aperture correction {median_apercorr:.3f} ' + \
-                             f'[{np.min(apercorrs):.3f}-{np.max(apercorrs):.3f}].')
-
-    # Correlated flux-calibration uncertainty, scaled to the preliminary model
-    # (not the data, which would bias the fit). The aperture correction cancels
-    # in calvec.
+    # Correlated flux-calibration uncertainty. The aperture correction cancels in
+    # calvec.
     calvec = None
     if fluxcal_uncertainty > 0.:
-        minwave, maxwave = FLUXCAL_WAVE
-        tilt = 2. * np.log(specwave / np.sqrt(minwave * maxwave)) / np.log(maxwave / minwave)
-        calerr = fluxcal_uncertainty * tilt * CTools.continuum_to_spectroscopy(contmodel)
-        calerr[specivar_nolinemask == 0.] = 0.
+        calerr = CTools.fluxcal_error(contmodel, fluxcal_uncertainty)
         calvec = calerr * specistd
         if specflux_monte is not None:
             specflux_monte += rng.normal(size=nmonte)[:, np.newaxis] * calerr
@@ -2173,68 +2682,19 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     # Get the smooth continuum.
     t0 = time.time()
 
-    # Per-camera statistics of the smooth continuum; all zero for a camera
-    # without one.
-    ncam = len(data['camerapix'])
-    smoothstats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'rms': np.zeros(ncam),
-                   'knots': [np.array([])] * ncam, 'coeff': [np.array([])] * ncam}
-
     if np.all(coeff == 0.) or no_smooth_continuum:
-        smoothcontinuum = np.zeros_like(specwave)
-        smoothcontinuum_monte = None
+        smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.no_smooth_continuum()
     else:
-        gaps = ((specflux == 0.) & (specivar == 0.))
+        smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.residual_continuum(
+            desimodel_nolines, median_apercorr, specflux_monte=specflux_monte,
+            continuummodel_monte=continuummodel_monte,
+            smooth_knot_spacing=smooth_knot_spacing, debug_plots=debug_plots)
 
-        # Need to be careful we don't pass a large negative residual where
-        # there are gaps in the data.
-        residuals = specflux * median_apercorr - desimodel_nolines
-        residuals[gaps] = 0.
-
-        # Also fit the smooth continuum of each realization so that its
-        # uncertainty is propagated into the emission-line fitting.
-        if specflux_monte is not None:
-            residuals_monte = specflux_monte * median_apercorr - continuummodel_monte
-            residuals_monte[:, gaps] = 0.
-        else:
-            residuals_monte = None
-
-        out = CTools.smooth_continuum(
-            specwave, residuals, specivar / median_apercorr**2,
-            slinemask, uniqueid=data['uniqueid'],
-            camerapix=data['camerapix'], smooth_knot_spacing=smooth_knot_spacing,
-            flux_monte=residuals_monte, debug_plots=debug_plots, return_stats=True)
-
-        if residuals_monte is not None:
-            smoothcontinuum, smoothcontinuum_monte, stats = out
-            # mirror the nominal fit: no smooth continuum without a stellar
-            # continuum
+        # mirror the nominal fit: no smooth continuum without a stellar continuum
+        if smoothcontinuum_monte is not None:
             for imonte in range(nmonte):
                 if not np.any(coeff_monte[imonte] != 0.):
                     smoothcontinuum_monte[imonte, :] = 0.
-        else:
-            smoothcontinuum, stats = out
-            smoothcontinuum_monte = None
-        smoothstats['dchi2'][:] = stats['dchi2']
-        smoothstats['ndof'][:] = stats['ndof']
-        smoothstats['knots'] = stats['knots']
-        smoothstats['coeff'] = stats['coeff']
-
-        # RMS of the smooth continuum relative to the median stellar
-        # continuum, over all the pixels with data (including the pixels in
-        # the emission-line mask). Only measured if this camera has a smooth
-        # continuum and a positive stellar continuum.
-        for icam, (ss, ee) in enumerate(data['camerapix']):
-            if smoothstats['ndof'][icam] == 0:
-                continue
-            I = specivar_nolinemask[ss:ee] > 0.
-            if np.count_nonzero(I) > 3:
-                norm = median(desimodel_nolines[ss:ee][I])
-                if np.isfinite(norm) and norm > 0.:
-                    with np.errstate(over='ignore', invalid='ignore'):
-                        rms = np.sqrt(np.mean(smoothcontinuum[ss:ee][I]**2)) / norm
-                    # a tiny stellar continuum must not overflow float32 [%]
-                    if 100. * rms < F32MAX:
-                        smoothstats['rms'][icam] = rms
 
     log.debug(fsftime('smooth_continuum', time.time()-t0))
 
@@ -2251,14 +2711,330 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         continuummodel_monte=continuummodel_monte, smoothcontinuum_monte=smoothcontinuum_monte)
 
 
+def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFAULT,
+                      rng=None, no_smooth_continuum=False, debug_plots=False,
+                      smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+                      fluxcal_uncertainty=FLUXCAL_UNCERTAINTY):
+    """Fit the continuum of a quasar to spectroscopy and broadband photometry.
+
+    The optical photometry is only used for the aperture correction, because
+    quasars vary and their emission lines, which are not modeled here, affect the
+    colors. The infrared photometry constrains the dust emission.
+
+    Parameters
+    ----------
+    redshift, objflam, objflamivar, CTools, nmonte, rng, no_smooth_continuum, debug_plots, smooth_knot_spacing, fluxcal_uncertainty
+        See :func:`continuum_fastspec`.
+
+    Returns
+    -------
+    :class:`ContinuumFit`
+        Fitted parameters, model spectra, and uncertainties. The coefficients are
+        the ones of :class:`fastspecfit.components.QuasarContinuum`.
+
+    """
+    data = CTools.data
+    zp1 = 1. + redshift
+
+    specwave = np.hstack(data['wave'])
+    specflux = np.hstack(data['flux'])
+    specivar_nolinemask = np.hstack(data['ivar'])
+    if np.any(specivar_nolinemask < 0.):
+        errmsg = 'Some inverse variances are negative!'
+        log.critical(errmsg)
+        raise ValueError(errmsg)
+    # Do not fit the Lyman-alpha forest, where the model is the power law multiplied
+    # by the mean transmission of the intergalactic medium.
+    forest = specwave <= 1216. * zp1
+    specivar = specivar_nolinemask * np.logical_not(np.hstack(data['linemask']) | forest)
+    specistd = np.sqrt(specivar)
+
+    log.info('Median spectral ' + ' '.join(
+        [f'S/N_{cam}={snr:.2f}' for cam, snr in zip(data['cameras'], data['snr'])]))
+
+    specflux_monte, objflam_monte = CTools.realizations(
+        specflux, specivar_nolinemask, objflam, objflamivar, nmonte, rng)
+
+    # The slope of the attenuation curve is always fixed.
+    component = build_quasar_component(CTools.templates, redshift, CTools.igm, CTools.dust_slope)
+    ncoeff, names = component.ncoeff, component.names
+
+    npix, nwave = len(specwave), len(component.wave)
+    phot_fitted = (objflamivar > 0.) & (CTools.phot_pre[1] > component.MIN_PHOTWAVE)
+
+    if np.count_nonzero(specivar) < QuasarSolver.MINPIX:
+        log.warning(f'Too few pixels to fit the continuum [{_uid(data)}].')
+        smoothcontinuum, _, smoothstats = CTools.no_smooth_continuum()
+        apercorr, apercorrs = CTools.aperture_correction(np.zeros(nwave))
+        return ContinuumFit(
+            coeff=np.zeros(ncoeff), tauv=0., vdisp=0., dn4000_model=0.,
+            sedmodel=np.zeros(nwave), sedmodel_nolines=np.zeros(nwave),
+            apercorr=apercorr, apercorrs=apercorrs, continuummodel=np.zeros(npix),
+            smoothcontinuum=smoothcontinuum, smoothstats=smoothstats,
+            specflux_monte=specflux_monte, phot_fitted=phot_fitted,
+            continuummodel_monte=None if specflux_monte is None else np.zeros((nmonte, npix)))
+
+    # Fit the spectrum to reject absorption lines, get the width of the iron lines,
+    # and estimate the aperture correction.
+    t0 = time.time()
+    tauv_bounds = CTools.tauv_bounds
+    specsolver, specfit, absorbed = fit_quasar_spectrum(
+        CTools, component, specflux, specistd, tauv_bounds=tauv_bounds)
+    fe_sigma, contmodel = specfit[2], specfit[4]
+    specistd = specsolver.specistd
+
+    log.info(f'Rejected {np.count_nonzero(absorbed):,d} pixels with absorption [{_uid(data)}].')
+    log.debug(fsftime('fit_quasar_spectrum', time.time()-t0))
+
+    fe_sigma_ivar = 0.
+    if not specsolver.fixed_fe_sigma and specflux_monte is not None:
+        fe_sigma_ivar = monte_ivar([specsolver.solve(specflux=flux)[2] for flux in specflux_monte],
+                                   min_sigma=MIN_SIGMA['quasar']['FE_SIGMA'], use_std=True)
+
+    median_apercorr, apercorrs = CTools.aperture_correction(contmodel)
+
+    calvec = None
+    if fluxcal_uncertainty > 0.:
+        calerr = CTools.fluxcal_error(contmodel, fluxcal_uncertainty)
+        calvec = calerr * specistd
+        if specflux_monte is not None:
+            specflux_monte += rng.normal(size=nmonte)[:, np.newaxis] * calerr
+
+    # Scale the typical dust emission to the infrared flux which is not from the
+    # other components (or at least some of it), to set the width of the prior.
+    objflamistd = np.sqrt(objflamivar) * phot_fitted
+    typical = np.zeros(ncoeff)
+    typical[names.index('HOT')] = 1.
+    typical[names.index('WARM')] = component.WARM_HOT_RATIO
+    dustphot = CTools.continuum_to_photometry(typical[-3:] @ component.fixed()) * objflamistd
+    hotdust = 0.
+    if np.any(dustphot > 0.):
+        def scale(flam):
+            return dustphot.dot(flam * objflamistd) / dustphot.dot(dustphot)
+        total = scale(objflam)
+        excess = total - median_apercorr * scale(CTools.continuum_to_photometry(contmodel))
+        hotdust = max(excess, 0.1 * total, 0.)
+
+    # Now fit the spectrum and infrared photometry with the width of the iron lines
+    # fixed.
+    t0 = time.time()
+    solver = QuasarSolver(CTools, component, specistd / median_apercorr, objflamistd=objflamistd,
+                          calvec=calvec, hotdust=hotdust, tauv_bounds=tauv_bounds,
+                          fe_sigma_bounds=(fe_sigma, fe_sigma))
+
+    def do_fit(objflam, specflux, prior=0.):
+        slope, tauv, _, coeff, sedmodel, resid = solver.solve(
+            objflam=objflam, specflux=specflux * median_apercorr, prior=prior)
+        powerlaw = coeff[0] * component.powerlaw(slope, tauv)[0]
+        return slope, tauv, coeff, sedmodel, powerlaw, CTools.continuum_to_spectroscopy(sedmodel), resid
+
+    slope, tauv, coeff, sedmodel, powerlaw, desimodel, resid = do_fit(objflam, specflux)
+
+    fitstats = {}
+    if np.any(coeff > 0.):
+        nfree = (np.count_nonzero(solver.keep) + 1 + int(not solver.fixed_tauv) +
+                 int(not specsolver.fixed_fe_sigma))
+        fitstats = CTools.stellar_continuum_chi2(
+            resid, ncoeff=nfree, vdisp_fitted=False, split=npix, tauv_fitted=False,
+            ndof_spec=np.count_nonzero(specistd), ndof_phot=np.count_nonzero(phot_fitted))
+
+    # A flux of zero can be a measurement, but not without any data.
+    fitted = dict(zip(names, solver.keep))
+    columns = {'PL_SLOPE': slope, 'TAUV': tauv, 'FE_SIGMA': fe_sigma, 'FE_SIGMA_IVAR': fe_sigma_ivar,
+               'DUST_SLOPE': component.dust_slope, 'NPIX_ABSORBED': np.count_nonzero(absorbed)}
+    columns.update({component.COLUMNS[name]: val for name, val in zip(names, coeff)})
+
+    if specflux_monte is not None:
+        prior_monte = rng.normal(size=nmonte)
+        (slope_monte, tauv_monte, coeff_monte, sedmodel_monte, powerlaw_monte, desimodel_monte, _) = \
+            tuple(zip(*[do_fit(*args) for args in zip(objflam_monte, specflux_monte, prior_monte)]))
+        continuummodel_monte = np.vstack(desimodel_monte)
+
+        min_sigma = MIN_SIGMA['quasar']
+        columns['PL_SLOPE_IVAR'] = monte_ivar(slope_monte, min_sigma=min_sigma['PL_SLOPE'], use_std=True)
+        if not solver.fixed_tauv:
+            columns['TAUV_IVAR'] = monte_ivar(tauv_monte, min_sigma=min_sigma['TAUV'], use_std=True)
+        dustscale = component.PL_WAVE * zp1
+        relflux = {'PL': 1., 'BALMER': 1., 'FE': 400. * zp1, 'HOT': dustscale, 'WARM': dustscale}
+        for name, val_monte in zip(names, np.array(coeff_monte).T):
+            col = component.COLUMNS[name]
+            if fitted[name]:
+                columns[f'{col}_IVAR'] = monte_ivar(
+                    val_monte, min_sigma=min_sigma[col] * coeff[0] * relflux[name], use_std=True)
+    else:
+        coeff_monte, tauv_monte, sedmodel_monte = None, None, None
+        powerlaw_monte, continuummodel_monte = None, None
+
+    log.info(f'Power-law slope={slope:.2f}, tau(V)={tauv:.2f}, iron sigma={fe_sigma:.0f} km/s, ' +
+             ', '.join(f'{component.COLUMNS[name]}={val:.4g}' for name, val in zip(names, coeff)))
+    log.debug(fsftime('fit_fastqso', time.time()-t0))
+
+    t0 = time.time()
+    if not np.any(coeff > 0.) or no_smooth_continuum:
+        smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.no_smooth_continuum()
+    else:
+        smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.residual_continuum(
+            desimodel, median_apercorr, specflux_monte=specflux_monte,
+            continuummodel_monte=continuummodel_monte, absorbed=absorbed | forest,
+            smooth_knot_spacing=smooth_knot_spacing, debug_plots=debug_plots)
+    log.debug(fsftime('smooth_continuum', time.time()-t0))
+
+    return ContinuumFit(
+        coeff=coeff, tauv=tauv, vdisp=0., dn4000_model=0.,
+        sedmodel=sedmodel, sedmodel_nolines=sedmodel, fitstats=fitstats,
+        coeff_monte=coeff_monte, tauv_monte=tauv_monte, sedmodel_monte=sedmodel_monte,
+        sedmodel_nolines_monte=sedmodel_monte, apercorr=median_apercorr, apercorrs=apercorrs,
+        continuummodel=desimodel, smoothcontinuum=smoothcontinuum, smoothstats=smoothstats,
+        specflux_monte=specflux_monte, continuummodel_monte=continuummodel_monte,
+        smoothcontinuum_monte=smoothcontinuum_monte, lumsmodel=powerlaw,
+        lumsmodel_monte=powerlaw_monte, columns=columns, phot_fitted=phot_fitted)
+
+
+def _write_stellar_fit(specphot, fit, CTools):
+    """Write the coefficients, velocity dispersion, and Dn(4000)."""
+    templates = CTools.templates
+    vdisp = fit.vdisp
+
+    specphot['COEFF'][CTools.agekeep] = fit.coeff
+    vdisp_intrinsic = np.sqrt(vdisp**2 + templates.SIGMA_C3K**2)
+    specphot['VDISP'] = vdisp_intrinsic
+    # Always write the best-fitting value; an inverse variance of zero means that
+    # it was not measured.
+    specphot['DN4000_MODEL'] = fit.dn4000_model
+    if fit.dn4000_model != 0. and fit.dn4000_model_ivar < F32MAX:
+        specphot['DN4000_MODEL_IVAR'] = fit.dn4000_model_ivar
+
+    # not in the output of the photometry-only modes
+    if fit.continuummodel is not None:
+        specphot['DN4000_OBS'] = fit.dn4000
+        specphot['DN4000_IVAR'] = fit.dn4000_ivar
+        # Avoid a divide-by-zero (e.g. a fixed vdisp=0 kernel; see issue
+        # #266) when there is no uncertainty to propagate in the first place.
+        if fit.vdisp_ivar > 0.:
+            specphot['VDISP_IVAR'] = fit.vdisp_ivar * (vdisp_intrinsic / vdisp)**2
+        else:
+            specphot['VDISP_IVAR'] = 0.
+
+
+def _write_stellar_properties(specphot, fit, CTools, debug_plots=False):
+    """Write the physical properties of the stellar populations."""
+    data, templates = CTools.data, CTools.templates
+    coeff, tauv, vdisp = fit.coeff, fit.tauv, fit.vdisp
+    nmonte = 0 if fit.coeff_monte is None else len(fit.coeff_monte)
+
+    # get the SPS properties
+    def _get_sps_properties(coeff):
+        tinfo = templates.info[CTools.agekeep]
+        mstars = tinfo['mstar'] # [current mass in stars, Msun]
+        agelum = templates.agelum[CTools.agekeep] # [flux density near 5500 A]
+        masstot = coeff.dot(mstars)
+        coefftot = np.sum(coeff)
+        if masstot > 0. and coefftot > 0.:
+            logmstar = np.log10(CTools.massnorm * masstot)
+            zzsun = np.log10(coeff.dot(mstars * 10.**tinfo['zzsun']) / masstot) # mass-weighted
+            age = coeff.dot(agelum * tinfo['age']) / coeff.dot(agelum) / 1e9 # light-weighted at 5500 A [Gyr]
+            #age = coeff.dot(mstars * tinfo['age']) / masstot / 1e9  # mass-weighted [Gyr]
+            if 'dt' in tinfo.colnames:
+                sfr_dt = 100e6  # [yr]
+                t_near = tinfo['age'] - tinfo['dt'] / 2.
+                frac = np.clip((np.minimum(tinfo['age'] + tinfo['dt'] / 2., sfr_dt) - t_near) / tinfo['dt'], 0., 1.)
+                sfr = CTools.massnorm * coeff.dot(frac) / sfr_dt     # [Msun/yr], averaged over 100 Myr
+            else:
+                # old templates (<v2.1.0) lack dt; fall back to sp.sfr-based estimate (~30 Myr)
+                sfr = CTools.massnorm * coeff.dot(tinfo['sfr'])      # [Msun/yr]
+        else:
+            logmstar, zzsun, age, sfr = 0., 0., 0., 0.
+        return age, zzsun, logmstar, sfr
+
+    age, zzsun, logmstar, sfr = _get_sps_properties(coeff)
+    specphot['TAUV'] = tauv
+    if fit.tauv_ivar < F32MAX:
+        specphot['TAUV_IVAR'] = fit.tauv_ivar
+    specphot['DUST_SLOPE'] = fit.dust_slope
+    if fit.dust_slope_ivar < F32MAX:
+        specphot['DUST_SLOPE_IVAR'] = fit.dust_slope_ivar
+    specphot['AGE'] = age
+    specphot['ZZSUN'] = zzsun
+    specphot['LOGMSTAR'] = logmstar
+    specphot['SFR'] = sfr
+
+    if fit.coeff_monte is not None:
+        res = [_get_sps_properties(c) for c in fit.coeff_monte]
+        age_monte, zzsun_monte, logmstar_monte, sfr_monte = tuple(zip(*res))
+
+        min_sigma = MIN_SIGMA['stellar']
+        for col, val_monte, min_sigma1 in (
+                ('AGE', age_monte, min_sigma['AGE']),
+                ('ZZSUN', zzsun_monte, 0.),
+                ('LOGMSTAR', logmstar_monte, 0.),
+                ('SFR', sfr_monte, min_sigma['SFR'] * 10.**logmstar)):
+            # Like tauv, the age and SFR can pile up near a lower limit.
+            val_ivar = monte_ivar(val_monte, min_sigma=min_sigma1,
+                                  use_std=col in ('AGE', 'SFR'))
+            if val_ivar < F32MAX:
+                specphot[f'{col}_IVAR'] = val_ivar
+
+        # optional debugging plot
+        if debug_plots:
+            from fastspecfit.qa import _corner_plot
+
+            zzsun_sigma = percentile_sigma(zzsun_monte)
+            tauv_sigma = np.nanstd(fit.tauv_monte)
+            sfr_sigma = np.nanstd(sfr_monte)
+            logmstar_sigma = percentile_sigma(logmstar_monte)
+            age_sigma = np.nanstd(age_monte)
+
+            truths = [zzsun, tauv, sfr, logmstar, age]
+            sigmas = [zzsun_sigma, tauv_sigma, sfr_sigma, logmstar_sigma, age_sigma]
+            sig = [max(5.*zzsun_sigma, 0.1), max(5.*tauv_sigma, 0.005), max(5.*sfr_sigma, 3),
+                   max(5.*logmstar_sigma, 0.1), max(5.*age_sigma, 0.005)]
+            _corner_plot(
+                plotdata=np.vstack((zzsun_monte, fit.tauv_monte, sfr_monte,
+                                    logmstar_monte, age_monte)).T,
+                bins=max(nmonte // 3, 10),
+                ranges=[(v-s, v+s) for v, s in zip(truths, sig)],
+                labels=[r'$Z/Z_{\odot}$', r'$\tau_{V}$',
+                        r'SFR ($M_{\odot}/\mathrm{yr}$)',
+                        '\n'+r'$\log_{10}(M/M_{\odot})$', 'Age (Gyr)'],
+                titles=[r'$Z/Z_{\odot}$='+f'{zzsun:.1f}'+r'$\pm$'+f'{zzsun_sigma:.1f}',
+                        r'$\tau_{V}$='+f'{tauv:.2f}'+r'$\pm$'+f'{tauv_sigma:.2f}',
+                        r'SFR='+f'{sfr:.1f}'+r'$\pm$'+f'{sfr_sigma:.1f}'+r' $M_{\odot}/\mathrm{yr}$',
+                        r'$\log_{10}(M/M_{\odot})$='+f'{logmstar:.2f}'+r'$\pm$'+f'{logmstar_sigma:.2f}',
+                        f'Age={age:.2f}'+r'$\pm$'+f'{age_sigma:.2f} Gyr'],
+                truths=truths, sigmas=sigmas,
+                suptitle=f'SPS Properties: {data["uniqueid"]}',
+                pngfile=f'qa-sps-properties-{data["uniqueid"]}.png',
+                subplots_adjust=dict(left=0.1, right=0.92, bottom=0.1,
+                                     top=0.95, wspace=0.14, hspace=0.14),
+            )
+
+
+    msg = []
+    for label, units, val, col in zip(['vdisp', 'log(M/Msun)', 'tau(V)', 'Age', 'SFR', 'Z/Zsun'],
+                                      [' km/s', '', '', ' Gyr', ' Msun/yr', ''],
+                                      [vdisp, logmstar, tauv, age, sfr, zzsun],
+                                      ['VDISP', 'LOGMSTAR', 'TAUV', 'AGE', 'SFR', 'ZZSUN']):
+        ivarcol = f'{col}_IVAR'
+        if ivarcol in specphot.value.dtype.names:
+            val_ivar = specphot[ivarcol]
+            var_msg = f'+/-{1./np.sqrt(val_ivar):.2f}' if val_ivar > 0. else ''
+        else:
+            var_msg = ''
+        msg.append(f'{label}={val:.2f}{var_msg}{units}')
+    if not CTools.fixed_dust_slope:
+        sigma = f'+/-{1./np.sqrt(fit.dust_slope_ivar):.2f}' if fit.dust_slope_ivar > 0. else ''
+        msg.append(f'dust slope={fit.dust_slope:.2f}{sigma}')
+    log.info(' '.join(msg))
+
+
 def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                       nmonte=NMONTE_DEFAULT, seed=1, constrain_age=False,
                       no_smooth_continuum=False, fitstack=False,
                       fastphot=False, debug_plots=False, vdisp_nbin=6,
                       tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                       fluxcal_uncertainty=FLUXCAL_UNCERTAINTY,
-                      dust_slope_bounds=(DUST_SLOPE, DUST_SLOPE)):
-    """Fit the non-negative stellar continuum of a single spectrum.
+                      dust_slope_bounds=(DUST_SLOPE, DUST_SLOPE), components=('stellar',)):
+    """Fit the continuum of a single object.
 
     Parameters
     ----------
@@ -2282,6 +3058,9 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         Lower and upper bounds on the slope of the dust attenuation curve; equal
         bounds fix it. Defaults to fixed at
         :data:`~fastspecfit.templates.DUST_SLOPE`.
+    components : tuple of str, optional
+        Continuum components to fit; see :class:`fastspecfit.modes.FitMode`.
+        Defaults to ``('stellar',)``.
 
     Returns
     -------
@@ -2342,6 +3121,12 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         fit = continuum_fastphot(redshift, objflam, objflamivar, CTools,
                                  uniqueid=data['uniqueid'], debug_plots=debug_plots,
                                  nmonte=nmonte, rng=rng)
+    elif 'quasar' in components:
+        fit = continuum_fastqso(redshift, objflam, objflamivar, CTools,
+                                nmonte=nmonte, rng=rng, debug_plots=debug_plots,
+                                no_smooth_continuum=no_smooth_continuum,
+                                smooth_knot_spacing=smooth_knot_spacing,
+                                fluxcal_uncertainty=fluxcal_uncertainty)
     else:
         fit = continuum_fastspec(redshift, objflam, objflamivar, CTools,
                                  nmonte=nmonte, rng=rng, uniqueid=data['uniqueid'],
@@ -2349,6 +3134,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                                  smooth_knot_spacing=smooth_knot_spacing,
                                  fluxcal_uncertainty=fluxcal_uncertainty)
 
+    if not fastphot:
         data['apercorr'] = fit.apercorr # needed for the line-fitting
 
         # populate the output table
@@ -2371,25 +3157,20 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             msg.append(f'{cam}=({dchi2:.1f}, {ndof}, {100.*rms:.3f}%)')
         log.info(' '.join(msg))
 
-    coeff, tauv, vdisp = fit.coeff, fit.tauv, fit.vdisp
-
-    #result['Z'] = redshift
     specphot['SEED'] = seed
-    specphot['COEFF'][CTools.agekeep] = coeff
+    if 'stellar' in components:
+        _write_stellar_fit(specphot, fit, CTools)
+    for col, val in fit.columns.items():
+        if not col.endswith('_IVAR') or val < F32MAX:
+            specphot[col] = val
     # zero if there is no fit; photometry-only modes do not have *CHI2_CONT
     for col, val in fit.fitstats.items():
         if col in specphot.value.dtype.names:
             specphot[col] = val
     # Record which bands were fit; the number of bits set equals NDATA_PHOT.
     if fit.fitstats:
-        specphot['PHOT_FITBITS'] = np.sum(1 << np.where(objflamivar > 0.)[0])
-    vdisp_intrinsic = np.sqrt(vdisp**2 + templates.SIGMA_C3K**2)
-    specphot['VDISP'] = vdisp_intrinsic
-    # Always write the best-fitting value; an inverse variance of zero means that
-    # it was not measured.
-    specphot['DN4000_MODEL'] = fit.dn4000_model
-    if fit.dn4000_model != 0. and fit.dn4000_model_ivar < F32MAX:
-        specphot['DN4000_MODEL_IVAR'] = fit.dn4000_model_ivar
+        phot_fitted = objflamivar > 0. if fit.phot_fitted is None else fit.phot_fitted
+        specphot['PHOT_FITBITS'] = np.sum(1 << np.where(phot_fitted)[0])
 
     if not fastphot:
         # add the initial line-masking parameters to the output table
@@ -2403,23 +3184,15 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         fastfit['APERCORR'] = fit.apercorr
         for iband, band in enumerate(phot.synth_bands):
             fastfit[f'APERCORR_{band.upper()}'] = fit.apercorrs[iband]
-        specphot['DN4000_OBS'] = fit.dn4000
-        specphot['DN4000_IVAR'] = fit.dn4000_ivar
-        # Avoid a divide-by-zero (e.g. a fixed vdisp=0 kernel; see issue
-        # #266) when there is no uncertainty to propagate in the first place.
-        if fit.vdisp_ivar > 0.:
-            specphot['VDISP_IVAR'] = fit.vdisp_ivar * (vdisp_intrinsic / vdisp)**2
-        else:
-            specphot['VDISP_IVAR'] = 0.
 
     # no observed bandpass (zero is a valid index), e.g., if there is no fit
     for band, shift in zip(phot.absmag_bands, phot.band_shift):
         specphot[f'KCORR{int(10*shift):02d}_OBSBAND_{band.upper()}'] = -1
 
     # Compute K-corrections, rest-frame quantities, and physical properties.
-    if not np.all(coeff == 0.):
+    if not np.all(fit.coeff == 0.):
 
-        def do_kcorr(sedmodel, sedmodel_nolines, debug_plots=False):
+        def do_kcorr(sedmodel, sedmodel_nolines, lumsmodel=None, debug_plots=False):
             synth_absmag, synth_maggies_rest = phot.synth_absmag(
                 redshift, data['dmodulus'], CTools.ztemplatewave,
                 sedmodel)
@@ -2434,12 +3207,14 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             lums, cfluxes = CTools.continuum_fluxes(
                 sedmodel_nolines, uniqueid=data['uniqueid'],
                 debug_plots=debug_plots)
+            if lumsmodel is not None:
+                lums, _ = CTools.continuum_fluxes(lumsmodel, uniqueid=data['uniqueid'])
 
             return (synth_absmag, synth_maggies_rest, kcorr, absmag,
                     ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes)
 
         (synth_absmag, synth_maggies_rest, kcorr, absmag, ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes) = \
-            do_kcorr(fit.sedmodel, fit.sedmodel_nolines, debug_plots=debug_plots)
+            do_kcorr(fit.sedmodel, fit.sedmodel_nolines, fit.lumsmodel, debug_plots=debug_plots)
 
         for iband, (band, shift) in enumerate(zip(phot.absmag_bands, phot.band_shift)):
             band = band.upper()
@@ -2463,7 +3238,9 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
 
         # Get the inverse variances via Monte Carlo.
         if fit.sedmodel_monte is not None:
-            res = [do_kcorr(sm, snm, False) for sm, snm in zip(fit.sedmodel_monte, fit.sedmodel_nolines_monte)]
+            lumsmodel_monte = [None] * nmonte if fit.lumsmodel_monte is None else fit.lumsmodel_monte
+            res = [do_kcorr(*models) for models in
+                   zip(fit.sedmodel_monte, fit.sedmodel_nolines_monte, lumsmodel_monte)]
             (synth_absmag_monte, _, _, _, _, _, _, lums_monte, cfluxes_monte) = tuple(zip(*res))
 
             for band, shift, ivar in zip(phot.absmag_bands, phot.band_shift, monte_ivar(synth_absmag_monte)):
@@ -2480,109 +3257,8 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
                 if 0. < ivar < F32MAX:
                     specphot[f'{cfluxkey}_IVAR'] = ivar
 
-        # get the SPS properties
-        def _get_sps_properties(coeff):
-            tinfo = templates.info[CTools.agekeep]
-            mstars = tinfo['mstar'] # [current mass in stars, Msun]
-            agelum = templates.agelum[CTools.agekeep] # [flux density near 5500 A]
-            masstot = coeff.dot(mstars)
-            coefftot = np.sum(coeff)
-            if masstot > 0. and coefftot > 0.:
-                logmstar = np.log10(CTools.massnorm * masstot)
-                zzsun = np.log10(coeff.dot(mstars * 10.**tinfo['zzsun']) / masstot) # mass-weighted
-                age = coeff.dot(agelum * tinfo['age']) / coeff.dot(agelum) / 1e9 # light-weighted at 5500 A [Gyr]
-                #age = coeff.dot(mstars * tinfo['age']) / masstot / 1e9  # mass-weighted [Gyr]
-                if 'dt' in tinfo.colnames:
-                    sfr_dt = 100e6  # [yr]
-                    t_near = tinfo['age'] - tinfo['dt'] / 2.
-                    frac = np.clip((np.minimum(tinfo['age'] + tinfo['dt'] / 2., sfr_dt) - t_near) / tinfo['dt'], 0., 1.)
-                    sfr = CTools.massnorm * coeff.dot(frac) / sfr_dt     # [Msun/yr], averaged over 100 Myr
-                else:
-                    # old templates (<v2.1.0) lack dt; fall back to sp.sfr-based estimate (~30 Myr)
-                    sfr = CTools.massnorm * coeff.dot(tinfo['sfr'])      # [Msun/yr]
-            else:
-                logmstar, zzsun, age, sfr = 0., 0., 0., 0.
-            return age, zzsun, logmstar, sfr
-
-        age, zzsun, logmstar, sfr = _get_sps_properties(coeff)
-        specphot['TAUV'] = tauv
-        if fit.tauv_ivar < F32MAX:
-            specphot['TAUV_IVAR'] = fit.tauv_ivar
-        specphot['DUST_SLOPE'] = fit.dust_slope
-        if fit.dust_slope_ivar < F32MAX:
-            specphot['DUST_SLOPE_IVAR'] = fit.dust_slope_ivar
-        specphot['AGE'] = age
-        specphot['ZZSUN'] = zzsun
-        specphot['LOGMSTAR'] = logmstar
-        specphot['SFR'] = sfr
-
-        if fit.coeff_monte is not None:
-            res = [_get_sps_properties(c) for c in fit.coeff_monte]
-            age_monte, zzsun_monte, logmstar_monte, sfr_monte = tuple(zip(*res))
-
-            min_sigma = MIN_SIGMA['stellar']
-            for col, val_monte, min_sigma1 in (
-                    ('AGE', age_monte, min_sigma['AGE']),
-                    ('ZZSUN', zzsun_monte, 0.),
-                    ('LOGMSTAR', logmstar_monte, 0.),
-                    ('SFR', sfr_monte, min_sigma['SFR'] * 10.**logmstar)):
-                # Like tauv, the age and SFR can pile up near a lower limit.
-                val_ivar = monte_ivar(val_monte, min_sigma=min_sigma1,
-                                      use_std=col in ('AGE', 'SFR'))
-                if val_ivar < F32MAX:
-                    specphot[f'{col}_IVAR'] = val_ivar
-
-            # optional debugging plot
-            if debug_plots:
-                from fastspecfit.qa import _corner_plot
-
-                zzsun_sigma = percentile_sigma(zzsun_monte)
-                tauv_sigma = np.nanstd(fit.tauv_monte)
-                sfr_sigma = np.nanstd(sfr_monte)
-                logmstar_sigma = percentile_sigma(logmstar_monte)
-                age_sigma = np.nanstd(age_monte)
-
-                truths = [zzsun, tauv, sfr, logmstar, age]
-                sigmas = [zzsun_sigma, tauv_sigma, sfr_sigma, logmstar_sigma, age_sigma]
-                sig = [max(5.*zzsun_sigma, 0.1), max(5.*tauv_sigma, 0.005), max(5.*sfr_sigma, 3),
-                       max(5.*logmstar_sigma, 0.1), max(5.*age_sigma, 0.005)]
-                _corner_plot(
-                    plotdata=np.vstack((zzsun_monte, fit.tauv_monte, sfr_monte,
-                                        logmstar_monte, age_monte)).T,
-                    bins=max(nmonte // 3, 10),
-                    ranges=[(v-s, v+s) for v, s in zip(truths, sig)],
-                    labels=[r'$Z/Z_{\odot}$', r'$\tau_{V}$',
-                            r'SFR ($M_{\odot}/\mathrm{yr}$)',
-                            '\n'+r'$\log_{10}(M/M_{\odot})$', 'Age (Gyr)'],
-                    titles=[r'$Z/Z_{\odot}$='+f'{zzsun:.1f}'+r'$\pm$'+f'{zzsun_sigma:.1f}',
-                            r'$\tau_{V}$='+f'{tauv:.2f}'+r'$\pm$'+f'{tauv_sigma:.2f}',
-                            r'SFR='+f'{sfr:.1f}'+r'$\pm$'+f'{sfr_sigma:.1f}'+r' $M_{\odot}/\mathrm{yr}$',
-                            r'$\log_{10}(M/M_{\odot})$='+f'{logmstar:.2f}'+r'$\pm$'+f'{logmstar_sigma:.2f}',
-                            f'Age={age:.2f}'+r'$\pm$'+f'{age_sigma:.2f} Gyr'],
-                    truths=truths, sigmas=sigmas,
-                    suptitle=f'SPS Properties: {data["uniqueid"]}',
-                    pngfile=f'qa-sps-properties-{data["uniqueid"]}.png',
-                    subplots_adjust=dict(left=0.1, right=0.92, bottom=0.1,
-                                         top=0.95, wspace=0.14, hspace=0.14),
-                )
-
-
-        msg = []
-        for label, units, val, col in zip(['vdisp', 'log(M/Msun)', 'tau(V)', 'Age', 'SFR', 'Z/Zsun'],
-                                          [' km/s', '', '', ' Gyr', ' Msun/yr', ''],
-                                          [vdisp, logmstar, tauv, age, sfr, zzsun],
-                                          ['VDISP', 'LOGMSTAR', 'TAUV', 'AGE', 'SFR', 'ZZSUN']):
-            ivarcol = f'{col}_IVAR'
-            if ivarcol in specphot.value.dtype.names:
-                val_ivar = specphot[ivarcol]
-                var_msg = f'+/-{1./np.sqrt(val_ivar):.2f}' if val_ivar > 0. else ''
-            else:
-                var_msg = ''
-            msg.append(f'{label}={val:.2f}{var_msg}{units}')
-        if not CTools.fixed_dust_slope:
-            sigma = f'+/-{1./np.sqrt(fit.dust_slope_ivar):.2f}' if fit.dust_slope_ivar > 0. else ''
-            msg.append(f'dust slope={fit.dust_slope:.2f}{sigma}')
-        log.info(' '.join(msg))
+        if 'stellar' in components:
+            _write_stellar_properties(specphot, fit, CTools, debug_plots=debug_plots)
 
     log.debug(fsftime('continuum_specfit', time.time()-tall))
 

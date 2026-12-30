@@ -349,13 +349,17 @@ class VarProSolver(object):
         return x, coeff, chi2
 
 
-    def solve(self, data):
+    def solve(self, data, starts=None):
         """Fit one set of data.
 
         Parameters
         ----------
         data : :class:`numpy.ndarray`, shape (ndata,)
             Data in units of their uncertainties.
+        starts : list of tuple of float or None, optional
+            Values of the nonlinear parameters from which to start. Defaults to
+            the lowest local minima of a grid, which can miss the best one if one
+            parameter is so well constrained that the grid is too coarse for it.
 
         Returns
         -------
@@ -370,18 +374,21 @@ class VarProSolver(object):
         proj = self.basis @ data
         offset = max(data @ data - proj @ proj, 0.) # what no model can fit
 
-        # Start from the lowest local minima of the grid.
-        chi2 = _grid_chi2(self.gram, self.grid @ proj).reshape(self.prior_chi2.shape) + self.prior_chi2
-        lowest = np.ones(chi2.shape, bool)
-        for axis in range(chi2.ndim):
-            pad = np.pad(np.moveaxis(chi2, axis, 0), [(1, 1)] + [(0, 0)] * (chi2.ndim - 1),
-                         constant_values=np.inf)
-            lowest &= np.moveaxis((pad[1:-1] <= pad[:-2]) & (pad[1:-1] <= pad[2:]), 0, axis)
-        starts = np.argwhere(lowest)
-        starts = starts[np.argsort(chi2[lowest], kind='stable')][:self.MAXSTART]
+        if starts is None:
+            # Start from the lowest local minima of the grid.
+            chi2 = _grid_chi2(self.gram, self.grid @ proj).reshape(self.prior_chi2.shape) + self.prior_chi2
+            lowest = np.ones(chi2.shape, bool)
+            for axis in range(chi2.ndim):
+                pad = np.pad(np.moveaxis(chi2, axis, 0), [(1, 1)] + [(0, 0)] * (chi2.ndim - 1),
+                             constant_values=np.inf)
+                lowest &= np.moveaxis((pad[1:-1] <= pad[:-2]) & (pad[1:-1] <= pad[2:]), 0, axis)
+            starts = np.argwhere(lowest)
+            starts = starts[np.argsort(chi2[lowest], kind='stable')][:self.MAXSTART]
+            starts = [np.array([u[i] for u, i in zip(self.ugrid, start)]) for start in starts]
+        else:
+            starts = [np.array([p.scaled(value) for p, value in zip(self.params, start)]) for start in starts]
 
-        fits = [self._refine(np.array([u[i] for u, i in zip(self.ugrid, start)]), proj)
-                for start in starts]
+        fits = [self._refine(start, proj) for start in starts]
         x, coeff, chi2 = min(fits, key=lambda fit: fit[2])
         if self.shape != (1,) and len(self.shape) == 1 and np.any(coeff > 0.) \
                 and chi2 + offset < self.PERFECT_CHI2:

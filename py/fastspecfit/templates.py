@@ -96,10 +96,11 @@ class Templates(object):
     # rest-frame wavelength window [Angstrom] used to light-weight AGE
     AGE_LUMWAVE = (5450., 5550.)
 
-    AGN_PIXKMS = 75.  # [km/s]
-    AGN_PIXKMS_BOUNDS = (1075., 3090.)
+    # iron emission templates (used by build-templates)
+    FE_PIXKMS = 75.  # [km/s]
+    FE_PIXKMS_BOUNDS = (1075., 7500.)
 
-    DEFAULT_TEMPLATEVERSION = '4.0.0'
+    DEFAULT_TEMPLATEVERSION = '4.1.0'
     DEFAULT_IMF = 'chabrier'
 
     def __init__(self, template_file=None, template_version=None, imf=None,
@@ -221,32 +222,12 @@ class Templates(object):
                 raise IOError(errmsg)
             self.dustflux = T['DUSTFLUX'].read()[keeplo:keephi]
 
-        # AGNFLUX/AGNWAVE/FEFLUX/FEWAVE are only used by the
-        # still-in-development fastqso mode, and are absent from template
-        # files built with --no-agn.
-        if 'AGNFLUX' in T and 'FEFLUX' in T:
-            # construct the AGN wavelength vector
-            iragnflux = T['AGNFLUX'].read()
-            iragnwave = T['AGNWAVE'].read()
-            #iragnflux  /= trapz(iragnflux, x=iragnwave) # should already be 1.0
-
-            trim = np.searchsorted(iragnwave, 1e4, 'left') # hack...
-            iragnflux = iragnflux[trim:]
-            iragnwave = iragnwave[trim:]
-
-            feflux = T['FEFLUX'].read()
-            fewave = T['FEWAVE'].read()
-
-            febounds = np.searchsorted(templatewave, Templates.AGN_PIXKMS_BOUNDS, 'left')
-            irbounds = np.searchsorted(templatewave, iragnwave[0], 'left')
-
-            agnwave = np.hstack((templatewave[:febounds[0]], fewave,
-                                 templatewave[febounds[1]:irbounds],
-                                 iragnwave))
-            #self.agnwave = agnwave
-
-            #agnhdr = T['AGNFLUX'].read_header()
-            #self.agntau   = agnhdr['AGNTAU']
+        # Iron emission of quasars, for the fastqso mode; only in version 4.1.0 and later, unless built with --no-agn.
+        self.fe = {} # empty for the older templates
+        if 'FE' in T:
+            self.fewave = T['FEWAVE'].read()
+            names = np.char.strip(T['FEINFO'].read()['NAME'].astype(str))
+            self.fe = dict(zip(names.tolist(), T['FE'].read()))
 
         # Read the model emission-line fluxes; only present for
         # template_version>=1.1.1 and generally only useful to a power-user.

@@ -553,3 +553,33 @@ def test_whiten_fluxcal():
     resid = data - templates @ coeff
     cov = np.diag(sigma**2) + np.outer(calerr, calerr)
     assert np.isclose(np.sum((b - Psi @ coeff)**2), resid @ np.linalg.solve(cov, resid))
+
+
+@pytest.mark.parametrize('maxwave', [4900., 3600.])
+def test_quasar_solver(templates, maxwave):
+    """Recover the parameters of a simulated quasar. Do not fit the Balmer
+    continuum if the spectrum does not cover the Balmer edge."""
+    from types import SimpleNamespace
+    from fastspecfit.continuum import QuasarSolver, build_quasar_component
+    from fastspecfit.igm import Inoue14
+    from fastspecfit.templates import Templates
+
+    T = Templates(template_file=templates)
+    component = build_quasar_component(T, 1., Inoue14())
+    assert component.names == ['PL', 'FE', 'BALMER', 'HOT', 'WARM']
+    balmer = 0.3 * (maxwave > component.BALMER_EDGE)
+    truth = (-0.5, 0., 3000.)
+    coeff = np.array([1., 200., balmer, 0., 0.])
+
+    wave = np.arange(3600., 2. * maxwave, 0.8)
+    def to_spectrum(phi):
+        return np.array([np.interp(wave, 2. * T.wave, flux) for flux in phi])
+    CTools = SimpleNamespace(data={'wave': [wave]}, templates=T, continuum_to_spectroscopy_batch=to_spectrum)
+    specflux = to_spectrum([component.model(coeff, *truth)])[0]
+
+    solver = QuasarSolver(CTools, component, np.full(len(wave), 100.),
+                          fe_sigma_bounds=QuasarSolver.FE_SIGMA_BOUNDS)
+    *params, fitcoeff, _, resid = solver.solve(specflux=specflux)
+    assert np.allclose(params, truth, rtol=0.01, atol=0.01)
+    assert np.allclose(fitcoeff, coeff, rtol=0.02, atol=0.01)
+    assert np.max(np.abs(resid)) < 0.5
