@@ -66,9 +66,9 @@ class EmlineConstraints:
     ROLES = ('narrow', 'broad', 'broad_balmer')
 
     # Default criteria for adopting an optional kinematic group, and the broad
-    # Balmer lines (which must also improve chi2; see test_broad_model).
+    # Balmer lines (which must also be broader than the narrow lines).
     GROUP_TEST = {'nsigma': 4., 'min_snr': 0., 'min_core_snr': 0., 'min_sigma': 0.}
-    BROAD_TEST = {'min_snr': 2.5, 'min_sigma': 250.}
+    BROAD_TEST = {'nsigma': 4., 'min_snr': 2.5, 'min_sigma': 250.}
 
     def __init__(self, constraints_file=None, line_table=None, optional_lines=True):
         import yaml
@@ -2038,7 +2038,7 @@ def test_broad_model(EMFit,
                      linemodel_nobroad, emlineflux_model_nobroad,
                      linemodel_broad, emlineflux_model_broad,
                      emlinewave, emlineflux, emlineivar, redshift,
-                     minsnr_balmer_broad, minsigma_balmer_broad):
+                     minsnr_balmer_broad, minsigma_balmer_broad, nsigma=4.):
     """Test whether the broad Balmer-line model is preferred over the narrow-only model.
 
     Parameters
@@ -2065,6 +2065,9 @@ def test_broad_model(EMFit,
         Minimum S/N required for a broad Balmer detection.
     minsigma_balmer_broad : float
         Minimum velocity width [km/s] required for a broad Balmer component.
+    nsigma : float, optional
+        Minimum significance of the improvement in chi-squared; see
+        :func:`chi2_improves`.
 
     Returns
     -------
@@ -2151,11 +2154,16 @@ def test_broad_model(EMFit,
     delta_linendof_balmer = balmer_ndof_nobroad - balmer_ndof_broad
 
     # Choose broad-line model if:
-    # --delta-chi2 > delta-ndof
-    # --broad_sigma < narrow_sigma
-    # --broad_sigma < 250
+    # --chi2 improves significantly, given delta-ndof
+    # --broad_sigma > narrow_sigma
+    # --broad_sigma > minsigma_balmer_broad
+    # --S/N > minsnr_balmer_broad
 
-    dchi2test = (delta_linechi2_balmer > delta_linendof_balmer)
+    dchi2test = chi2_improves(delta_linechi2_balmer, delta_linendof_balmer, nsigma)
+    if delta_linendof_balmer > 0:
+        minchi2 = f'{chi2_threshold(delta_linendof_balmer, nsigma):.1f} ({nsigma:g} sigma for delta-ndof={delta_linendof_balmer:.0f})'
+    else:
+        minchi2 = f'delta-ndof={delta_linendof_balmer:.0f}'
 
     Hanarrow_idx = line_params[EMFit.line_map['halpha'], ParamType.SIGMA]
     Hanarrow = linemodel_broad['value'][Hanarrow_idx]
@@ -2176,14 +2184,14 @@ def test_broad_model(EMFit,
     if dchi2test and sigtest1 and sigtest2 and broadsnrtest:
         adopt_broad = True
         log.info('Adopting broad-line model:')
-        log.info(f'  delta-chi2={delta_linechi2_balmer:.1f} > delta-ndof={delta_linendof_balmer:.0f}')
+        log.info(f'  delta-chi2={delta_linechi2_balmer:.1f} > {minchi2}')
         log.info(f'  sigma_broad={Habroad:.1f} km/s, sigma_narrow={Hanarrow:.1f} km/s')
         if _broadsnr:
             log.info(f'  {_broadsnr} > {minsnr_balmer_broad:.1f}')
     else:
         adopt_broad = False
         if dchi2test == False:
-            log.debug(f'Dropping broad-line model: delta-chi2={delta_linechi2_balmer:.1f} < delta-ndof={delta_linendof_balmer:.0f}')
+            log.debug(f'Dropping broad-line model: delta-chi2={delta_linechi2_balmer:.1f} < {minchi2}')
         elif sigtest1 == False:
             log.debug(f'Dropping broad-line model: Halpha_broad_sigma {Habroad:.1f} km/s < {minsigma_balmer_broad:.0f} km/s '
                       f'(delta-chi2={delta_linechi2_balmer:.1f}, delta-ndof={delta_linendof_balmer:.0f}).')
@@ -2424,7 +2432,8 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
         broad = fit('narrow_broad')
         adopt, *tests[BROAD_MODEL] = test_broad_model(
             EMFit, best[0], best[1], broad[0], broad[1], emlinewave, emlineflux, emlineivar,
-            redshift, constraints.broad_test['min_snr'], constraints.broad_test['min_sigma'])
+            redshift, constraints.broad_test['min_snr'], constraints.broad_test['min_sigma'],
+            nsigma=constraints.broad_test['nsigma'])
         if adopt:
             best = broad
             adopted.append(BROAD_MODEL)

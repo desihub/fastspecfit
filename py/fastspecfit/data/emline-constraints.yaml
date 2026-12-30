@@ -264,9 +264,9 @@ global:
 #                                                time) and with it (default 0)
 #                                 min_sigma    - minimum line width [km/s] (default 0)
 #                               The broad_balmer group of the narrow_broad profile can also
-#                               have a test, but only with min_snr (default 2.5), of either of
-#                               the two reddest lines, and min_sigma (default 250). These lines
-#                               must also be broader than the narrow ones and improve chi2.
+#                               have a test, but only with nsigma (default 4), min_snr (default
+#                               2.5), of either of the two reddest lines, and min_sigma (default
+#                               250). These lines must also be broader than the narrow ones.
 #                               The results are in the DELTA_<NAME>CHI2, DELTA_<NAME>NDOF, and
 #                               <NAME>_SNR columns, where <NAME> is the name of the group.
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
@@ -447,7 +447,7 @@ profiles:
         # Keep broad Balmer lines fully tied: faint higher-order members need
         # the constraint provided by the bright halpha_broad anchor.
         prior: {vshift: 500.0, sigma: 1000.0}
-        test: {min_snr: 2.5, min_sigma: 250.0}
+        test: {nsigma: 4.0, min_snr: 2.5, min_sigma: 250.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
     free_lines:  []
