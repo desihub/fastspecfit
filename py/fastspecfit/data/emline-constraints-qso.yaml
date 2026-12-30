@@ -1,8 +1,8 @@
 # FastSpecFit emission-line model for quasars
 # ===========================================
 # This is the default line list of fastqso. It is the same as the default one
-# (emline-constraints.yaml), except that it adds OI 1304 and HeII 1640, and has
-# an optional second component of CIV.
+# (emline-constraints.yaml), except that it adds OI 1304 and HeII 1640, has an
+# optional second component of CIV, and has narrower masks for the weaker UV lines.
 #
 # This file sets which of the lines in emlines.ecsv are fit, and how. A line is
 # fit if (and only if) it is placed in this file. To make a new line list, copy
@@ -151,17 +151,10 @@ global:
   # km/s, so center the prior on a more typical width.
   default_prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
 
-  # Lines with fully independent kinematics in every profile.
-  # These include two blends: SiIV+OIV] 1399 and CIII]+SiIII] 1908. OIV] 1402 is between
-  # the lines of the SiIV doublet, and all three are broad, so if they are fit
-  # separately their fluxes are degenerate, and usually have opposite signs. Lya and
-  # NV are in the lya_nv group, below.
+  # Lines with fully independent kinematics in every profile. CIII]+SiIII] 1908 is a
+  # blend. The weaker UV lines, Lya, and NV are in their own groups, below.
   free_lines:
-    - oi_1304
-    - siliv_oiv_1399
     - civ_1549
-    - heii_1640
-    - aliii_1857
     - ciii_siliii_1908
 
   # Small groups which are free from all profile-level groups.
@@ -188,6 +181,58 @@ global:
         vshift: {min: -2500.0, max: 2500.0}
       members:
         - nv_1240
+      prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    # The weaker UV lines have independent kinematics, like the free_lines, but also an
+    # initial width, so that they have a narrower mask (+/-7500 km/s) than the strong
+    # lines (at least +/-15,000 km/s). Otherwise, if several of them are detected, there
+    # are almost no pixels left to constrain the continuum between Lya and CIII].
+    #
+    # SiIV+OIV] 1399 is a blend. OIV] 1402 is between the lines of the SiIV doublet, and
+    # all three are broad, so if they are fit separately their fluxes are degenerate,
+    # and usually have opposite signs.
+    - name: oi_1304
+      role: broad
+      anchor: oi_1304
+      bounds:
+        sigma:  {min: 1.0,     max: 10000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members: []
+      initial: {vshift: 0.0, sigma: 1500.0}
+      prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    - name: siliv_oiv_1399
+      role: broad
+      anchor: siliv_oiv_1399
+      bounds:
+        sigma:  {min: 1.0,     max: 10000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members: []
+      initial: {vshift: 0.0, sigma: 1500.0}
+      prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    - name: heii_1640
+      role: broad
+      anchor: heii_1640
+      bounds:
+        sigma:  {min: 1.0,     max: 10000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members: []
+      initial: {vshift: 0.0, sigma: 1500.0}
+      prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    - name: aliii_1857
+      role: broad
+      anchor: aliii_1857
+      bounds:
+        sigma:  {min: 1.0,     max: 10000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members: []
+      initial: {vshift: 0.0, sigma: 1500.0}
       prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
       final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
