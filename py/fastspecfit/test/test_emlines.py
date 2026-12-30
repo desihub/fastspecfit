@@ -569,48 +569,129 @@ def test_line_snr():
 
 # ── optional components ───────────────────────────────────────────────────────
 
-@pytest.mark.parametrize('wing_amp', [0., 3.])
-def test_select_linemodel(wing_constraints, tmp_path, wing_amp):
-    """An optional wing is only kept if it is needed, even if it is redshifted."""
+def _select_linemodel(raw, tmp_path, wave, lines, masked=None, optional_lines=True, broadlinefit=False):
+    """Choose the line model of a synthetic spectrum with a noise of 0.1 per pixel.
+
+    ``lines`` has the name, amplitude, velocity shift, and width of each Gaussian,
+    and ``masked`` is a range of wavelengths. Returns a function to look up the
+    best-fit values of a line, and the ``adopted`` and ``tests`` outputs.
+    """
     import yaml
     from fastspecfit.emlines import EmlineConstraints, EMFitTools, select_linemodel
     from fastspecfit.linetable import LineTable
     from fastspecfit.resolution import Resolution
     from fastspecfit.util import C_LIGHT
 
-    filename = tmp_path / 'wing.yaml'
-    filename.write_text(yaml.dump(wing_constraints))
-    constraints = EmlineConstraints(str(filename))
+    filename = tmp_path / 'constraints.yaml'
+    filename.write_text(yaml.dump(raw))
+    constraints = EmlineConstraints(str(filename), optional_lines=optional_lines)
     emfit = EMFitTools(constraints.select_lines(LineTable().table), constraints)
 
-    wave = np.arange(4900., 5100., 0.8)
     flux = np.zeros(len(wave))
     restwave = dict(emfit.line_table.iterrows('name', 'restwave'))
-    for line, factor in (('oiii_5007', 1.), ('oiii_4959', 0.33735)):
-        for amp, vshift, sigma in ((10., 0., 80.), (wing_amp, 150., 400.)):
-            vel = C_LIGHT * np.log(wave / restwave[line] / (1. + vshift / C_LIGHT))
-            flux += factor * amp * np.exp(-0.5 * (vel / sigma)**2)
+    for line, amp, vshift, sigma in lines:
+        vel = C_LIGHT * np.log(wave / restwave[line] / (1. + vshift / C_LIGHT))
+        flux += amp * np.exp(-0.5 * (vel / sigma)**2)
 
     profile = np.exp(-0.5 * (np.arange(-5, 6) / 1.1)**2)
     profile /= profile.sum()
     res = Resolution(np.repeat(profile[:, np.newaxis], len(wave), axis=1))
     flux = np.convolve(flux, profile, mode='same')
     flux += np.random.default_rng(1).normal(scale=0.1, size=len(wave))
+    ivar = np.full(len(wave), 100.)
+    if masked is not None:
+        ivar[(wave > masked[0]) & (wave < masked[1])] = 0.
 
     emfit.compute_inrange_lines(0., wavelims=(wave[0], wave[-1]))
     initials, bounds = emfit._initial_guesses_and_bounds({}, flux)
     best, adopted, tests = select_linemodel(
-        emfit, initials, bounds, wave, flux, np.full(len(wave), 100.), 0.,
-        (res,), np.array([[0, len(wave)]]), broadlinefit=False)
+        emfit, initials, bounds, wave, flux, ivar, 0., (res,),
+        np.array([[0, len(wave)]]), broadlinefit=broadlinefit)
 
-    values = best[0]['value'].value[emfit.line_table['params'].value[emfit.line_map['oiii_5007_wing']]]
-    _, delta_ndof, snr = tests['global.wing']
-    assert delta_ndof == 3
-    if wing_amp > 0.:
-        assert adopted == {'global.wing'} and snr > 3.
-        assert np.allclose(values, (wing_amp, 150., 400.), rtol=0.1)
+    values = best[0]['value'].value
+    params = emfit.line_table['params'].value
+    return lambda line: values[params[emfit.line_map[line]]], adopted, tests
+
+
+@pytest.mark.parametrize('core_amp, wing_amp, test, kwargs, expected', [
+    (10., 3., {}, {}, 'adopted'),
+    (10., 0., {}, {}, 'rejected'),
+    (10., 3., {'min_sigma': 300.}, {}, 'adopted'),
+    (10., 3., {'min_sigma': 500.}, {}, 'rejected'),
+    # only 4959 has good pixels, so only its S/N counts
+    (10., 3., {}, {'masked': (4980., 5040.)}, 'adopted'),
+    (10., 3., {'min_snr': 15.}, {}, 'adopted'),
+    (10., 3., {'min_snr': 15.}, {'masked': (4980., 5040.)}, 'rejected'),
+    (0., 0., {}, {}, 'not tried'), # no core
+    (10., 3., {}, {'optional_lines': False}, 'not tried'),
+])
+def test_select_linemodel(wing_constraints, tmp_path, core_amp, wing_amp, test, kwargs, expected):
+    """An optional wing is only kept if it is needed, even if it is redshifted."""
+    import copy
+    raw = copy.deepcopy(wing_constraints)
+    raw['global']['kinematic_groups'][-1]['test'].update(test)
+
+    lines = [(line, factor * amp, vshift, sigma)
+             for line, factor in (('oiii_5007', 1.), ('oiii_4959', 0.33735))
+             for amp, vshift, sigma in ((core_amp, 0., 80.), (wing_amp, 150., 400.))]
+    values, adopted, tests = _select_linemodel(raw, tmp_path, np.arange(4900., 5100., 0.8), lines, **kwargs)
+
+    assert adopted == ({'global.wing'} if expected == 'adopted' else set())
+    assert ('global.wing' in tests) == (expected != 'not tried')
+    if 'global.wing' in tests:
+        assert tests['global.wing'][1] == 3 # new free parameters
+    if expected == 'adopted':
+        assert np.allclose(values('oiii_5007_wing'), (wing_amp, 150., 400.), rtol=0.2 if kwargs else 0.1)
     else:
-        assert not adopted and np.all(values == 0.)
+        assert np.all(values('oiii_5007_wing') == 0.)
+
+
+@pytest.mark.parametrize('wing_amp, sigma', [(3., 80.), (0., 80.), (0., 200.)])
+def test_select_linemodel_shared_group(wing_constraints, tmp_path, wing_amp, sigma):
+    """A wing of [SII], which has the same kinematics as [OIII] by default, is not
+    needed only because the lines have different widths."""
+    import copy
+    raw = copy.deepcopy(wing_constraints)
+    raw.pop('combined')
+    raw['components'] = [{'suffix': 'wing', 'lines': ['sii_6716', 'sii_6731']}]
+    raw['global']['kinematic_groups'][-1].update(anchor='sii_6731_wing', members=['sii_6716_wing'])
+
+    lines = [('oiii_5007', 10., 0., 80.), ('oiii_4959', 3.3735, 0., 80.)]
+    for line in ('sii_6716', 'sii_6731'):
+        lines += [(line, 10., 0., sigma), (line, wing_amp, 0., 500.)]
+    values, adopted, tests = _select_linemodel(raw, tmp_path, np.arange(4900., 6900., 0.8), lines)
+
+    if wing_amp > 0.:
+        assert adopted == {'global.wing'}
+        assert np.allclose(values('sii_6716_wing')[[0, 2]], (wing_amp, 500.), rtol=0.2)
+        assert np.isclose(values('oiii_5007')[2], 80., rtol=0.05) # not affected
+    else:
+        assert not adopted
+        assert tests['global.wing'][0] < 20. # chi2 does not improve
+
+
+@pytest.mark.parametrize('test, adopt', [
+    (None, True), # defaults
+    ({'min_sigma': 700.}, True),
+    ({'min_sigma': 900.}, False),
+    ({'min_snr': 50.}, False),
+    ({'nsigma': 30.}, False),
+])
+def test_select_broad_model(wing_constraints, tmp_path, test, adopt):
+    """The limits of the broad Balmer lines are in the constraints file."""
+    import copy
+    from fastspecfit.emlines import BROAD_MODEL
+    raw = copy.deepcopy(wing_constraints)
+    group, = [g for g in raw['profiles']['narrow_broad']['kinematic_groups'] if g['name'] == 'broad_balmer']
+    group.pop('test')
+    if test is not None:
+        group['test'] = test
+
+    lines = [('halpha', 10., 0., 80.), ('halpha_broad', 1., 0., 800.)]
+    values, adopted, tests = _select_linemodel(raw, tmp_path, np.arange(6300., 6900., 0.8), lines, broadlinefit=True)
+    assert BROAD_MODEL in tests
+    assert adopted == ({BROAD_MODEL} if adopt else set())
+    assert np.isclose(values('halpha_broad')[2], 800. if adopt else 0., rtol=0.1)
 
 
 def test_combine_components():

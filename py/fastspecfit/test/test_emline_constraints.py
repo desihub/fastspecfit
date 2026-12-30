@@ -274,6 +274,10 @@ class TestConsistencyCheck:
         ratios = {entry['line']: (entry['ref'], entry['factor']) for entry in ec.amplitude_fixed}
         assert ratios['oiii_4959_wing'] == ('oiii_5007_wing', ratios['oiii_4959'][1])
 
+        # optional lines are not masked if they are not fit
+        assert not ec.unmasked_lines
+        assert EmlineConstraints(str(filename), optional_lines=False).unmasked_lines == {'oiii_4959_wing', 'oiii_5007_wing'}
+
         # catalogs from before the wing was added
         older = [f'{name.upper()}_AMP' for name in names if not name.endswith('_wing')]
         assert set(ec.select_lines(master, older)['name']) == set(names) - {'oiii_4959_wing', 'oiii_5007_wing'}
