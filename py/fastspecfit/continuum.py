@@ -998,7 +998,7 @@ class ContinuumTools(object):
         if not phottable:
             modelphot = Photometry.get_photflam(modelmaggies, effwave)
         else:
-            modelmaggies /= self.fluxnorm * self.massnorm
+            modelmaggies /= self.fluxnorm
             modelphot = Photometry.parse_photometry(self.phot.bands, modelmaggies, effwave,
                                                     nanomaggies=False, get_abmag=get_abmag)
         return modelphot
@@ -1594,6 +1594,7 @@ class QuasarSolver(ContinuumSolver):
             tauv_bounds = (component.TAUV, component.TAUV)
         if fe_sigma_bounds is None:
             fe_sigma_bounds = (component.FE_SIGMA, component.FE_SIGMA)
+        self.fe_sigma_bounds = fe_sigma_bounds
         self.fixed_tauv = tauv_bounds[0] == tauv_bounds[1]
         self.fixed_fe_sigma = fe_sigma_bounds[0] == fe_sigma_bounds[1]
 
@@ -1678,7 +1679,15 @@ class QuasarSolver(ContinuumSolver):
         data = np.append(self._weighted_data(objflam, specflux), prior)
 
         # Solve for the coefficients again using the exact model.
-        params, _, _ = self.solver.solve(data)
+        params, _, chi2 = self.solver.solve(data)
+        if not self.fixed_fe_sigma:
+            # The slope is well constrained and nearly independent of the iron
+            # width, which can have more than one minimum, so try several widths.
+            slope, tauv, _ = params
+            starts = [(slope, tauv, fe_sigma) for fe_sigma in np.geomspace(*self.fe_sigma_bounds, 7)[1:-1]]
+            trial, _, trial_chi2 = self.solver.solve(data, starts=starts)
+            if trial_chi2 < chi2:
+                params = trial
         self._cache = {}
         design = self._design(*params)
         coeff = np.zeros(self.component.ncoeff)
@@ -2744,7 +2753,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     ncoeff, names = component.ncoeff, component.names
 
     npix, nwave = len(specwave), len(component.wave)
-    phot_fitted = (objflamivar > 0.) & (CTools.phot_pre[1] > 2e4)
+    phot_fitted = (objflamivar > 0.) & (CTools.phot_pre[1] > component.MIN_PHOTWAVE)
 
     if np.count_nonzero(specivar) < QuasarSolver.MINPIX:
         log.warning(f'Too few pixels to fit the continuum [{_uid(data)}].')

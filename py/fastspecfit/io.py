@@ -2388,8 +2388,6 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
     if specphot:
         #add_field('Z', dtype='f8') # redshift
         add_field('SEED', dtype=np.int64)
-        if 'stellar' in mode.components:
-            add_field('COEFF', shape=(ncoeff,), dtype='f4', nbits=None)
 
         # chi2, number of data points, and number of free parameters of each fit
         # (for comparing models); CHI2 has the same data points as CHI2_LINE
@@ -2405,8 +2403,49 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
         add_field('PHOT_FITBITS', dtype=np.int32) # bit i is set if phot.bands[i] was fit
         add_field('NFREE_CONT', dtype=np.int32) # also for CHI2_PHOT
 
-        # one block of columns for each continuum component
+        if mode.fit_spectra:
+            # observed-frame photometry synthesized from the spectra
+            for band in phot.synth_bands:
+                add_field(f'FLUX_SYNTH_{band.upper()}', dtype='f4', unit='nanomaggies')
+                #add_field(f'FLUX_SYNTH_IVAR_{band.upper()}'), dtype='f4', unit='1/nanomaggies**2')
+            # observed-frame photometry synthesized the best-fitting spectroscopic model
+            for band in phot.synth_bands:
+                add_field(f'FLUX_SYNTH_SPECMODEL_{band.upper()}', dtype='f4', unit='nanomaggies')
+        # observed-frame photometry synthesized the best-fitting continuum model
+        for band in phot.bands:
+            add_field(f'FLUX_SYNTH_PHOTMODEL_{band.upper()}', dtype='f4', unit='nanomaggies')
+
+        for band, shift in zip(phot.absmag_bands, phot.band_shift):
+            band = band.upper()
+            shift = int(10*shift)
+            add_field(f'ABSMAG{shift:02d}_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag) # absolute magnitudes
+            add_field(f'ABSMAG{shift:02d}_IVAR_{band}', dtype='f4', unit=1/u.mag**2)
+            add_field(f'ABSMAG{shift:02d}_SYNTH_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag) # absolute magnitudes
+            add_field(f'ABSMAG{shift:02d}_SYNTH_IVAR_{band}', dtype='f4', unit=1/u.mag**2)
+        for band, shift in zip(phot.absmag_bands, phot.band_shift):
+            band = band.upper()
+            shift = int(10*shift)
+            add_field(f'KCORR{shift:02d}_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag)
+        # index into phot.bands of the bandpass from which each absolute
+        # magnitude was derived, or -1 if it was synthesized from the model
+        for band, shift in zip(phot.absmag_bands, phot.band_shift):
+            add_field(f'KCORR{int(10*shift):02d}_OBSBAND_{band.upper()}', dtype=np.int16)
+
+        for wave in ['1500', '2800']:
+            add_field(f'LOGLNU_{wave}',  dtype='f4', nbits=NBITS_LOG, unit=10**(-28)*u.erg/u.second/u.Hz)
+            add_field(f'LOGLNU_{wave}_IVAR',  dtype='f4', unit=10**56*(u.second*u.Hz)**2/u.erg**2)
+        for wave in ['1450', '1700', '3000', '5100']:
+            add_field(f'LOGL_{wave}', dtype='f4', nbits=NBITS_LOG, unit=10**(10)*u.solLum)
+            add_field(f'LOGL_{wave}_IVAR', dtype='f4', unit=10**(-20)/u.solLum**2)
+        for line in ['FLYA_1215', 'FOII_3727', 'FHBETA', 'FOIII_5007', 'FHALPHA']:
+            add_field(f'{line}_CONT', dtype='f4', unit=10**(-17)*u.erg/(u.second*u.cm**2*u.Angstrom))
+            add_field(f'{line}_CONT_IVAR', dtype='f4',
+                      unit=10**34*u.second**2*u.cm**4*u.Angstrom**2/u.erg**2)
+
+        # One block of columns for each continuum component, which must be last so
+        # that the first part of the table is the same for all the modes.
         if 'stellar' in mode.components:
+            add_field('COEFF', shape=(ncoeff,), dtype='f4', nbits=None)
             add_field('VDISP', dtype='f4', unit=u.kilometer/u.second)
             if mode.fit_spectra:
                 add_field('VDISP_IVAR', dtype='f4', unit=u.second**2/u.kilometer**2)
@@ -2447,45 +2486,6 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
                 add_field(f'{col}_IVAR', dtype='f4', unit=None if unit is None else unit**-2)
             add_field('DUST_SLOPE', dtype='f4', nbits=None)
             add_field('NPIX_ABSORBED', dtype=np.int32) # pixels rejected from the continuum fit
-
-        if mode.fit_spectra:
-            # observed-frame photometry synthesized from the spectra
-            for band in phot.synth_bands:
-                add_field(f'FLUX_SYNTH_{band.upper()}', dtype='f4', unit='nanomaggies')
-                #add_field(f'FLUX_SYNTH_IVAR_{band.upper()}'), dtype='f4', unit='1/nanomaggies**2')
-            # observed-frame photometry synthesized the best-fitting spectroscopic model
-            for band in phot.synth_bands:
-                add_field(f'FLUX_SYNTH_SPECMODEL_{band.upper()}', dtype='f4', unit='nanomaggies')
-        # observed-frame photometry synthesized the best-fitting continuum model
-        for band in phot.bands:
-            add_field(f'FLUX_SYNTH_PHOTMODEL_{band.upper()}', dtype='f4', unit='nanomaggies')
-
-        for band, shift in zip(phot.absmag_bands, phot.band_shift):
-            band = band.upper()
-            shift = int(10*shift)
-            add_field(f'ABSMAG{shift:02d}_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag) # absolute magnitudes
-            add_field(f'ABSMAG{shift:02d}_IVAR_{band}', dtype='f4', unit=1/u.mag**2)
-            add_field(f'ABSMAG{shift:02d}_SYNTH_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag) # absolute magnitudes
-            add_field(f'ABSMAG{shift:02d}_SYNTH_IVAR_{band}', dtype='f4', unit=1/u.mag**2)
-        for band, shift in zip(phot.absmag_bands, phot.band_shift):
-            band = band.upper()
-            shift = int(10*shift)
-            add_field(f'KCORR{shift:02d}_{band}', dtype='f4', nbits=NBITS_LOG, unit=u.mag)
-        # index into phot.bands of the bandpass from which each absolute
-        # magnitude was derived, or -1 if it was synthesized from the model
-        for band, shift in zip(phot.absmag_bands, phot.band_shift):
-            add_field(f'KCORR{int(10*shift):02d}_OBSBAND_{band.upper()}', dtype=np.int16)
-
-        for wave in ['1500', '2800']:
-            add_field(f'LOGLNU_{wave}',  dtype='f4', nbits=NBITS_LOG, unit=10**(-28)*u.erg/u.second/u.Hz)
-            add_field(f'LOGLNU_{wave}_IVAR',  dtype='f4', unit=10**56*(u.second*u.Hz)**2/u.erg**2)
-        for wave in ['1450', '1700', '3000', '5100']:
-            add_field(f'LOGL_{wave}', dtype='f4', nbits=NBITS_LOG, unit=10**(10)*u.solLum)
-            add_field(f'LOGL_{wave}_IVAR', dtype='f4', unit=10**(-20)/u.solLum**2)
-        for line in ['FLYA_1215', 'FOII_3727', 'FHBETA', 'FOIII_5007', 'FHALPHA']:
-            add_field(f'{line}_CONT', dtype='f4', unit=10**(-17)*u.erg/(u.second*u.cm**2*u.Angstrom))
-            add_field(f'{line}_CONT_IVAR', dtype='f4',
-                      unit=10**34*u.second**2*u.cm**4*u.Angstrom**2/u.erg**2)
 
     else:
 

@@ -289,6 +289,8 @@ class QuasarContinuum(object):
     WARM_TEMP = 400.      # [K]
     WARM_HOT_RATIO = 0.65 # typical ratio of the luminosities
 
+    MIN_PHOTWAVE = 2e4 # shortest effective wavelength of the photometry to fit [Angstrom]
+
     # output columns with the coefficients
     COLUMNS = {'PL': 'PL_FLUX', 'FE': 'FE_FLUX', 'BALMER': 'BALMERCONT_FLUX',
                'HOT': 'HOTDUST_FLUX', 'WARM': 'WARMDUST_FLUX'}

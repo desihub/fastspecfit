@@ -500,29 +500,29 @@ def test_qa_fastspec(fastspec_output, filenames, templates, outdir):
 def test_qa_vdisp(output, request, filenames, templates, outdir, monkeypatch):
     """The QA model is not broadened twice by the resolution of the templates."""
     import fitsio
-    from fastspecfit.continuum import ContinuumTools
+    from fastspecfit import continuum
     from fastspecfit.qa import fastqa, parse as qa_parse
     from fastspecfit.templates import Templates
 
     kernels = []
-    build = ContinuumTools.build_stellar_continuum
+    build = continuum.build_stellar_continuum
 
-    def _build(self, *args, **kwargs):
-        model = build(self, *args, **kwargs)
-        if kwargs.get('vdisp') is not None:
-            kernels.append(kwargs['vdisp'])
-            assert np.all(np.isfinite(model))
-        return model
+    def _build(*args, **kwargs):
+        wave, model = build(*args, **kwargs)
+        assert np.all(np.isfinite(model))
+        kernels.append(kwargs['vdisp'])
+        return wave, model
 
-    monkeypatch.setattr(ContinuumTools, 'build_stellar_continuum', _build)
+    monkeypatch.setattr(continuum, 'build_stellar_continuum', _build)
     outfile = request.getfixturevalue(output)
     cmd = (f'fastqa {outfile} --redrockfiles {filenames["redrockfile"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--templates {templates} --outdir {outdir / ("qa_vdisp_" + output)} --overwrite')
     fastqa(args=qa_parse(options=cmd.split()[1:]))
     vdisp = fitsio.read(outfile, ext='SPECPHOT', columns='VDISP')
-    assert len(kernels) == len(vdisp)
-    assert np.allclose(np.hypot(kernels, Templates.SIGMA_C3K), vdisp, atol=0.01)
+    # the models of the photometry and spectrum of each object
+    assert len(kernels) == 2 * len(vdisp)
+    assert np.allclose(np.hypot(kernels, Templates.SIGMA_C3K), np.repeat(vdisp, 2), atol=0.01)
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")

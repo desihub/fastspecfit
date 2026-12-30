@@ -6,6 +6,7 @@ fastspecfit.qa
 import os, re, sys, time
 import numpy as np
 
+from fastspecfit.components import QuasarContinuum
 from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
 from fastspecfit.options import add_model_options, add_version_option, infer_model_options
@@ -13,7 +14,6 @@ from fastspecfit.singlecopy import sc_data
 from fastspecfit.util import MPPool, SMOOTH_KNOT_SPACING
 from fastspecfit.cosmo import build_cosmology
 from fastspecfit.templates import VDISP_NOMINAL
-from fastspecfit.io import get_dust_slope
 
 # Sticky per-process flag: once the Legacy Survey viewer is found
 # unreachable, stop retrying it for every subsequent object in this process
@@ -371,8 +371,136 @@ def _compute_line_stats(EMFit, fastspec, data, redshift, snrcut=1.5):
     return linetable, line_stats
 
 
-def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
-                  redshift, line_stats=None, snrcut=1.5):
+def _format_value(specphot, label, col, fmt, units='', scale=1.):
+    """Label, value, and (if measured) uncertainty of one parameter."""
+    val, val_ivar = specphot[col] * scale, specphot[f'{col}_IVAR'] / scale**2
+    if val_ivar > 0.:
+        val_sig = 1. / np.sqrt(val_ivar)
+        return label + '=$' + fmt.format(val) + r'\pm' + fmt.format(val_sig) + '$' + units
+    return label + '=' + fmt.format(val)
+
+
+def _stellar_legend(specphot, fastphot):
+    """Parameters of the stellar continuum; see :data:`COMPONENT_LEGENDS`."""
+    leg = {}
+    for key, label, col, fmt, units in zip(
+            ['age', 'tauv', 'mstar', 'sfr', 'zzsun'],
+            ['Age', r'$\tau_{V}$', r'$\log_{10}(M/M_{\odot})$', r'$\mathrm{SFR}$', r'$Z/Z_{\odot}$'],
+            ['AGE', 'TAUV', 'LOGMSTAR', 'SFR', 'ZZSUN'],
+            ['{:.2f}', '{:.2f}', '{:.2f}', '{:.1f}', '{:.1f}'],
+            [' Gyr', '', '', r' $M_{\odot}/\mathrm{yr}$', '']):
+        leg[key] = _format_value(specphot, label, col, fmt, units)
+
+    if 'DUST_SLOPE' in specphot.colnames and specphot['DUST_SLOPE_IVAR'] > 0.:
+        leg['tauv'] += r', slope $={:.2f}\pm{:.2f}$'.format(
+            specphot['DUST_SLOPE'], 1. / np.sqrt(specphot['DUST_SLOPE_IVAR']))
+
+    if fastphot:
+        vdisp = r'$\sigma_{star}=$'+'{:.0f}'.format(specphot['VDISP'])+' km/s'
+    elif specphot['VDISP_IVAR'] > 0:
+        vdisp = r'$\sigma_{{star}}={:.0f}\pm{:.0f}$ km/s'.format(
+            specphot['VDISP'], 1./np.sqrt(specphot['VDISP_IVAR']))
+    else:
+        vdisp = r'$\sigma_{{star}}={:.0f}$ km/s'.format(specphot['VDISP'])
+
+    breaks = [r'$D_{n}(4000)_{\mathrm{model}}=$'+r'${:.3f}$'.format(specphot['DN4000_MODEL'])]
+    if not fastphot and specphot['DN4000_IVAR'] > 0:
+        breaks += [r'$D_{n}(4000)_{\mathrm{data}}=$'+r'${:.3f}$'.format(specphot['DN4000'])]
+
+    return {'sed': [leg[key] for key in ('zzsun', 'tauv', 'sfr', 'age', 'mstar')],
+            'width': [vdisp], 'spectrum': breaks}
+
+
+def _quasar_legend(specphot, fastphot):
+    """Parameters of the continuum of a quasar; see :data:`COMPONENT_LEGENDS`."""
+    solarlum = np.log10(3.846e33) + 10. # LOGL is in units of 1e10 Lsun
+
+    sed = [_format_value(specphot, r'$\alpha_{\nu}$', 'PL_SLOPE', '{:.2f}')]
+    if specphot['TAUV'] > 0.:
+        sed += [_format_value(specphot, r'$\tau_{V}$', 'TAUV', '{:.2f}')]
+    if specphot['HOTDUST_FLUX'] > 0.:
+        sed += [r'Warm / hot dust $={:.2f}$'.format(specphot['WARMDUST_FLUX'] / specphot['HOTDUST_FLUX'])]
+
+    # do not list the luminosities if there is no fit
+    lums = []
+    for wave in ('1450', '3000', '5100'):
+        logl = specphot[f'LOGL_{wave}']
+        if specphot['PL_FLUX'] > 0.:
+            lums += [r'$\log\,\lambda L_{' + wave + '}' + f'={logl + solarlum:.2f}$ erg/s']
+    if specphot['NPIX_ABSORBED'] > 0:
+        lums += ['', f'{specphot["NPIX_ABSORBED"]} absorbed pixels']
+
+    width = _format_value(specphot, r'$\sigma_{\mathrm{Fe}}$', 'FE_SIGMA', '{:.0f}', ' km/s')
+    if specphot['FE_SIGMA_IVAR'] == 0.:
+        width += ' km/s (fixed)'
+
+    return {'sed': sed, 'width': [width], 'spectrum': lums}
+
+
+# Text with the parameters of each of the continuum components in
+# FitMode.components: 'sed' goes in the panel with the photometry, 'width' with
+# the redshift and line widths, and 'spectrum' with the absolute magnitudes.
+COMPONENT_LEGENDS = {
+    'stellar': _stellar_legend,
+    'quasar': _quasar_legend,
+}
+
+# Label, color, and spectra to add together, for each part of a continuum component
+# which is plotted separately. There are none for the stellar continuum.
+COMPONENT_PARTS = {
+    'quasar': (('Power law', '#7b2cbf', ('PL', )),
+               ('Iron', '#d62828', ('FE', )),
+               ('Balmer continuum', '#0077b6', ('BALMER', )),
+               ('Hot dust', '#e85d04', ('HOT', )),
+               ('Warm dust', '#9c6644', ('WARM', ))),
+}
+
+
+def _build_continuum(CTools, specphot, mode, lines=False):
+    """Build the best-fitting continuum of any fitting mode.
+
+    Parameters
+    ----------
+    CTools : :class:`fastspecfit.continuum.ContinuumTools`
+        Continuum fitting tools with data already loaded.
+    specphot : :class:`astropy.table.Row`
+        Spectrophotometric fit results.
+    mode : :class:`~fastspecfit.modes.FitMode`
+        Fitting mode, which lists the continuum components.
+    lines : :class:`bool`, optional
+        Include the emission lines which are part of the model of the
+        photometry, if any. Default is ``False``.
+
+    Returns
+    -------
+    contmodel : :class:`numpy.ndarray` [npix]
+        Full-wavelength, observed-frame continuum model.
+    parts : :class:`list` of :class:`tuple`
+        Label, color, and full-wavelength spectrum of each part of the model
+        which should be plotted separately.
+
+    """
+    from fastspecfit.models import CONTINUUM_MODELS, _quasar_spectra
+
+    tools = {'templates': CTools.templates, 'igm': CTools.igm, 'cosmology': sc_data.cosmology}
+    redshift = CTools.data['redshift']
+
+    contmodel = np.zeros(CTools.templates.npix)
+    parts = []
+    for name in mode.components:
+        contmodel += CONTINUUM_MODELS[name](specphot, redshift, tools, CTools.fluxnorm, lines=lines)[1]
+        if name in COMPONENT_PARTS:
+            _, spectra = _quasar_spectra(specphot, redshift, tools, CTools.fluxnorm)
+            for label, color, keys in COMPONENT_PARTS[name]:
+                flux = sum(spectra[key] for key in keys)
+                if np.any(flux > 0.):
+                    parts.append((label, color, flux))
+
+    return contmodel, parts
+
+
+def _build_legend(metadata, specphot, fastspec, phot, mode, redshift,
+                  line_stats=None, snrcut=1.5):
     """Build legend dictionaries for the QA figure.
 
     Parameters
@@ -385,10 +513,8 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
         Emission-line fit results; ``None`` for ``fastphot`` mode.
     phot : :class:`fastspecfit.photometry.Photometry`
         Photometry object with absolute magnitude filter definitions.
-    fastphot : :class:`bool`
-        If ``True``, photometry-only mode.
-    fitstack : :class:`bool`
-        If ``True``, stacked spectrum mode.
+    mode : :class:`~fastspecfit.modes.FitMode`
+        Fitting mode.
     redshift : :class:`float`
         Object redshift.
     line_stats : :class:`astropy.table.Table` or None, optional
@@ -399,7 +525,8 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
     Returns
     -------
     leg : :class:`dict`
-        Main legend entries (stellar params, abs mags, kinematics).
+        Main legend entries (abs mags, kinematics, and the ``sed``, ``width``, and
+        ``spectrum`` parameters of the continuum; see :data:`COMPONENT_LEGENDS`).
     leg_broad : :class:`dict`
         Broad Balmer line entries.
     leg_narrow : :class:`dict`
@@ -413,27 +540,13 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
     leg = {
         'z': '$z={:.7f}$'.format(redshift),
         'rchi2_phot': r'$\chi^{2}_{\nu,\mathrm{phot}}=$'+r'${:.2f}$'.format(reduced_chi2(specphot, 'PHOT')),
-        'dn4000_model': r'$D_{n}(4000)_{\mathrm{model}}=$'+r'${:.3f}$'.format(specphot['DN4000_MODEL']),
     }
 
-    for key, label, col, fmt, units in zip(
-            ['age', 'tauv', 'mstar', 'sfr', 'zzsun'],
-            ['Age', r'$\tau_{V}$', r'$\log_{10}(M/M_{\odot})$', r'$\mathrm{SFR}$', r'$Z/Z_{\odot}$'],
-            ['AGE', 'TAUV', 'LOGMSTAR', 'SFR', 'ZZSUN'],
-            ['{:.2f}', '{:.2f}', '{:.2f}', '{:.1f}', '{:.1f}'],
-            [' Gyr', '', '', r' $M_{\odot}/\mathrm{yr}$', '']):
-        val = specphot[col]
-        val_ivar = specphot[f'{col}_IVAR']
-        if val_ivar > 0.:
-            val_sig = 1. / np.sqrt(val_ivar)
-            strval = '$' + fmt.format(val) + r'\pm' + fmt.format(val_sig) + '$' + units
-        else:
-            strval = fmt.format(val)
-        leg[key] = label + '=' + strval
+    fastphot, fitstack = not mode.fit_spectra, mode.stacked
 
-    if 'DUST_SLOPE' in specphot.colnames and specphot['DUST_SLOPE_IVAR'] > 0.:
-        leg['tauv'] += r', slope $={:.2f}\pm{:.2f}$'.format(
-            specphot['DUST_SLOPE'], 1. / np.sqrt(specphot['DUST_SLOPE_IVAR']))
+    for name in mode.components:
+        for key, txt in COMPONENT_LEGENDS[name](specphot, fastphot).items():
+            leg[key] = leg.get(key, []) + txt
 
     gindx = np.argmin(np.abs(phot.absmag_filters.effective_wavelengths.value / (1.+phot.band_shift) - 4300))
     rindx = np.argmin(np.abs(phot.absmag_filters.effective_wavelengths.value / (1.+phot.band_shift) - 5600))
@@ -461,14 +574,7 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
             str(shift_rband), absmag_rband.lower(), str(shift_zband), absmag_zband.lower(),
             rz).replace('decam_', '').replace('sdss_', '')})
 
-    if fastphot:
-        leg['vdisp'] = r'$\sigma_{star}=$'+'{:.0f}'.format(specphot['VDISP'])+' km/s'
-    else:
-        if specphot['VDISP_IVAR'] > 0:
-            leg['vdisp'] = r'$\sigma_{{star}}={:.0f}\pm{:.0f}$ km/s'.format(
-                specphot['VDISP'], 1./np.sqrt(specphot['VDISP_IVAR']))
-        else:
-            leg['vdisp'] = r'$\sigma_{{star}}={:.0f}$ km/s'.format(specphot['VDISP'])
+    if not fastphot:
         leg['rchi2'] = r'$\chi^{2}_{\nu,\mathrm{specphot}}$='+'{:.2f}'.format(reduced_chi2(specphot))
         leg['rchi2_cont'] = r'$\chi^{2}_{\nu,\mathrm{cont}}$='+'{:.2f}'.format(reduced_chi2(specphot, 'CONT'))
 
@@ -479,9 +585,6 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
     leg_broad, leg_narrow, leg_uv = {}, {}, {}
 
     if not fastphot:
-        if specphot['DN4000_IVAR'] > 0:
-            leg['dn4000_spec'] = r'$D_{n}(4000)_{\mathrm{data}}=$'+r'${:.3f}$'.format(specphot['DN4000'])
-
         if 'LYALPHA_AMP' in fastspec.colnames and fastspec['LYALPHA_AMP']*np.sqrt(fastspec['LYALPHA_AMP_IVAR']) > snrcut:
             leg_uv['ewlya'] = r'EW(Ly$\alpha$)'+r'$={:.1f}$'.format(fastspec['LYALPHA_EW'])+r' $\AA$'
         if 'CIV_1549_AMP' in fastspec.colnames and fastspec['CIV_1549_AMP']*np.sqrt(fastspec['CIV_1549_AMP_IVAR']) > snrcut:
@@ -623,24 +726,22 @@ def _build_legend(metadata, specphot, fastspec, phot, fastphot, fitstack,
     return leg, leg_broad, leg_narrow, leg_uv
 
 
-def _build_sed_model(CTools, templates, specphot, metadata, phot,
-                     redshift, phot_wavelims, allfilters):
+def _build_sed_model(CTools, specphot, metadata, phot, mode,
+                     phot_wavelims, allfilters):
     """Construct the best-fit broadband SED model and observed photometry.
 
     Parameters
     ----------
     CTools : :class:`fastspecfit.continuum.ContinuumTools`
         Continuum fitting tools with data already loaded.
-    templates : :class:`fastspecfit.templates.Templates`
-        SPS templates.
     specphot : :class:`astropy.table.Row`
         Spectrophotometric fit results.
     metadata : :class:`astropy.table.Row`
         Object metadata containing flux columns.
     phot : :class:`fastspecfit.photometry.Photometry`
         Photometry object with band definitions.
-    redshift : :class:`float`
-        Object redshift.
+    mode : :class:`~fastspecfit.modes.FitMode`
+        Fitting mode.
     phot_wavelims : tuple of float
         ``(min, max)`` photometric wavelength range in microns.
     allfilters : filter object
@@ -656,16 +757,16 @@ def _build_sed_model(CTools, templates, specphot, metadata, phot,
         Synthesized photometry from the SED model.
     phot_tbl : :class:`astropy.table.Table`
         Observed photometry with AB magnitudes and errors.
+    parts : :class:`list` of :class:`tuple`
+        Label, color, wavelength, and flux of each part of the model which should
+        be plotted separately.
 
     """
     from fastspecfit.photometry import Photometry
 
-    sedmodel = CTools.build_stellar_continuum(
-        templates.flux_nomvdisp,
-        specphot['COEFF'] * CTools.massnorm,
-        tauv=specphot['TAUV'], vdisp=None, dust_slope=get_dust_slope(specphot))
+    sedmodel, parts = _build_continuum(CTools, specphot, mode, lines=True)
     sedphot = CTools.continuum_to_photometry(sedmodel, phottable=True, get_abmag=True)
-    sedwave = templates.wave * (1 + redshift)
+    sedwave = CTools.ztemplatewave
 
     nband = len(phot.bands)
     maggies = np.zeros(nband)
@@ -678,9 +779,13 @@ def _build_sed_model(CTools, templates, specphot, metadata, phot,
         lambda_eff=allfilters.effective_wavelengths.value,
         min_uncertainty=phot.min_uncertainty, get_abmag=True)
 
-    indx = np.where((sedmodel > 0) * (sedwave/1e4 > phot_wavelims[0]) *
-                    (sedwave/1e4 < phot_wavelims[1]))[0]
-    return sedwave[indx], sedmodel[indx], sedphot, phot_tbl
+    def trim(flux):
+        indx = np.where((flux > 0) * (sedwave/1e4 > phot_wavelims[0]) *
+                        (sedwave/1e4 < phot_wavelims[1]))[0]
+        return sedwave[indx], flux[indx]
+
+    parts = [(label, color, *trim(flux)) for label, color, flux in parts]
+    return *trim(sedmodel), sedphot, phot_tbl, parts
 
 
 def _smooth_continuum_legacy(wave, flux, ivar, linemask, camerapix,
@@ -786,8 +891,8 @@ def _smooth_continuum_legacy(wave, flux, ivar, linemask, camerapix,
     return np.hstack(smoothcontinuum)
 
 
-def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
-                           fitstack, no_smooth_continuum, emline_snrmin, redshift,
+def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, mode,
+                           no_smooth_continuum, emline_snrmin, redshift,
                            smooth_knot_spacing=SMOOTH_KNOT_SPACING, smooth_legacy=None):
     """Reconstruct per-camera continuum and emission-line spectral models.
 
@@ -803,10 +908,8 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
         Best-fit parameters.
     specphot : :class:`astropy.table.Row`
         Spectrophotometric measurements.
-    templates : :class:`fastspecfit.templates.Templates`
-        SPS templates.
-    fitstack : :class:`bool`
-        If ``True``, apply stacked-spectrum flux normalization.
+    mode : :class:`~fastspecfit.modes.FitMode`
+        Fitting mode.
     no_smooth_continuum : :class:`bool`
         If ``True``, skip the smooth continuum component.
     emline_snrmin : :class:`float`
@@ -826,16 +929,19 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
     :class:`dict`
         Keys: ``fullwave``, ``apercorr``, ``desicontinuum``,
         ``fullcontinuum``, ``desiresiduals``, ``fullsmoothcontinuum``,
-        ``desismoothcontinuum``, ``desiemlines``.
+        ``desismoothcontinuum``, ``desiemlines``, ``parts`` (label, color, and
+        spectrum of each part of the continuum which is plotted separately).
 
     """
+    from fastspecfit.continuum import eval_smooth_continuum
+    from fastspecfit.models import _get_smooth_splines
+
     apercorr = fastspec['APERCORR']
     fullwave = np.hstack(data['wave'])
 
-    contmodel = CTools.build_stellar_continuum(
-        templates.flux_nolines, specphot['COEFF'],
-        vdisp=templates.vdisp_kernel(specphot['VDISP']),
-        tauv=specphot['TAUV'], dust_slope=get_dust_slope(specphot))
+    contmodel, parts = _build_continuum(CTools, specphot, mode)
+    parts = [(label, color, CTools.continuum_to_spectroscopy(flux, interp=True) / apercorr)
+             for label, color, flux in parts]
     _desicontinuum = CTools.continuum_to_spectroscopy(contmodel, interp=True)
     desicontinuum = [_desicontinuum[campix[0]:campix[1]] / apercorr
                      for campix in data['camerapix']]
@@ -848,8 +954,14 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
         resid[I] = 0.
         desiresiduals.append(resid)
 
-    if np.all(specphot['COEFF'] == 0.) or no_smooth_continuum:
+    if not np.any(contmodel > 0.) or no_smooth_continuum:
         fullsmoothcontinuum = np.zeros_like(fullwave)
+    elif all(f'SMOOTHKNOTS_{cam.upper()}' in fastspec.colnames for cam in data['cameras']):
+        # use the original fit
+        splines = _get_smooth_splines(fastspec, data['cameras'])
+        fullsmoothcontinuum = np.hstack([
+            eval_smooth_continuum(wave, *splines[cam.upper()]) if cam.upper() in splines else np.zeros_like(wave)
+            for cam, wave in zip(data['cameras'], data['wave'])])
     elif smooth_legacy is not None:
         smooth_window, smooth_step = smooth_legacy
         fullsmoothcontinuum = _smooth_continuum_legacy(
@@ -879,6 +991,7 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, templates,
         'fullsmoothcontinuum': fullsmoothcontinuum,
         'desismoothcontinuum': desismoothcontinuum,
         'desiemlines':         desiemlines,
+        'parts':               parts,
     }
 
 
@@ -1366,21 +1479,20 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     target = _target_label(metadata, coadd_type)
 
     if not fitstack:
-        sedwave, sedmodel, sedphot, phot_tbl = _build_sed_model(
-            CTools, templates, specphot, metadata, phot, redshift, phot_wavelims, allfilters)
+        sedwave, sedmodel, sedphot, phot_tbl, sedparts = _build_sed_model(
+            CTools, specphot, metadata, phot, mode, phot_wavelims, allfilters)
 
     linetable, line_stats = None, None
     if not fastphot:
         linetable, line_stats = _compute_line_stats(EMFit, fastspec, data, redshift)
 
     leg, leg_broad, leg_narrow, leg_uv = _build_legend(
-        metadata, specphot, fastspec, phot, fastphot, fitstack, redshift,
-        line_stats=line_stats)
+        metadata, specphot, fastspec, phot, mode, redshift, line_stats=line_stats)
 
     specmodels = None
     if not fastphot:
         specmodels = _build_spectral_models(
-            CTools, EMFit, data, fastspec, specphot, templates, fitstack,
+            CTools, EMFit, data, fastspec, specphot, mode,
             no_smooth_continuum, emline_snrmin, redshift,
             smooth_knot_spacing=smooth_knot_spacing,
             smooth_legacy=smooth_legacy)
@@ -1436,6 +1548,12 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     if not fastphot:
         specax.plot(fullwave/1e4, specmodels['fullsmoothcontinuum'], color='gray', alpha=0.4)
         specax.plot(fullwave/1e4, specmodels['fullcontinuum'], color='k', alpha=0.6)
+        for icam, (ss, ee) in enumerate(data['camerapix']):
+            for label, color, flux in specmodels['parts']:
+                # skip the ones which are negligible, e.g., dust at most redshifts
+                if np.max(flux) < 0.01 * np.max(specmodels['fullcontinuum']):
+                    continue
+                specax.plot(fullwave[ss:ee]/1e4, flux[ss:ee], color=color, lw=2, ls='--', alpha=0.8, zorder=3)
 
         spec_ymin, spec_ymax = 1e6, -1e6
         desimodelspec = []
@@ -1513,10 +1631,14 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 medmag = 0.0
             sedmodel_abmag = np.zeros_like(templates.wave) + medmag
         else:
-            #flam = sedmodel / FLUXNORM / CTools.massnorm
-            #np.savetxt('makani-sed.txt', np.array([[sedwave], [flam]]).squeeze().T)
-            factor = 10**(0.4 * 48.6) * sedwave**2 / (C_LIGHT * 1e13) / FLUXNORM / CTools.massnorm # [erg/s/cm2/A --> maggies]
-            sedmodel_abmag = -2.5*np.log10(sedmodel * factor)
+            def flam2abmag(wave, flam):
+                # [erg/s/cm2/A --> maggies]
+                return -2.5*np.log10(flam * 10**(0.4 * 48.6) * wave**2 / (C_LIGHT * 1e13) / FLUXNORM)
+
+            sedmodel_abmag = flam2abmag(sedwave, sedmodel)
+            for label, color, partwave, partflux in sedparts:
+                sedax.plot(partwave / 1e4, flam2abmag(partwave, partflux), color=color,
+                           lw=2, ls='--', alpha=0.8, zorder=1, label=label)
             sedax.plot(sedwave / 1e4, sedmodel_abmag, color='grey', # ='~tan'
                        alpha=0.9, zorder=1)
 
@@ -1608,6 +1730,8 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             bands_fit = np.array(list(unpack_fitbits(specphot['PHOT_FITBITS'], phot.bands).values()))
             excluded = (np.any(bands_fit) & ~bands_fit & phot.bands_to_fit &
                         (np.squeeze(phot_tbl['nanomaggies_ivar']) > 0.))
+            if 'quasar' in mode.components: # the optical bands are never fit
+                excluded &= np.squeeze(phot_tbl['lambda_eff']) > QuasarContinuum.MIN_PHOTWAVE
         else:
             bands_fit = phot.bands_to_fit
             excluded = np.zeros(len(phot.bands), dtype=bool)
@@ -1665,16 +1789,14 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         sedax.text(0.02, 0.94, txt, ha='left', va='top',
                    transform=sedax.transAxes, fontsize=legfntsz)#, bbox=bbox)
 
-        txt = '\n'.join((
-            #r'{}'.format(leg['fagn']),
-            r'{}'.format(leg['zzsun']),
-            r'{}'.format(leg['tauv']),
-            r'{}'.format(leg['sfr']),
-            r'{}'.format(leg['age']),
-            r'{}'.format(leg['mstar']),
-            ))
+        txt = '\n'.join(leg['sed'])
         sedax.text(legxpos, legypos2, txt, ha='right', va='bottom',
                     transform=sedax.transAxes, fontsize=legfntsz1, bbox=bbox)
+
+        if sedparts:
+            handles = [Line2D([0], [0], color=color, lw=2, ls='--', label=label)
+                       for label, color, _, _ in sedparts]
+            sedax.legend(handles=handles, loc='upper center', fontsize=legfntsz1, framealpha=0.5)
 
         if not fastphot:
             # draw lines connecting the SED and spectral plots
@@ -1949,9 +2071,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         txt += [
             #r'{}'.format(leg['zwarn']),
             #'',
-            r'{}'.format(leg['vdisp']),
+            *leg['width'],
             '',
-            r'{}'.format(leg['dn4000_model']),
+            *leg['spectrum'],
         ]
 
         fig.text(leftpos, toppos, '\n'.join(txt), ha='left', va='top', fontsize=legfntsz,
@@ -2006,7 +2128,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
 
         txt += [
             #r'{}'.format(leg['zwarn']),
-            r'{}'.format(leg['vdisp']),
+            *leg['width'],
         ]
         if 'dv_narrow' in legkeys or 'dv_uv' in leg_uv.keys() or 'dv_broad' in leg_broad.keys():
             txt += ['']
@@ -2044,9 +2166,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             txt += [r'{}'.format(leg['absmag_gr'])]
         if 'absmag_rz' in legkeys:
             txt += [r'{}'.format(leg['absmag_rz'])]
-        txt += ['', r'{}'.format(leg['dn4000_model'])]
-        if 'dn4000_spec' in legkeys:
-            txt += [r'{}'.format(leg['dn4000_spec'])]
+        txt += [''] + leg['spectrum']
 
         #fig.text(startpos+deltapos, toppos, '\n'.join(txt), ha='left', va='top',
         boxes += [fig.text(boxpos[ibox], toppos, '\n'.join(txt), ha='left', va='top',
@@ -2230,10 +2350,6 @@ def fastqa(args=None, comm=None):
     metadata, specphot, fastfit = catalog.meta, catalog.specphot, catalog.fastfit
     coadd_type, mode = catalog.coadd_type, catalog.mode
     fastphot = fastfit is None
-
-    if 'stellar' not in mode.components:
-        log.critical(f'QA figures of the {mode.name} mode are not supported yet.')
-        sys.exit(1)
 
     if coadd_type in ('custom', 'stacked') and args.redrockfiles is None:
         log.critical(f'--redrockfiles is required if coadd_type=={coadd_type}')
