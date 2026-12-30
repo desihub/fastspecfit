@@ -26,7 +26,8 @@ Fitting Individual Objects
 photometry for one or more objects, taking one or more `Redrock`_ redshift
 catalogs as input. ``fastphot`` models only the broadband photometry and is
 significantly faster. Both tools write results to a multi-extension FITS file
-described in the :ref:`data model<fastspec datamodel>` pages.
+described in the :ref:`data model<fastspec datamodel>` pages. To fit quasars, see
+:ref:`fastqso<fastqso example>`.
 
 .. dropdown:: Click to view the fastspec help message.
 
@@ -79,12 +80,12 @@ described in the :ref:`data model<fastspec datamodel>` pages.
           --templates TEMPLATES
                                 Optional full path and filename to the templates. (default: None)
           --templateversion TEMPLATEVERSION
-                                Template version number. (default: 4.0.0)
+                                Template version number. (default: 4.1.0)
           --imf IMF             Initial mass function. (default: chabrier)
           --emlinesfile EMLINESFILE
                                 Table of all the known emission lines. (default: None)
           --constraintsfile CONSTRAINTSFILE
-                                YAML file with the emission lines to fit and their constraints. (default: None)
+                                YAML file with the emission lines to fit and their constraints; the default depends on the fitting mode. (default: None)
           --cosmology {flatLCDM}
                                 Use an alternate cosmology model instead of the tabulated DESI fiducial cosmology. (default: None)
           --omega-m OMEGA_M     Matter density parameter; only used with --cosmology flatLCDM (h is fixed at 1). (default: 0.3)
@@ -108,8 +109,8 @@ described in the :ref:`data model<fastspec datamodel>` pages.
                                 Minimum and maximum velocity dispersion in km/s, given as two space-separated values, e.g. --vdisp-bounds 50 500. (default: (50.0, 500.0))
           --tauv-bounds MIN MAX
                                 Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; equal values fix tau(V), e.g. --tauv-bounds
-                                0 0. (default: (0.0, 2.0))
-          --fit-dust-slope      Fit for the power-law slope of the dust attenuation curve, which is otherwise fixed at -0.7. (default: False)
+                                0 0. If not set, use 0 2, or fix tau(V) at zero for quasars. (default: None)
+          --fit-dust-slope      Fit for the power-law slope of the dust attenuation curve, which is otherwise fixed at -0.7 (or -1.2 for quasars, which do not support this option). (default: False)
           --dust-slope-bounds MIN MAX
                                 Minimum and maximum slope of the dust attenuation curve, given as two space-separated values; implies --fit-dust-slope, except that equal values
                                 fix the slope, e.g. --dust-slope-bounds -1 -1. If not set, --fit-dust-slope uses -1.3 -0.4. (default: None)
@@ -242,6 +243,25 @@ results:
 
   * *Lower-right panel*: Zoomed panels showing the data and best-fit model for
     all the emission lines within the observed spectral range.
+
+.. _`fastqso example`:
+
+Running fastqso
+~~~~~~~~~~~~~~~
+
+``fastqso`` is an experimental version of ``fastspec`` for quasars. It has the same
+options, but models the continuum as a power law, iron emission, the Balmer continuum,
+and hot dust instead of stars, and has its own line list. It fits every object as a
+quasar, so select them first, e.g., using the spectral type from Redrock::
+
+  fastqso $DESI_SPECTRO_REDUX/loa/healpix/main/dark/366/36618/redrock-main-dark-36618.fits \
+    --targetids 39627386240634010 --outfile ./fastqso-example.fits
+
+  fastqa ./fastqso-example.fits --outdir ./
+
+See the :ref:`fastqso data model<fastqso datamodel>` for the components of the model, the
+output columns, and the known limitations. The options for the stars, such as
+``--vdisp-bounds``, are ignored.
 
 .. _`custom line list`:
 
@@ -825,6 +845,9 @@ All the options which affect the fitting results (e.g., ``--nmonte``,
 ``--uncertainty-floor``, or ``--no-broadlinefit``) are the same as for
 ``fastspec`` and ``fastphot``.
 
+Use ``--mode fastqso`` to fit quasars with :ref:`fastqso<fastqso example>`. It fits all the
+targets, so use ``--samplefile`` with a list of quasars.
+
 Slurm Batch Jobs
 ~~~~~~~~~~~~~~~~
 
@@ -858,7 +881,7 @@ program, e.g., ``sv3-dark``.
 
 Other options:
 
-* ``--mode fastphot`` merges the ``fastphot`` files.
+* ``--mode fastphot`` merges the ``fastphot`` files (and similarly for ``fastqso``).
 * ``--samplefile`` merges the files of a sample, and ``--merge-suffix`` sets the
   name of the catalog.
 * ``--merge-format fits`` writes one FITS catalog for each survey and program.

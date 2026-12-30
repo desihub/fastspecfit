@@ -36,7 +36,7 @@ def _unmasked(wave, coadd, targetid):
 
 
 @pytest.mark.parametrize('output', ['fastspec_output', 'fastspec_smooth_output', 'fastspec_nondefault_output',
-                                    'fastspec_fixedtauv_output'])
+                                    'fastspec_fixedtauv_output', 'fastqso_output'])
 def test_reproduce_models(output, request, coadd, templates):
     """With the resolution matrix, the models match the MODELS extension."""
     from fastspecfit.models import build_models

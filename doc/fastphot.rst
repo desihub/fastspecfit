@@ -61,7 +61,7 @@ Required Header Keywords
     ======== ================ ===== ==============================================================================
     SPECPROD iron             str   Spectroscopic production name
     COADDTYP healpix          str   Type of spectral coadd (healpix,cumulative,pernight,perexp)
-    FITMODE  fastphot         str   Fitting mode (fastspec|fastphot|stackfit); not present before version 4.0.0.
+    FITMODE  fastphot         str   Fitting mode (fastspec|fastphot|fastqso|stackfit); not present before version 4.0.0.
     INPUTZ   F                bool  Input redshifts provided.
     INPUTS   F                bool  Input seeds provided.
     CONSAGE  F                bool  Stellar population synthesis ages constrained by redshift.
@@ -234,26 +234,10 @@ Name                          Type         Units                         Descrip
                    FIBER [2]_        int32                               Fiber number.
                    EXPID [3]_        int32                               Exposure ID number.
                          SEED        int64                               Random seed used for Monte Carlo realizations.
-                        COEFF   float32[5]  1e-17 erg / (Angstrom cm2 s) Stellar continuum coefficients.
                CHI2_PHOT [6]_      float64                               Chi-squared of the stellar continuum fit to the broadband photometry.
                    NDATA_PHOT        int32                               Number of bandpasses used to compute CHI2_PHOT.
             PHOT_FITBITS [7]_        int32                               Bitmask of the bandpasses which were fit.
                    NFREE_CONT        int32                               Number of free parameters of the stellar continuum fit.
-                        VDISP      float32                        km / s Stellar velocity dispersion.
-                         TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
-                    TAUV_IVAR      float32                               Inverse variance of TAUV.
-                   DUST_SLOPE      float32                               Power-law slope of the dust attenuation curve; see :ref:`dust slope notes`.
-              DUST_SLOPE_IVAR      float32                               Inverse variance of DUST_SLOPE; zero if it is fixed (the default).
-                          AGE      float32                           Gyr Light-weighted age (at rest-frame 5500 Angstrom).
-                     AGE_IVAR      float32                      1 / Gyr2 Inverse variance of AGE.
-                        ZZSUN      float32                               Logarithmic stellar metallicity relative to solar.
-                   ZZSUN_IVAR      float32                               Inverse variance of ZZSUN.
-                     LOGMSTAR      float32                          Msun Logarithmic stellar mass (h=1.0, Chabrier 2003 IMF).
-                LOGMSTAR_IVAR      float32                     1 / Msun2 Inverse variance of LOGMSTAR.
-                          SFR      float32                     Msun / yr Star formation rate averaged over the last 100 Myr (h=1.0, Chabrier 2003 IMF).
-                     SFR_IVAR      float32                   yr2 / Msun2 Inverse variance of SFR.
-                 DN4000_MODEL      float32                               Narrow 4000-A break index of the best-fitting continuum model.
-            DN4000_MODEL_IVAR      float32                               Inverse variance of DN4000_MODEL.
        FLUX_SYNTH_PHOTMODEL_G      float32                          nmgy *g*-band flux (in the PHOTSYS system) synthesized from the best-fitting photometric model.
        FLUX_SYNTH_PHOTMODEL_R      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *r*-band.
        FLUX_SYNTH_PHOTMODEL_Z      float32                          nmgy Like FLUX_SYNTH_PHOTMODEL_G but in the *z*-band.
@@ -343,6 +327,22 @@ ABSMAG00_SYNTH_IVAR_TWOMASS_J      float32                      1 / mag2 Inverse
          FOIII_5007_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FOIII_5007_CONT.
                  FHALPHA_CONT      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at 6564.6 A in the rest frame.
             FHALPHA_CONT_IVAR      float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of FHALPHA_CONT.
+                        COEFF   float32[5]  1e-17 erg / (Angstrom cm2 s) Stellar continuum coefficients.
+                        VDISP      float32                        km / s Stellar velocity dispersion.
+                         TAUV      float32                               *V*-band dust optical depth of the integrated stellar population.
+                    TAUV_IVAR      float32                               Inverse variance of TAUV.
+                   DUST_SLOPE      float32                               Power-law slope of the dust attenuation curve; see :ref:`dust slope notes`.
+              DUST_SLOPE_IVAR      float32                               Inverse variance of DUST_SLOPE; zero if it is fixed (the default).
+                          AGE      float32                           Gyr Light-weighted age (at rest-frame 5500 Angstrom).
+                     AGE_IVAR      float32                      1 / Gyr2 Inverse variance of AGE.
+                        ZZSUN      float32                               Logarithmic stellar metallicity relative to solar.
+                   ZZSUN_IVAR      float32                               Inverse variance of ZZSUN.
+                     LOGMSTAR      float32                          Msun Logarithmic stellar mass (h=1.0, Chabrier 2003 IMF).
+                LOGMSTAR_IVAR      float32                     1 / Msun2 Inverse variance of LOGMSTAR.
+                          SFR      float32                     Msun / yr Star formation rate averaged over the last 100 Myr (h=1.0, Chabrier 2003 IMF).
+                     SFR_IVAR      float32                   yr2 / Msun2 Inverse variance of SFR.
+                 DN4000_MODEL      float32                               Narrow 4000-A break index of the best-fitting continuum model.
+            DN4000_MODEL_IVAR      float32                               Inverse variance of DN4000_MODEL.
 ============================= ============ ============================= ============================================
 
 .. [1] Only for healpix coadds.

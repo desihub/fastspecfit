@@ -179,6 +179,21 @@ def test_fastspec(fastspec_output):
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+def test_fastqso(fastqso_output):
+    """fastqso uses its own line list and fits every component with data."""
+    import fitsio
+    from desiutil.depend import getdep
+    header = fitsio.read_header(fastqso_output)
+    assert header['FITMODE'] == 'fastqso'
+    assert getdep(header, 'CONSTRAINTS_FILE').endswith('emline-constraints-qso.yaml')
+    specphot, lines = [fitsio.read(fastqso_output, ext) for ext in ('SPECPHOT', 'FASTSPEC')]
+    assert 'VDISP' not in specphot.dtype.names
+    assert {'HEII_1640_FLUX', 'CIV_1549_WING_FLUX', 'CIV_1549_TOTAL_FWHM'} <= set(lines.dtype.names)
+    for col in ('PL_SLOPE', 'PL_FLUX', 'FE_FLUX', 'BALMERCONT_FLUX', 'HOTDUST_FLUX', 'WARMDUST_FLUX'):
+        assert np.all(specphot[f'{col}_IVAR'] > 0.), col
+
+
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 def test_fastspec_hii_morelines(fastspec_hii_output):
     """The HII-region maximal line list (81 lines) exceeds the FITS 999-column
     limit, triggering the FASTSPEC/MORELINES HDU split (see issue #236)."""
@@ -482,12 +497,13 @@ def test_qa_constraintsfile(fastphot_output, filenames, templates, outdir):
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
-def test_qa_fastspec(fastspec_output, filenames, templates, outdir):
-    """Test that fastqa runs and produces output for a fastspec file."""
+@pytest.mark.parametrize('output', ['fastspec_output', 'fastqso_output'])
+def test_qa_fastspec(output, request, filenames, templates, outdir):
+    """Test that fastqa runs and produces output for a fastspec or fastqso file."""
     from pathlib import Path
     from fastspecfit.qa import fastqa, parse as qa_parse
-    qa_outdir = str(outdir / 'qa_fastspec')
-    cmd = (f'fastqa {fastspec_output} '
+    qa_outdir = str(outdir / f'qa_{output}')
+    cmd = (f'fastqa {request.getfixturevalue(output)} '
            f'--redrockfiles {filenames["redrockfile"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--templates {templates} --outdir {qa_outdir} --overwrite')

@@ -100,7 +100,7 @@ class Templates(object):
     FE_PIXKMS = 75.  # [km/s]
     FE_PIXKMS_BOUNDS = (1075., 7500.)
 
-    DEFAULT_TEMPLATEVERSION = '4.0.0'
+    DEFAULT_TEMPLATEVERSION = '4.1.0'
     DEFAULT_IMF = 'chabrier'
 
     def __init__(self, template_file=None, template_version=None, imf=None,
@@ -222,8 +222,7 @@ class Templates(object):
                 raise IOError(errmsg)
             self.dustflux = T['DUSTFLUX'].read()[keeplo:keephi]
 
-        # Iron emission of quasars, for the still-in-development fastqso mode;
-        # only in version 4.1.0 and later, unless built with --no-agn.
+        # Iron emission of quasars, for the fastqso mode; only in version 4.1.0 and later, unless built with --no-agn.
         self.fe = {} # empty for the older templates
         if 'FE' in T:
             self.fewave = T['FEWAVE'].read()

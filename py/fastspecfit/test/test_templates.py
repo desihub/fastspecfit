@@ -221,6 +221,10 @@ def test_components(components_file, loaded_T):
 
     T = Templates(template_file=components_file)
     assert (T.logzsol, T.ntemplates) == (0., loaded_T.ntemplates)
+    # only version 4.1.0 and later has iron templates
+    assert T.fe == {}
+    I = (loaded_T.fewave > 2250.) & (loaded_T.fewave < 2650.)
+    assert trapz(loaded_T.fe['COMBINED'][I], x=loaded_T.fewave[I]) == pytest.approx(1.)
     for col in ('age', 'mstar', 'sfr', 'dt'):
         np.testing.assert_array_equal(T.info[col], loaded_T.info[col])
 

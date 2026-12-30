@@ -140,6 +140,20 @@ def fastspec_output(filenames, templates):
 
 
 @pytest.fixture(scope='session')
+def fastqso_output(filenames, templates, outdir):
+    """fastqso at a redshift (not the real one of this galaxy) where it fits all
+    the components of the continuum."""
+    from fastspecfit.fastspecfit import fastqso, parse
+    outfile = os.path.join(outdir, 'fastqso.fits')
+    cmd = (f'fastqso {filenames["redrockfile"]} -o {outfile} --input-redshifts 1.2 '
+           f'--targetids 39633345008634465 --redux_dir {filenames["redux_dir"]} '
+           f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
+           f'--specprod {filenames["specprod"]} --templates {templates} --write-models --nmonte 5')
+    fastqso(args=cmd.split()[1:])
+    yield outfile
+
+
+@pytest.fixture(scope='session')
 def wing_constraints():
     """Default constraints (which include an optional [OIII] wing) plus some settings
     which are off by default, as a dictionary."""

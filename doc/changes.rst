@@ -10,6 +10,11 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.2.0 (not released yet)
 ------------------------
 
+* Add an experimental mode for quasars, ``fastqso``; see :ref:`fastqso datamodel`.
+  Use version 4.1.0 of the templates by default, which has new iron templates but
+  does not change the other results. Also, move the columns for the stars,
+  including ``COEFF``, to the end of the ``SPECPHOT`` table [`PR #361`_].
+
 * Fit an optional wing to the [OIII] 4959,5007 doublet by default, which adds the
   ``OIII_4959_WING`` and ``OIII_5007_WING`` columns; if there is a wing,
   ``OIII_5007_FLUX`` is only the flux of the core. Use ``--no-optional-lines`` for
@@ -25,6 +30,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 
 .. _`PR #356`: https://github.com/desihub/fastspecfit/pull/356
 .. _`PR #359`: https://github.com/desihub/fastspecfit/pull/359
+.. _`PR #361`: https://github.com/desihub/fastspecfit/pull/361
 
 4.1.0 (2026-12-29)
 ------------------
