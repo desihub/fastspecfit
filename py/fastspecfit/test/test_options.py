@@ -19,9 +19,10 @@ NONDEFAULT = {
     'seed': 0, 'input_seeds': '3,4', 'nmonte': 0,
     'zmin': 0.1, 'vdisp_nominal': 200., 'vdisp_bounds': [0., 300.],
     'tauv_bounds': [0., 0.], 'fit_dust_slope': True, 'dust_slope_bounds': [-1., -0.5], 'vdisp_nbin': 8, 'broadlinefit': False,
+    'optional_lines': False,
     'ignore_photometry': True, 'use_quasarnet': False, 'constrain_age': True,
     'no_smooth_continuum': True, 'smooth_knot_spacing': 300.,
-    'uncertainty_floor': 0., 'fluxcal_uncertainty': 0.03, 'minsnr_balmer_broad': 0., 'write_models': True,
+    'uncertainty_floor': 0., 'fluxcal_uncertainty': 0.03, 'write_models': True,
 }
 
 

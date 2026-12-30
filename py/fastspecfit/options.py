@@ -196,6 +196,8 @@ def add_fitting_options(parser):
     group.add_argument('--vdisp-nbin', type=int, default=6, help='Number of grid points for the velocity dispersion chi2 scan.')
     group.add_argument('--no-broadlinefit', default=True, action='store_false', dest='broadlinefit',
                        help='Do not model broad Balmer and helium line-emission.')
+    group.add_argument('--no-optional-lines', default=True, action='store_false', dest='optional_lines',
+                       help='Do not fit the optional groups of emission lines in the constraints file, e.g., the [OIII] wings.')
     group.add_argument('--ignore-photometry', default=False, action='store_true', help='Ignore the broadband photometry during model fitting.')
     group.add_argument('--ignore-quasarnet', dest='use_quasarnet', default=True, action='store_false', help='Do not use QuasarNet to improve QSO redshifts.')
     group.add_argument('--constrain-age', action='store_true', help='Constrain the age of the SED.')
@@ -206,7 +208,6 @@ def add_fitting_options(parser):
                        help='Fractional uncertainty of the flux calibration at 3600 and 9800 Angstroms, modeled as a linear tilt '
                        'of the whole spectrum in the joint fit to the spectrum and photometry; zero for none. If not set, use '
                        f'{FLUXCAL_UNCERTAINTY}, or zero for stacked spectra.')
-    group.add_argument('--minsnr-balmer-broad', type=float, default=2.5, help='Minimum broad Balmer S/N to force broad+narrow-line model.')
 
     group = parser.add_argument_group('Output')
     group.add_argument('--write-models', action='store_true', help='Write the best-fitting model spectra to a MODELS extension.')

@@ -157,9 +157,10 @@ class TestLoading:
 
 class TestConsistencyCheck:
 
-    def test_bundled_files_pass(self, line_table):
+    def test_bundled_files_pass(self):
         from fastspecfit.emlines import EmlineConstraints
-        EmlineConstraints(line_table=line_table)   # must not raise
+        from fastspecfit.linetable import LineTable
+        EmlineConstraints(line_table=LineTable().table)   # must not raise
 
     def test_select_lines(self, ec):
         """Only the lines in the constraints file are fit."""
@@ -221,7 +222,7 @@ class TestConsistencyCheck:
         (lambda raw, group: group(raw, 'forbidden')['members'].append('civ_1549'), 'more than once'),
         (lambda raw, group: group(raw, 'forbidden')['members'].remove('oi_6300'), 'missing lines'),
         (lambda raw, group: [raw['profiles'][p]['fixed_lines'].append('pa9') for p in raw['profiles']], 'not fit in any'),
-        (lambda raw, group: raw['moments'][0]['lines'].append('pa9'), 'moment group'),
+        (lambda raw, group: raw.update(moments=[{'label': 'PA9', 'lines': ['pa9']}]), 'moment group'),
         (lambda raw, group: raw['amplitude_constraints']['fixed'][0].update(ref='pa9'), "amplitude constraint of 'nii_6548'"),
     ])
     def test_rules(self, ec, tmp_path, edit, match):
@@ -243,7 +244,7 @@ class TestConsistencyCheck:
         (lambda raw, wing: raw['combined'][0].update(label='oiii_5007'), 'same name'),
         (lambda raw, wing: wing['initial'].update(sigma=2000.), 'outside its bounds'),
         (lambda raw, wing: wing['test'].update(snr=3.), 'can only have'),
-        (lambda raw, wing: wing['test'].update(wider_than='oiii_4959_wing'), 'another group'),
+        (lambda raw, wing: wing['test'].update(min_core_snr=-1.), 'min_core_snr'),
         (lambda raw, wing: raw['profiles']['narrow_only']['kinematic_groups'][0].update(test={}), "'global' section"),
         (lambda raw, wing: raw['combined'][0]['lines'].append('hbeta'), 'different wavelengths'),
         (lambda raw, wing: None, None), # no errors
@@ -272,6 +273,10 @@ class TestConsistencyCheck:
         # the ratio of the doublet is inherited
         ratios = {entry['line']: (entry['ref'], entry['factor']) for entry in ec.amplitude_fixed}
         assert ratios['oiii_4959_wing'] == ('oiii_5007_wing', ratios['oiii_4959'][1])
+
+        # optional lines are not masked if they are not fit
+        assert not ec.unmasked_lines
+        assert EmlineConstraints(str(filename), optional_lines=False).unmasked_lines == {'oiii_4959_wing', 'oiii_5007_wing'}
 
         # catalogs from before the wing was added
         older = [f'{name.upper()}_AMP' for name in names if not name.endswith('_wing')]
@@ -474,8 +479,8 @@ class TestAmplitudeConstraints:
         # Derived from the constraint file, in rest-wavelength order.
         assert ec.ratio_columns(line_table) == [
             'MGII_DOUBLET_RATIO', 'NEV_DOUBLET_RATIO', 'OII_DOUBLET_RATIO',
-            'NEIII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO', 'OI_DOUBLET_RATIO',
-            'NII_DOUBLET_RATIO', 'SII_DOUBLET_RATIO', 'OIIRED_DOUBLET_RATIO',
+            'NEIII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO_WING',
+            'OI_DOUBLET_RATIO', 'NII_DOUBLET_RATIO', 'SII_DOUBLET_RATIO', 'OIIRED_DOUBLET_RATIO',
             'ARIII_DOUBLET_RATIO']
 
     def test_ratio_columns_skip_missing_lines(self, ec, line_table):
@@ -607,7 +612,7 @@ class TestAmplitudeConstraints:
     def test_allow_negative_bounds(self, ec, line_table, tmp_path, allow_negative):
         from fastspecfit.emlines import EmlineConstraints, EMFitTools, ParamType
         outfile = self._write_allow_negative(ec, tmp_path, allow_negative)
-        ec2 = EmlineConstraints(constraints_file=outfile, line_table=line_table)
+        ec2 = EmlineConstraints(constraints_file=outfile)
         assert ec2.allow_negative is allow_negative
 
         # every amplitude lower bound (excluding the doublet ratios, which

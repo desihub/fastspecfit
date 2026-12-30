@@ -453,18 +453,19 @@ profiles:
 
 
 # =============================================================================
-# SECTION 4: Non-parametric spectral moments
+# SECTION 4: Non-parametric spectral moments  (optional)
 # =============================================================================
 # Lines (or line groups) for which non-parametric flux moments are measured
 # in addition to the fitted Gaussian parameters.  Each entry maps an output
 # column prefix (label), e.g., HBETA_MOMENT1, to one or more line names.
 # Multiple lines with the same label are aggregated before moment computation
 # (e.g. a doublet treated as a single feature).
-
-moments:
-  - label: MGII_2800
-    lines: [mgii_2796, mgii_2803]
-  - label: HBETA
-    lines: [hbeta]
-  - label: OIII_5007
-    lines: [oiii_5007]
+#
+# None are measured by default, because they are sensitive to noise far from the
+# line, and because they use the pixels within 5 sigma of the first line, so they
+# depend on the model if a line has more than one component. For example:
+#
+#   moments:
+#     - {label: MGII_2800, lines: [mgii_2796, mgii_2803]}
+#     - {label: HBETA,     lines: [hbeta]}
+#     - {label: OIII_5007, lines: [oiii_5007]}

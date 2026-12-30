@@ -137,7 +137,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 ### Bundled Data Files (`py/fastspecfit/data/`)
 
 - `emlines.ecsv` — table of all known emission lines (wavelengths, references, labels); shared by all the line lists
-- `emline-constraints.yaml` — default line list: a line is fit only if it is placed in this file. Also sets the role (narrow, broad, or broad_balmer) and priors of each line, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters. Optional sections and settings (`components`, `combined`, and `initial` and `test` of a kinematic group) add components to a line and test whether they are needed (`select_linemodel` in `emlines.py`). Existing files must keep working with the same results
+- `emline-constraints.yaml` — default line list, including an optional [OIII] wing: a line is fit only if it is placed in this file. Also sets the role (narrow, broad, or broad_balmer) and priors of each line, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters. Optional sections and settings (`components`, `combined`, and `initial` and `test` of a kinematic group) add components to a line and test whether they are needed (`select_linemodel` in `emlines.py`). Existing files must keep working with the same results
 - `emline-constraints-hii.yaml` — line list for HII-region fitting; select with `--constraintsfile`
 - `emline-constraints-v3.yaml` — line list of the catalogs from before version 4.0.0, for `fastqa` and `build_models`; do not use it for new fits
 - `legacysurvey-dr9.yaml` (default) / `legacysurvey-dr10.yaml` / `legacysurvey-dr11.yaml` — photometric filter/band configuration
@@ -148,7 +148,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 
 ### Performance-Critical Code
 
-Read FITS tables with `util.read_table`, not `fitsio.read(columns=...)` or `rows=...`, which is very slow on the NERSC compute nodes (except for tables which may not fit in memory).
+Read FITS tables with `util.read_table`, not `fitsio.read(columns=...)` or `rows=...`, which is very slow on the NERSC compute nodes (except for tables which may not fit in memory). `read_table` does not help with many small output files: `fitsio` takes about 0.4 s per table to parse the ~1000 columns, however few rows there are. To analyze thousands of objects, fit them with `mpi-fastspecfit --samplefile`, merge the catalogs (`--merge`), and read the result with `io.read_fastspecfit`.
 
 Numba `@jit` decorators are used heavily in `emline_fit/`, `continuum.py`, `vdisp.py`, `resolution.py`, `igm.py`, and `util.py`. Expect JIT compilation overhead on first call.
 

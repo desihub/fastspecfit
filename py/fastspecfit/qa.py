@@ -2053,22 +2053,23 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                  fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
         ibox += 1
 
-        # emission-line fit: chi2, equivalent widths, and line ratios
+        # equivalent widths and line ratios
         lines = {**leg_uv, **leg_narrow}
         ews = [value for key, value in lines.items() if key.startswith('ew')]
         ratios = [value for key, value in lines.items() if not key.startswith('ew')]
-        txt = [leg['rchi2_line']]
-        for section in (ews, ratios):
-            if section:
-                txt += [''] + section
-        boxes += [fig.text(boxpos[ibox]-adjust*2, toppos, '\n'.join(txt), ha='left', va='top',
-                           fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
+        txt = ews + ([''] if ews and ratios else []) + ratios
+        if txt:
+            boxes += [fig.text(boxpos[ibox]-adjust*2, toppos, '\n'.join(txt), ha='left', va='top',
+                               fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
         ibox += 1
 
-        # tests of the broad Balmer lines and any optional kinematic groups
+        # chi2 of the emission-line fit, and the tests of the broad Balmer lines
+        # and any optional kinematic groups
+        txt = [leg['rchi2_line']]
         if leg_broad:
-            boxes += [fig.text(boxpos[ibox]-adjust*1, toppos, '\n'.join(leg_broad.values()), ha='left', va='top',
-                               fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
+            txt += [''] + list(leg_broad.values())
+        boxes += [fig.text(boxpos[ibox]-adjust*1, toppos, '\n'.join(txt), ha='left', va='top',
+                           fontsize=legfntsz, bbox=bbox, linespacing=1.4)]
 
         # use a smaller font if the text does not fit, e.g., with several
         # optional kinematic groups

@@ -26,7 +26,9 @@ class LineMasker(object):
 
     """
     def __init__(self, emline_table, constraints):
-        self.emline_table = emline_table
+        # leave out the lines of any kinematic groups with 'mask: false'
+        masked = [name not in constraints.unmasked_lines for name in emline_table['name']]
+        self.emline_table = emline_table[masked]
         self.constraints  = constraints
 
 

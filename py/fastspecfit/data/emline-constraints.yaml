@@ -42,16 +42,16 @@
 # =============================================================================
 # Each line in emlines.ecsv is one Gaussian. To fit a line with more than one,
 # list its additional components here and place each one in the profiles, below,
-# as for any other line. For example, this adds oiii_4959_wing and oiii_5007_wing
-# (i.e., the output columns OIII_4959_WING_* and OIII_5007_WING_*):
-#
-#   components:
-#     - {suffix: wing, lines: [oiii_4959, oiii_5007]}
+# as for any other line. For example, the suffix wing adds oiii_4959_wing and
+# oiii_5007_wing (i.e., the output columns OIII_4959_WING_* and OIII_5007_WING_*).
 #
 # A line can have any number of components with different suffixes. If both lines
 # of a doublet have a component, its amplitude ratio is constrained in the same
 # way as the doublet (with the suffix added to param_name), unless SECTION 1 has
 # an entry for the component.
+
+components:
+  - {suffix: wing, lines: [oiii_4959, oiii_5007]}
 
 
 # =============================================================================
@@ -197,6 +197,23 @@ global:
       prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
       final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
+    - name: wing
+      role: narrow
+      # Optional second component of [OIII] 4959,5007, e.g., from an outflow. It can
+      # be on either side of the core, and does not have to be broader. It is not
+      # masked, so that it does not change the continuum of the other objects.
+      anchor: oiii_5007_wing
+      bounds:
+        sigma:  {min: 1.0,     max: 1500.0}
+        vshift: {min: -1000.0, max: 1000.0}
+      members:
+        - oiii_4959_wing   # amplitude ratio as for the doublet itself
+      initial: {vshift: 0.0, sigma: 400.0}
+      prior: {vshift: 300.0, sigma: 200.0}
+      mask: false
+      test: {nsigma: 4.0, min_snr: 2.5, min_core_snr: 2.5, min_sigma: 0.0}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: null, delta_sigma_max: null}
+
 
 # =============================================================================
 # SECTION 3: Named kinematic profiles
@@ -221,16 +238,35 @@ global:
 #                               they replace those of the role, and the width of the line mask
 #                               is measured separately for this group, from its best-detected
 #                               line (or is the starting width, if no line is detected)
-#   test            [mapping] : makes the group optional, i.e., the object is fit with and
-#                               without it, and its lines are set to zero if it is not needed.
-#                               Only for groups in the global section. All the criteria must be
-#                               met, and each one is optional ("test: {}" uses the defaults):
-#                                 pvalue     - maximum probability that noise alone would give
-#                                              the same decrease in chi2 (default 0.01)
-#                                 min_snr    - minimum S/N of the best-detected line (default 0,
-#                                              i.e., at least one line must be in emission)
-#                                 min_sigma  - minimum line width [km/s] (default 0)
-#                                 wider_than - name of a line which must be narrower
+#   mask            [bool]    : whether to mask the lines when fitting the continuum (default
+#                               true). With false, the group does not change the continuum, so
+#                               use it for components which are within the mask of another line.
+#   test            [mapping] : makes the group optional: its lines are set to zero if they are
+#                               not needed. Only for groups in the global section. The broad
+#                               Balmer lines are tested first, without any of the optional
+#                               groups. Then, if the lines of the group are components
+#                               (SECTION 0), only the lines which they belong to (the core) are
+#                               fit with and without the group, with their own kinematics and
+#                               all the other lines subtracted. If the group is needed, the
+#                               core lines also keep their own kinematics in the final model.
+#                               Use --no-optional-lines to skip all of these groups.
+#                               All the criteria must be met, and each one is optional
+#                               ("test: {}" uses the defaults). The S/N is the amplitude
+#                               divided by the scatter of the surrounding residuals, per pixel,
+#                               of the best-detected line:
+#                                 nsigma       - minimum significance of the decrease in chi2,
+#                                                given the number of free parameters of the
+#                                                group (default 4, i.e., 22.1 for three)
+#                                 min_snr      - minimum S/N of the group (default 0, i.e., at
+#                                                least one line must be in emission)
+#                                 min_core_snr - minimum S/N of the core lines, without the
+#                                                group (if not, it is not tried, which saves
+#                                                time) and with it (default 0)
+#                                 min_sigma    - minimum line width [km/s] (default 0)
+#                               The broad_balmer group of the narrow_broad profile can also
+#                               have a test, but only with nsigma (default 4), min_snr (default
+#                               2.5), of either of the two reddest lines, and min_sigma (default
+#                               250). These lines must also be broader than the narrow ones.
 #                               The results are in the DELTA_<NAME>CHI2, DELTA_<NAME>NDOF, and
 #                               <NAME>_SNR columns, where <NAME> is the name of the group.
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
@@ -411,6 +447,7 @@ profiles:
         # Keep broad Balmer lines fully tied: faint higher-order members need
         # the constraint provided by the bright halpha_broad anchor.
         prior: {vshift: 500.0, sigma: 1000.0}
+        test: {nsigma: 4.0, min_snr: 2.5, min_sigma: 250.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
     free_lines:  []
@@ -425,34 +462,42 @@ profiles:
 
 
 # =============================================================================
-# SECTION 4: Non-parametric spectral moments
+# SECTION 4: Non-parametric spectral moments  (optional)
 # =============================================================================
 # Lines (or line groups) for which non-parametric flux moments are measured
 # in addition to the fitted Gaussian parameters.  Each entry maps an output
 # column prefix (label), e.g., HBETA_MOMENT1, to one or more line names.
 # Multiple lines with the same label are aggregated before moment computation
 # (e.g. a doublet treated as a single feature).
-
-moments:
-  - label: CIV_1549
-    lines: [civ_1549]
-  - label: MGII_2800
-    lines: [mgii_2796, mgii_2803]
-  - label: HBETA
-    lines: [hbeta]
-  - label: OIII_5007
-    lines: [oiii_5007]
+#
+# None are measured by default, because they are sensitive to noise far from the
+# line, and because they use the pixels within 5 sigma of the first line, so they
+# depend on the model if a line has more than one component. For example:
+#
+#   moments:
+#     - {label: CIV_1549,  lines: [civ_1549]}
+#     - {label: MGII_2800, lines: [mgii_2796, mgii_2803]}
+#     - {label: HBETA,     lines: [hbeta]}
+#     - {label: OIII_5007, lines: [oiii_5007]}
 
 
 # =============================================================================
 # SECTION 5: Sums of several components of a line  (optional)
 # =============================================================================
-# If a line has more than one component (SECTION 0), its individual Gaussians may
-# not be meaningful, so also measure their sum. Each entry maps a new output
-# column prefix (label) to components of the same line. The columns are the total
-# flux, the flux-weighted velocity shift, and the FWHM (_FLUX, _VSHIFT, and _FWHM,
-# and their inverse variances). They only include the components which are in the
-# best-fitting model. For example:
+# If a line has more than one component, including the narrow and broad Balmer
+# lines, also measure their sum. Each entry maps a new output column prefix (label)
+# to components of the same line. The columns are the total flux, the flux-weighted
+# velocity shift, and the full width at half maximum of the summed profile (_FLUX,
+# _VSHIFT, and _FWHM), and their inverse variances, which cannot be calculated from
+# the columns of the components because these are correlated. They only include the
+# components which are in the best-fitting model.
+# For example:
 #
 #   combined:
 #     - {label: OIII_5007_TOTAL, lines: [oiii_5007, oiii_5007_wing]}
+#     - {label: HALPHA_TOTAL,    lines: [halpha, halpha_broad]}
+#     - {label: HBETA_TOTAL,     lines: [hbeta, hbeta_broad]}
+#     - {label: HGAMMA_TOTAL,    lines: [hgamma, hgamma_broad]}
+#     - {label: HDELTA_TOTAL,    lines: [hdelta, hdelta_broad]}
+#     - {label: HEPSILON_TOTAL,  lines: [hepsilon, hepsilon_broad]}
+#     - {label: H8_TOTAL,        lines: [h8, h8_broad]}

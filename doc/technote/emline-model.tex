@@ -655,6 +655,53 @@ $[$S\,\textsc{ii}$]$~$\lambda$6731  & $[$S\,\textsc{ii}$]$~$\lambda$6716  & $0 \
 \end{table}
 
 
+\subsection{Choosing the broad lines and optional components}
+\label{ssec:selection}
+
+\paragraph{Broad Balmer lines.}
+We fit every spectrum with both the narrow-only and the narrow+broad models
+(\texttt{select\_linemodel}).  The broad lines are kept if all of the following are true
+(\texttt{test\_broad\_model}):
+
+\begin{itemize}
+\item The decrease in $\chi^2$ in the pixels around the broad lines is significant at
+  $4\sigma$, given a $\chi^2$ distribution with as many degrees of freedom as there are
+  additional free parameters, e.g., $\Delta\chi^2>26.8$ for five parameters.
+\item The observed amplitude of either of the two reddest broad lines is more than 2.5 times
+  the robust scatter of the surrounding residuals, per pixel.
+\item Broad H$\alpha$ has $s>250$~km/s and is broader than narrow H$\alpha$.
+\end{itemize}
+
+\paragraph{Optional components.}
+A kinematic group with a \texttt{test} in the \texttt{global} section of
+\texttt{data/emline-constraints.yaml} is optional.  By default, there is one, a second
+component, or \emph{wing}, of [O\,\textsc{iii}]~$\lambda\lambda$4959,5007, with
+$1<s<1{,}500$~km/s, $|\Delta v|<1{,}000$~km/s, and the same amplitude ratio as the doublet.
+These groups are tested after the broad lines, so they cannot change which objects have
+broad lines (\texttt{test\_group}):
+
+\begin{enumerate}
+\item Subtract the best-fitting model of all the other lines.
+\item If the S/N of the original component, or \emph{core}, is larger than 2.5, fit the
+  pixels within at least 4{,}000~km/s of the doublet without and with the wing.  The core is
+  not tied to any other lines in either fit; otherwise, the wing could compensate for
+  small differences between the kinematics of [O\,\textsc{iii}] and those lines.
+\item Keep the wing if the decrease in $\chi^2$ is significant at $4\sigma$ (22.1 for three
+  parameters) and the S/N of both the wing and the core is larger than 2.5.  The S/N is
+  defined as for the broad lines, and does not include lines without good data.
+\end{enumerate}
+
+The wing does not have to be broader than the core.  If it is kept, we fit all the lines
+once more, starting from these results, with the kinematics of the core still separate from
+those of the other lines.  The Monte Carlo realizations use the model which was chosen for
+the data.
+
+The wing is not part of the line mask, so that testing for it does not change the continuum
+of the objects which do not need one.  The disadvantage is that the smooth continuum can
+absorb part of a very broad wing: compared with masking the wing, its median flux is 3\%
+lower for $s=500$--800~km/s and 14\% lower for $s>800$~km/s.
+
+
 \subsection{Final optimization pass}
 \label{ssec:final_pass}
 

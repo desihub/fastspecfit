@@ -39,6 +39,7 @@ def make_init_sc_args(args, mode='fastspec'):
     return {
         'emlines_file':      getattr(args, 'emlinesfile', None),
         'constraints_file':  getattr(args, 'constraintsfile', None),
+        'optional_lines':    getattr(args, 'optional_lines', True),
         'fphotofile':        getattr(args, 'fphotofile', None),
         'mode':              mode,
         'ignore_photometry': getattr(args, 'ignore_photometry', False),
@@ -117,7 +118,7 @@ def parse(options=None, rank=0):
 def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=True,
                  mode='fastspec', constrain_age=False,
                  no_smooth_continuum=False, debug_plots=False, uncertainty_floor=0.01,
-                 minsnr_balmer_broad=2.5, nmonte=NMONTE_DEFAULT, seed=1, vdisp_nbin=6,
+                 nmonte=NMONTE_DEFAULT, seed=1, vdisp_nbin=6,
                  tauv_bounds=TAUV_BOUNDS, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                  fluxcal_uncertainty=FLUXCAL_UNCERTAINTY,
                  dust_slope_bounds=(DUST_SLOPE, DUST_SLOPE)):
@@ -150,9 +151,6 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
     uncertainty_floor : float, optional
         Minimum fractional uncertainty added in quadrature to the formal
         inverse variance spectrum. Defaults to 0.01.
-    minsnr_balmer_broad : float, optional
-        Minimum S/N required to adopt the broad Balmer component. Defaults
-        to 2.5.
     nmonte : int, optional
         Number of Monte Carlo realizations for uncertainty estimation.
     seed : int, optional
@@ -249,7 +247,6 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
         emmodel = emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                                  phot, emline_table, sc_data.constraints,
                                  broadlinefit=broadlinefit,
-                                 minsnr_balmer_broad=minsnr_balmer_broad,
                                  debug_plots=debug_plots, specflux_monte=specflux_monte,
                                  continuummodel_monte=continuummodel_monte,
                                  smooth_continuum_monte=smooth_continuum_monte)
@@ -458,7 +455,6 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             'no_smooth_continuum': args.no_smooth_continuum,
             'debug_plots':         args.debug_plots,
             'uncertainty_floor':   args.uncertainty_floor,
-            'minsnr_balmer_broad': args.minsnr_balmer_broad,
             'nmonte':              args.nmonte,
             'seed':                seeds[iobj],
             'vdisp_nbin':          args.vdisp_nbin,
@@ -540,9 +536,9 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             dust_slope_bounds=get_dust_slope_bounds(args),
             seed=args.seed, inputseeds=input_seeds is not None,
             uncertainty_floor=args.uncertainty_floor,
-            minsnr_balmer_broad=args.minsnr_balmer_broad,
             ignore_photometry=args.ignore_photometry,
-            broadlinefit=args.broadlinefit, constrain_age=args.constrain_age,
+            broadlinefit=args.broadlinefit, optional_lines=args.optional_lines,
+            constrain_age=args.constrain_age,
             use_quasarnet=args.use_quasarnet,
             no_smooth_continuum=args.no_smooth_continuum,
             smooth_knot_spacing=args.smooth_knot_spacing,

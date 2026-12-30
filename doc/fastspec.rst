@@ -80,9 +80,9 @@ Required Header Keywords
     SMKNOTS  800.0            float Approximate knot spacing of the smooth continuum (Angstrom).
     NOPHOTO  F                bool  No fitting to photometry carried out.
     BRDLFIT  T                bool  Broad Balmer emission-line modeling attempted.
+    OPTLINES T                bool  Optional emission lines fitted; not present before version 4.2.0.
     UFLOOR   0.01             float Spectroscopic fractional uncertainty floor.
     FLUXCAL  0.05             float Fractional flux-calibration uncertainty; not present before version 4.1.0.
-    SNRBBALM 2.5              float Minimum broad Balmer signal-to-noise ratio.
     CHECKSUM ZHWHZHVFZHVFZHVF str   HDU checksum updated 2022-08-02T19:06:22
     DATASUM  0                str   data unit checksum updated 2022-08-02T19:06:22
     ======== ================ ===== ==============================================================================
@@ -401,94 +401,93 @@ Required Data Table Columns
 
 .. rst-class:: columns
 
-=========================== ============ ============================= ============================================
-Name                        Type         Units                         Description
-=========================== ============ ============================= ============================================
-                   TARGETID        int64                               Unique target ID.
-                SURVEY [1]_       bytes3                               Survey name.
-               PROGRAM [1]_       bytes6                               Program name.
-               HEALPIX [1]_        int32                               Healpixel number.
-                TILEID [2]_        int32                               Tile ID number.
-                 NIGHT [2]_        int32                               Night of observation.
-                 FIBER [2]_        int32                               Fiber number.
-                 EXPID [3]_        int32                               Exposure ID number.
-                      SNR_B      float32                               Median signal-to-noise ratio per pixel in the *b* camera.
-                      SNR_R      float32                               Like SNR_B but in the *r* camera.
-                      SNR_Z      float32                               Like SNR_B but in the *z* camera.
-         DELTA_SMOOTHCHI2_B      float32                               Decrease in chi-squared from adding the smooth continuum in the *b* camera, over the pixels used to fit it.
-         DELTA_SMOOTHCHI2_R      float32                               Like DELTA_SMOOTHCHI2_B but in the *r* camera.
-         DELTA_SMOOTHCHI2_Z      float32                               Like DELTA_SMOOTHCHI2_B but in the *z* camera.
-         DELTA_SMOOTHNDOF_B        int32                               Number of free parameters of the smooth continuum in the *b* camera.
-         DELTA_SMOOTHNDOF_R        int32                               Like DELTA_SMOOTHNDOF_B but in the *r* camera.
-         DELTA_SMOOTHNDOF_Z        int32                               Like DELTA_SMOOTHNDOF_B but in the *z* camera.
-                SMOOTHRMS_B      float32                       percent RMS of the smooth continuum relative to the median stellar continuum in the *b* camera.
-                SMOOTHRMS_R      float32                       percent Like SMOOTHRMS_B but in the *r* camera.
-                SMOOTHRMS_Z      float32                       percent Like SMOOTHRMS_B but in the *z* camera.
-         SMOOTHKNOTS_B [9]_      float32                      Angstrom Observed-frame wavelengths of the smooth-continuum spline knots in the *b* camera, padded with zeros.
-         SMOOTHKNOTS_R [9]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *r* camera.
-         SMOOTHKNOTS_Z [9]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *z* camera.
-         SMOOTHCOEFF_B [9]_      float32  1e-17 erg / (Angstrom cm2 s) Coefficients of the smooth-continuum spline in the *b* camera, padded with zeros.
-         SMOOTHCOEFF_R [9]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *r* camera.
-         SMOOTHCOEFF_Z [9]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *z* camera.
-                   APERCORR      float32                               Median aperture correction factor.
-                 APERCORR_G      float32                               Aperture correction factor measured in the *g*-band.
-                 APERCORR_R      float32                               Like APERCORR_G but measured in the *r*-band.
-                 APERCORR_Z      float32                               Like APERCORR_G but measured in the *z*-band.
-              INIT_SIGMA_UV      float32                        km / s Initial line width for the rest-frame UV emission lines.
-          INIT_SIGMA_NARROW      float32                        km / s Like INIT_SIGMA_UV but for the narrow (forbidden and Balmer) emission lines.
-          INIT_SIGMA_BALMER      float32                        km / s Like INIT_SIGMA_UV but for the broad Balmer emission lines.
-             INIT_VSHIFT_UV      float32                        km / s Initial velocity shift for the UV emission lines.
-         INIT_VSHIFT_NARROW      float32                        km / s Like INIT_VSHIFT_UV but for the narrow (forbidden and Balmer) emission lines.
-         INIT_VSHIFT_BALMER      float32                        km / s Like INIT_VSHIFT_UV but for the broad Balmer emission lines.
-             DELTA_LINECHI2      float32                               Decrease in chi-squared from adding broad Balmer lines.
-             DELTA_LINENDOF        int32                               Number of additional free parameters with broad Balmer lines.
-                  BROAD_SNR      float32                               Signal-to-noise ratio per pixel in the test for broad Balmer lines, even if they are rejected.
-             DELTA_KINECHI2      float32                               Decrease in chi-squared from relaxing the kinematic constraints.
-             DELTA_KINENDOF        int32                               Number of additional free parameters with relaxed kinematic constraints.
-   MGII_DOUBLET_RATIO [10]_      float32                               MgII 2796 / 2803 amplitude ratio.
-    MGII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of MGII_DOUBLET_RATIO.
-    NEV_DOUBLET_RATIO [10]_      float32                               [NeV] 3346 / 3426 amplitude ratio.
-     NEV_DOUBLET_RATIO_IVAR      float32                               Inverse variance of NEV_DOUBLET_RATIO.
-    OII_DOUBLET_RATIO [10]_      float32                               [OII] 3726 / 3729 amplitude ratio.
-     OII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OII_DOUBLET_RATIO.
-  NEIII_DOUBLET_RATIO [10]_      float32                               [NeIII] 3968 / 3869 amplitude ratio.
-   NEIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of NEIII_DOUBLET_RATIO.
-   OIII_DOUBLET_RATIO [10]_      float32                               [OIII] 4959 / 5007 amplitude ratio.
-    OIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OIII_DOUBLET_RATIO.
-     OI_DOUBLET_RATIO [10]_      float32                               [OI] 6364 / 6300 amplitude ratio.
-      OI_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OI_DOUBLET_RATIO.
-    NII_DOUBLET_RATIO [10]_      float32                               [NII] 6548 / 6584 amplitude ratio.
-     NII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of NII_DOUBLET_RATIO.
-    SII_DOUBLET_RATIO [10]_      float32                               [SII] 6731 / 6716 amplitude ratio.
-     SII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of SII_DOUBLET_RATIO.
- OIIRED_DOUBLET_RATIO [10]_      float32                               [OII] 7330 / 7320 amplitude ratio.
-  OIIRED_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OIIRED_DOUBLET_RATIO.
-  ARIII_DOUBLET_RATIO [10]_      float32                               [ArIII] 7751 / 7135 amplitude ratio.
-   ARIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of ARIII_DOUBLET_RATIO.
-     LINENAME_MODELAMP [6]_      float32  1e-17 erg / (Angstrom cm2 s) Model emission-line amplitude, before convolution with the resolution matrix.
-          LINENAME_AMP [6]_      float32  1e-17 erg / (Angstrom cm2 s) Observed emission-line amplitude.
-     LINENAME_AMP_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance of LINENAME_AMP.
-         LINENAME_FLUX [6]_      float32           1e-17 erg / (cm2 s) Gaussian-integrated emission-line flux.
-    LINENAME_FLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance of LINENAME_FLUX.
-      LINENAME_BOXFLUX [6]_      float32           1e-17 erg / (cm2 s) Boxcar-integrated emission-line flux.
- LINENAME_BOXFLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance of LINENAME_BOXFLUX.
-       LINENAME_VSHIFT [6]_      float32                        km / s Rest-frame velocity shift relative to Z.
-  LINENAME_VSHIFT_IVAR [6]_      float32                      s2 / km2 Inverse variance of LINENAME_VSHIFT.
-        LINENAME_SIGMA [6]_      float32                        km / s Gaussian emission-line width, before convolution with the resolution matrix.
-   LINENAME_SIGMA_IVAR [6]_      float32                      s2 / km2 Inverse variance of LINENAME_SIGMA.
-         LINENAME_CONT [6]_      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at line center.
-    LINENAME_CONT_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance of LINENAME_CONT.
-           LINENAME_EW [6]_      float32                      Angstrom Rest-frame emission-line equivalent width.
-      LINENAME_EW_IVAR [6]_      float32                 1 / Angstrom2 Inverse variance of LINENAME_EW.
-         LINENAME_CHI2 [6]_      float32                               Chi-squared of the line fit.
-         LINENAME_NPIX [6]_        int32                               Number of unmasked pixels attributed to the emission line.
-     LINENAME2_MOMENT1 [7]_      float32                      Angstrom First moment of the continuum-subtracted flux within 5 sigma of the line center.
-LINENAME2_MOMENT1_IVAR [7]_      float32                 1 / Angstrom2 Inverse variance of LINENAME2_MOMENT1.
-     LINENAME2_MOMENT2 [7]_      float32                     Angstrom2 Second moment of the flux relative to LINENAME2_MOMENT1.
-LINENAME2_MOMENT2_IVAR [7]_      float32                 1 / Angstrom4 Inverse variance of LINENAME2_MOMENT2.
-     LINENAME2_MOMENT3 [7]_      float32                     Angstrom3 Third moment of the flux relative to LINENAME2_MOMENT1.
-LINENAME2_MOMENT3_IVAR [7]_      float32                 1 / Angstrom6 Inverse variance of LINENAME2_MOMENT3.
-=========================== ============ ============================= ============================================
+============================ ============ ============================= ============================================
+ Name                        Type         Units                         Description
+============================ ============ ============================= ============================================
+                    TARGETID        int64                               Unique target ID.
+                 SURVEY [1]_       bytes3                               Survey name.
+                PROGRAM [1]_       bytes6                               Program name.
+                HEALPIX [1]_        int32                               Healpixel number.
+                 TILEID [2]_        int32                               Tile ID number.
+                  NIGHT [2]_        int32                               Night of observation.
+                  FIBER [2]_        int32                               Fiber number.
+                  EXPID [3]_        int32                               Exposure ID number.
+                       SNR_B      float32                               Median signal-to-noise ratio per pixel in the *b* camera.
+                       SNR_R      float32                               Like SNR_B but in the *r* camera.
+                       SNR_Z      float32                               Like SNR_B but in the *z* camera.
+          DELTA_SMOOTHCHI2_B      float32                               Decrease in chi-squared from adding the smooth continuum in the *b* camera, over the pixels used to fit it.
+          DELTA_SMOOTHCHI2_R      float32                               Like DELTA_SMOOTHCHI2_B but in the *r* camera.
+          DELTA_SMOOTHCHI2_Z      float32                               Like DELTA_SMOOTHCHI2_B but in the *z* camera.
+          DELTA_SMOOTHNDOF_B        int32                               Number of free parameters of the smooth continuum in the *b* camera.
+          DELTA_SMOOTHNDOF_R        int32                               Like DELTA_SMOOTHNDOF_B but in the *r* camera.
+          DELTA_SMOOTHNDOF_Z        int32                               Like DELTA_SMOOTHNDOF_B but in the *z* camera.
+                 SMOOTHRMS_B      float32                       percent RMS of the smooth continuum relative to the median stellar continuum in the *b* camera.
+                 SMOOTHRMS_R      float32                       percent Like SMOOTHRMS_B but in the *r* camera.
+                 SMOOTHRMS_Z      float32                       percent Like SMOOTHRMS_B but in the *z* camera.
+          SMOOTHKNOTS_B [9]_      float32                      Angstrom Observed-frame wavelengths of the smooth-continuum spline knots in the *b* camera, padded with zeros.
+          SMOOTHKNOTS_R [9]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *r* camera.
+          SMOOTHKNOTS_Z [9]_      float32                      Angstrom Like SMOOTHKNOTS_B but in the *z* camera.
+          SMOOTHCOEFF_B [9]_      float32  1e-17 erg / (Angstrom cm2 s) Coefficients of the smooth-continuum spline in the *b* camera, padded with zeros.
+          SMOOTHCOEFF_R [9]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *r* camera.
+          SMOOTHCOEFF_Z [9]_      float32  1e-17 erg / (Angstrom cm2 s) Like SMOOTHCOEFF_B but in the *z* camera.
+                    APERCORR      float32                               Median aperture correction factor.
+                  APERCORR_G      float32                               Aperture correction factor measured in the *g*-band.
+                  APERCORR_R      float32                               Like APERCORR_G but measured in the *r*-band.
+                  APERCORR_Z      float32                               Like APERCORR_G but measured in the *z*-band.
+               INIT_SIGMA_UV      float32                        km / s Initial line width for the rest-frame UV emission lines.
+           INIT_SIGMA_NARROW      float32                        km / s Like INIT_SIGMA_UV but for the narrow (forbidden and Balmer) emission lines.
+           INIT_SIGMA_BALMER      float32                        km / s Like INIT_SIGMA_UV but for the broad Balmer emission lines.
+              INIT_VSHIFT_UV      float32                        km / s Initial velocity shift for the UV emission lines.
+          INIT_VSHIFT_NARROW      float32                        km / s Like INIT_VSHIFT_UV but for the narrow (forbidden and Balmer) emission lines.
+          INIT_VSHIFT_BALMER      float32                        km / s Like INIT_VSHIFT_UV but for the broad Balmer emission lines.
+              DELTA_LINECHI2      float32                               Decrease in chi-squared from adding broad Balmer lines.
+              DELTA_LINENDOF        int32                               Number of additional free parameters with broad Balmer lines.
+                   BROAD_SNR      float32                               Signal-to-noise ratio per pixel in the test for broad Balmer lines, even if they are rejected.
+              DELTA_KINECHI2      float32                               Decrease in chi-squared from relaxing the kinematic constraints.
+              DELTA_KINENDOF        int32                               Number of additional free parameters with relaxed kinematic constraints.
+         DELTA_WINGCHI2 [7]_      float32                               Decrease in chi-squared from adding the [OIII] wings.
+         DELTA_WINGNDOF [7]_        int32                               Number of additional free parameters with the [OIII] wings; zero if not tried.
+               WING_SNR [7]_      float32                               Signal-to-noise ratio per pixel in the test for [OIII] wings, even if they are rejected.
+    MGII_DOUBLET_RATIO [10]_      float32                               MgII 2796 / 2803 amplitude ratio.
+     MGII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of MGII_DOUBLET_RATIO.
+     NEV_DOUBLET_RATIO [10]_      float32                               [NeV] 3346 / 3426 amplitude ratio.
+      NEV_DOUBLET_RATIO_IVAR      float32                               Inverse variance of NEV_DOUBLET_RATIO.
+     OII_DOUBLET_RATIO [10]_      float32                               [OII] 3726 / 3729 amplitude ratio.
+      OII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OII_DOUBLET_RATIO.
+   NEIII_DOUBLET_RATIO [10]_      float32                               [NeIII] 3968 / 3869 amplitude ratio.
+    NEIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of NEIII_DOUBLET_RATIO.
+    OIII_DOUBLET_RATIO [10]_      float32                               [OIII] 4959 / 5007 amplitude ratio.
+     OIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OIII_DOUBLET_RATIO.
+OIII_DOUBLET_RATIO_WING [7]_      float32                               Like OIII_DOUBLET_RATIO but for the wings.
+OIII_DOUBLET_RATIO_WING_IVAR      float32                               Inverse variance of OIII_DOUBLET_RATIO_WING.
+      OI_DOUBLET_RATIO [10]_      float32                               [OI] 6364 / 6300 amplitude ratio.
+       OI_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OI_DOUBLET_RATIO.
+     NII_DOUBLET_RATIO [10]_      float32                               [NII] 6548 / 6584 amplitude ratio.
+      NII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of NII_DOUBLET_RATIO.
+     SII_DOUBLET_RATIO [10]_      float32                               [SII] 6731 / 6716 amplitude ratio.
+      SII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of SII_DOUBLET_RATIO.
+  OIIRED_DOUBLET_RATIO [10]_      float32                               [OII] 7330 / 7320 amplitude ratio.
+   OIIRED_DOUBLET_RATIO_IVAR      float32                               Inverse variance of OIIRED_DOUBLET_RATIO.
+   ARIII_DOUBLET_RATIO [10]_      float32                               [ArIII] 7751 / 7135 amplitude ratio.
+    ARIII_DOUBLET_RATIO_IVAR      float32                               Inverse variance of ARIII_DOUBLET_RATIO.
+      LINENAME_MODELAMP [6]_      float32  1e-17 erg / (Angstrom cm2 s) Model emission-line amplitude, before convolution with the resolution matrix.
+           LINENAME_AMP [6]_      float32  1e-17 erg / (Angstrom cm2 s) Observed emission-line amplitude.
+      LINENAME_AMP_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance of LINENAME_AMP.
+          LINENAME_FLUX [6]_      float32           1e-17 erg / (cm2 s) Gaussian-integrated emission-line flux.
+     LINENAME_FLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance of LINENAME_FLUX.
+       LINENAME_BOXFLUX [6]_      float32           1e-17 erg / (cm2 s) Boxcar-integrated emission-line flux.
+  LINENAME_BOXFLUX_IVAR [6]_      float32           1e+34 cm4 s2 / erg2 Inverse variance of LINENAME_BOXFLUX.
+        LINENAME_VSHIFT [6]_      float32                        km / s Rest-frame velocity shift relative to Z.
+   LINENAME_VSHIFT_IVAR [6]_      float32                      s2 / km2 Inverse variance of LINENAME_VSHIFT.
+         LINENAME_SIGMA [6]_      float32                        km / s Gaussian emission-line width, before convolution with the resolution matrix.
+    LINENAME_SIGMA_IVAR [6]_      float32                      s2 / km2 Inverse variance of LINENAME_SIGMA.
+          LINENAME_CONT [6]_      float32  1e-17 erg / (Angstrom cm2 s) Continuum flux at line center.
+     LINENAME_CONT_IVAR [6]_      float32 1e+34 Angstrom2 cm4 s2 / erg2 Inverse variance of LINENAME_CONT.
+            LINENAME_EW [6]_      float32                      Angstrom Rest-frame emission-line equivalent width.
+       LINENAME_EW_IVAR [6]_      float32                 1 / Angstrom2 Inverse variance of LINENAME_EW.
+          LINENAME_CHI2 [6]_      float32                               Chi-squared of the line fit.
+          LINENAME_NPIX [6]_        int32                               Number of unmasked pixels attributed to the emission line.
+============================ ============ ============================= ============================================
 
 HDU04
 -----
@@ -544,8 +543,7 @@ Data: FITS image [float32, 7781x3x338]
 .. [6] ``LINENAME`` is the name of each line, e.g., ``HALPHA_FLUX``; see
        :ref:`Emission Lines<emission line notes>`.
 
-.. [7] ``LINENAME2`` is ``CIV_1549``, ``MGII_2800`` (using the mean wavelength of
-       the doublet), ``HBETA``, or ``OIII_5007``.
+.. [7] See :ref:`Multiple Components<multiple components notes>`.
 
 .. [8] See :ref:`Fit Statistics<fit statistics notes>`.
 
@@ -579,6 +577,9 @@ The default line list has 48 lines, including two blends (``SILIV_OIV_1399`` and
 * **Broad Balmer lines:** H8_BROAD, HEPSILON_BROAD, HDELTA_BROAD, HGAMMA_BROAD,
   HBETA_BROAD, and HALPHA_BROAD.
 
+It also has optional :ref:`wings<multiple components notes>` of the [OIII] doublet,
+OIII_4959_WING and OIII_5007_WING.
+
 The lines and their constraints are set in ``emline-constraints.yaml``; use
 ``--constraintsfile`` to choose a different list, such as the one for HII regions
 (``emline-constraints-hii.yaml``). If a list needs more columns than FITS allows
@@ -586,8 +587,13 @@ The lines and their constraints are set in ``emline-constraints.yaml``; use
 ``read_fastspecfit`` merges with ``FASTSPEC``.
 
 By default, each line is one Gaussian, except for the Balmer lines, which can also
-have a broad component. See :ref:`Multiple Components<multiple components notes>`
-to add more.
+have a broad component, and [OIII] 4959,5007, which can have wings. See
+:ref:`Customizing the Emission Lines<custom line list>` to add more.
+
+**Broad Balmer lines.** These are only kept if they improve the fit at 4 sigma, i.e.,
+if DELTA_LINECHI2 is larger than 26.8 for five additional parameters or 19.3 for two;
+if BROAD_SNR is larger than 2.5; and if they are broader than 250 km/s and than the
+narrow lines. Otherwise, their amplitudes and fluxes are zero.
 
 **Line centers.** The observed-frame line center is
 ``restwave * (1 + Z) * (1 + LINENAME_VSHIFT / c)``, where ``restwave`` is the
@@ -629,8 +635,12 @@ the largest equivalent widths (e.g., 8% of the well-detected [OII] 3729 lines in
 test sample), so use the flux and continuum to define samples of faint emission-line
 galaxies.
 
-**Line moments.** The moments are non-parametric measurements of the line shape, not
-corrected for the instrumental resolution, and are divided by the net flux within 5
+**Line moments.** Starting with version 4.2.0, the moments are only measured if there is
+a ``moments`` section in the constraints file; there is an example in the comments of
+the default file. For each label, e.g., ``HBETA``, the columns are ``HBETA_MOMENT1``, the
+first moment (in Angstroms) of the continuum-subtracted flux within 5 sigma of the line
+center, and ``HBETA_MOMENT2`` and ``HBETA_MOMENT3``, the second and third moments relative
+to the first, and their inverse variances. The moments are not corrected for the instrumental resolution, and are divided by the net flux within 5
 sigma of the line center. Only use them for well-detected lines, because they diverge
 when the net flux is close to zero, where their inverse variances are also not
 reliable. The second moment can be negative due to noise, even for lines with a flux
@@ -641,33 +651,50 @@ signal-to-noise ratio of 10.
 Multiple Components
 -------------------
 
-A :ref:`custom line list<custom line list>` can add components to any line, and
-make them optional. These catalogs have the following additional columns:
+The [OIII] 4959,5007 doublet can have a second, optional component, or *wing*, to model
+the asymmetric profiles of galaxies with outflows. The wing can be on either side of the
+original component, or *core*, and does not have to be broader. First we choose whether
+the object has broad Balmer lines, so the wing cannot change that decision. We then test
+the wing by fitting only the doublet, if the signal-to-noise ratio of the core is larger
+than 2.5. It is only kept if it improves the fit at 4 sigma and its own signal-to-noise
+ratio is larger than 2.5. Most galaxies do not have a wing.
+
+These are the new columns:
 
 * **Each component** has the same columns as any other line, with a suffix, e.g.,
-  ``OIII_5007_WING_FLUX``. ``OIII_5007_FLUX`` is then only the flux of the original
-  component, so catalogs made with different line lists may not be comparable.
-* **Each optional group** has three columns with the results of its test. For a group
-  named ``wing``, they are ``DELTA_WINGCHI2`` and ``DELTA_WINGNDOF``, the decrease in
-  chi-squared and the number of additional free parameters, and ``WING_SNR``, the
-  signal-to-noise ratio of its best-detected line. They are also written if the group
-  is rejected, in which case its amplitudes and fluxes are zero.
-* **Each sum of components** has three columns and their inverse variances. For the
-  label ``OIII_5007_TOTAL``, they are ``OIII_5007_TOTAL_FLUX``, the total flux;
-  ``OIII_5007_TOTAL_VSHIFT``, the flux-weighted velocity shift; and
-  ``OIII_5007_TOTAL_FWHM``, the full width at half maximum of the summed profile. The
-  width is corrected for the instrumental resolution, like ``LINENAME_SIGMA``.
+  ``OIII_5007_WING_FLUX``. They are zero if the wing is not needed.
+* ``DELTA_WINGCHI2`` and ``DELTA_WINGNDOF`` are the decrease in chi-squared from adding
+  the wing and the number of additional free parameters, and ``WING_SNR`` is the
+  signal-to-noise ratio of its best-detected line. They are also written if the wing is
+  rejected, and are zero if it was not tried. Like ``BROAD_SNR``, ``WING_SNR`` is the
+  observed amplitude divided by the scatter of the surrounding residuals, per pixel.
 
 When using these columns, note that:
 
-* ``WING_SNR`` is integrated over the line but ``BROAD_SNR`` is per pixel (like the
-  ``--minsnr-balmer-broad`` limit), so they cannot be compared with each other.
-* If there are several optional groups (including the broad Balmer lines) and together
-  they do not improve the fit, they are not tested individually and their test columns
-  are zero.
-* The additional components are not included in the average ``NARROW``, ``BROAD``, and
-  ``UV`` velocity shifts and widths. The ``INIT`` columns do not describe groups which
-  have their own starting values.
+* **Total flux.** If there is a wing, ``OIII_5007_FLUX`` is only the flux of the core. For
+  the total flux of the line, add ``OIII_5007_WING_FLUX``, which is zero for the other
+  objects. The same is true of the equivalent widths.
+* The core and wing fluxes are strongly correlated, so the uncertainty of their sum is
+  much smaller (typically by a factor of three) than if they were independent.
+* The wing is not included in the line mask, so the smooth continuum can absorb part of
+  the broadest ones. Compared with masking them, the median flux is 3% lower for widths
+  (sigma) of 500-800 km/s and 14% lower above 800 km/s, but can be a factor of two lower.
+* If there is a wing, the [OIII] doublet has its own velocity shift and width, instead of
+  sharing those of the other forbidden lines.
+* The wing is not included in the average ``NARROW``, ``BROAD``, and ``UV`` velocity shifts
+  and widths, nor in the ``INIT`` columns.
+
+A :ref:`custom line list<custom line list>` can have other components and optional
+groups. The names of their columns depend on the name of the group, e.g.,
+``DELTA_SII_WINGCHI2``, ``DELTA_SII_WINGNDOF``, and ``SII_WING_SNR`` for ``sii_wing``.
+
+The ``combined`` section of a custom line list measures the sum of several components,
+with uncertainties which include their correlations. For the label ``OIII_5007_TOTAL``,
+the columns are ``OIII_5007_TOTAL_FLUX``, the total flux; ``OIII_5007_TOTAL_VSHIFT``, the
+flux-weighted velocity shift; ``OIII_5007_TOTAL_FWHM``, the full width at half maximum of
+the summed profile, corrected for the instrumental resolution; and their inverse
+variances. The FWHM mostly depends on the core, so it does not measure the width of an
+outflow. There are examples in the comments of the default file.
 
 .. _doublet ratio notes:
 
@@ -900,6 +927,15 @@ instead divided by the number of data points.
 
 Differences from Earlier Versions
 ---------------------------------
+
+Before version 4.2.0:
+
+* There were no [OIII] wings, so ``OIII_5007_FLUX`` was the total flux.
+* Broad Balmer lines were kept if DELTA_LINECHI2 was larger than DELTA_LINENDOF, i.e.,
+  only 0.8 sigma. Some of these were not real, especially broad lines which cancel the
+  narrow ones. To apply the current limit to these catalogs, see the
+  :ref:`emission-line notes<emission line notes>`.
+* The line moments of CIV_1549, MGII_2800, HBETA, and OIII_5007 were measured by default.
 
 Before version 4.1.0, there were no FRACFLUX or PHOT_FITBITS columns, and all the
 bandpasses with data were fit. There was also no flux-calibration uncertainty, i.e.,
