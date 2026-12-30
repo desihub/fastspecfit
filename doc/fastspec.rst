@@ -442,6 +442,7 @@ Name                        Type         Units                         Descripti
          INIT_VSHIFT_BALMER      float32                        km / s Like INIT_VSHIFT_UV but for the broad Balmer emission lines.
              DELTA_LINECHI2      float32                               Decrease in chi-squared from adding broad Balmer lines.
              DELTA_LINENDOF        int32                               Number of additional free parameters with broad Balmer lines.
+                  BROAD_SNR      float32                               Signal-to-noise ratio per pixel in the test for broad Balmer lines, even if they are rejected.
              DELTA_KINECHI2      float32                               Decrease in chi-squared from relaxing the kinematic constraints.
              DELTA_KINENDOF        int32                               Number of additional free parameters with relaxed kinematic constraints.
    MGII_DOUBLET_RATIO [10]_      float32                               MgII 2796 / 2803 amplitude ratio.
@@ -584,6 +585,10 @@ The lines and their constraints are set in ``emline-constraints.yaml``; use
 (999), the weaker lines are written to a ``MORELINES`` extension, which
 ``read_fastspecfit`` merges with ``FASTSPEC``.
 
+By default, each line is one Gaussian, except for the Balmer lines, which can also
+have a broad component. See :ref:`Multiple Components<multiple components notes>`
+to add more.
+
 **Line centers.** The observed-frame line center is
 ``restwave * (1 + Z) * (1 + LINENAME_VSHIFT / c)``, where ``restwave`` is the
 vacuum wavelength in ``emlines.ecsv``.
@@ -630,6 +635,39 @@ sigma of the line center. Only use them for well-detected lines, because they di
 when the net flux is close to zero, where their inverse variances are also not
 reliable. The second moment can be negative due to noise, even for lines with a flux
 signal-to-noise ratio of 10.
+
+.. _multiple components notes:
+
+Multiple Components
+-------------------
+
+A :ref:`custom line list<custom line list>` can add components to any line, and
+make them optional. These catalogs have the following additional columns:
+
+* **Each component** has the same columns as any other line, with a suffix, e.g.,
+  ``OIII_5007_WING_FLUX``. ``OIII_5007_FLUX`` is then only the flux of the original
+  component, so catalogs made with different line lists may not be comparable.
+* **Each optional group** has three columns with the results of its test. For a group
+  named ``wing``, they are ``DELTA_WINGCHI2`` and ``DELTA_WINGNDOF``, the decrease in
+  chi-squared and the number of additional free parameters, and ``WING_SNR``, the
+  signal-to-noise ratio of its best-detected line. They are also written if the group
+  is rejected, in which case its amplitudes and fluxes are zero.
+* **Each sum of components** has three columns and their inverse variances. For the
+  label ``OIII_5007_TOTAL``, they are ``OIII_5007_TOTAL_FLUX``, the total flux;
+  ``OIII_5007_TOTAL_VSHIFT``, the flux-weighted velocity shift; and
+  ``OIII_5007_TOTAL_FWHM``, the full width at half maximum of the summed profile. The
+  width is corrected for the instrumental resolution, like ``LINENAME_SIGMA``.
+
+When using these columns, note that:
+
+* ``WING_SNR`` is integrated over the line but ``BROAD_SNR`` is per pixel (like the
+  ``--minsnr-balmer-broad`` limit), so they cannot be compared with each other.
+* If there are several optional groups (including the broad Balmer lines) and together
+  they do not improve the fit, they are not tested individually and their test columns
+  are zero.
+* The additional components are not included in the average ``NARROW``, ``BROAD``, and
+  ``UV`` velocity shifts and widths. The ``INIT`` columns do not describe groups which
+  have their own starting values.
 
 .. _doublet ratio notes:
 

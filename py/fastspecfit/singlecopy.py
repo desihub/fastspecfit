@@ -40,6 +40,7 @@ class Singletons(object):
                    log_verbose=False,
                    mapdir=None,
                    cosmology=None,
+                   catalog_columns=None,
     ):
         """Load all singleton data structures from disk.
 
@@ -87,6 +88,9 @@ class Singletons(object):
             :class:`~fastspecfit.cosmo.FlatLambdaCDM`) to use in place of
             the :class:`~fastspecfit.cosmo.TabulatedDESI` default. Intended
             for one-off projects that need a non-fiducial cosmology.
+        catalog_columns : :class:`tuple` of :class:`str` or None, optional
+            Columns of an existing catalog, to only use the lines which it has;
+            see :meth:`fastspecfit.emlines.EmlineConstraints.select_lines`.
 
         """
         if log_verbose:
@@ -97,7 +101,7 @@ class Singletons(object):
         key = (emlines_file, constraints_file, fphotofile, mode.name,
                ignore_photometry, template_file, template_version, template_imf,
                vdisp_nominal, tuple(vdisp_bounds) if vdisp_bounds is not None else None,
-               mapdir, cosmology)
+               mapdir, cosmology, catalog_columns)
         if getattr(self, '_init_key', None) == key:
             return
         self._init_key = key
@@ -121,7 +125,7 @@ class Singletons(object):
         # constraints file, which also sets which of the lines are fit
         from fastspecfit.emlines import EmlineConstraints
         self.constraints = EmlineConstraints(constraints_file, self.emlines.table)
-        self.emlines.table = self.constraints.select_lines(self.emlines.table)
+        self.emlines.table = self.constraints.select_lines(self.emlines.table, catalog_columns)
         log.debug(f'Cached emission-line constraints {self.constraints.file}')
 
         # photometry

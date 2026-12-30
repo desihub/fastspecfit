@@ -1983,10 +1983,19 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
             from fastspecfit.linetable import LineTable
             linetable = LineTable(emlines_file=emlinesfile).table
 
-            # the table has all the known lines, not just the ones which are fit
-            weaklines = [name.upper() for name, isstrong in
-                         zip(linetable['name'], linetable['isstrong'])
-                         if not isstrong and f'{name.upper()}_AMP' in fastfit.colnames]
+            # The table has all the known lines, not just the ones which are fit,
+            # but not their additional components (e.g., HEI_5876_WING), which
+            # are kept with the line.
+            known = [name.upper() for name in linetable['name']]
+            components = {}
+            for col in fastfit.colnames:
+                name = col.removesuffix('_MODELAMP')
+                if name != col and name not in known:
+                    components.setdefault(name.rpartition('_')[0], []).append(name)
+
+            weaklines = [name for line, isstrong in zip(known, linetable['isstrong']) if not isstrong
+                         for name in [line] + components.get(line, [])
+                         if f'{name}_AMP' in fastfit.colnames]
 
             morelines_cols = [f'{line}{suffix}' for line in weaklines
                               for suffix in LINE_COLUMN_SUFFIXES
@@ -2498,12 +2507,18 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             # Add chi2 metrics
             add_field('DELTA_LINECHI2', dtype='f4') # delta-reduced chi2 with and without broad line-emission
             add_field('DELTA_LINENDOF', dtype=np.int32)
+            add_field('BROAD_SNR', dtype='f4') # S/N of the broad Balmer lines, even if they are not adopted
             add_field('DELTA_KINECHI2', dtype='f4') # delta-reduced chi2 with and without final-pass optimization
             add_field('DELTA_KINENDOF', dtype=np.int32)
 
-            # special columns for the fixed and fitted amplitude ratios
+            # tests of the optional kinematic groups
             if constraints is None:
                 constraints = sc_data.constraints
+            for gname in constraints.group_tests:
+                for col, dtype in zip(constraints.get_test_columns(gname), ('f4', np.int32, 'f4')):
+                    add_field(col, dtype=dtype)
+
+            # special columns for the fixed and fitted amplitude ratios
             for col in constraints.ratio_columns(linetable):
                 add_field(col, dtype='f4')
                 add_field(f'{col}_IVAR', dtype='f4')
@@ -2548,6 +2563,14 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
                                       unit=1/u.Angstrom**2)
                 add_field(f'{line}_CHI2', dtype='f4')
                 add_field(f'{line}_NPIX', dtype=np.int32)
+
+            # sums of several components of the same line
+            for line in constraints.combined:
+                add_field(f'{line}_FLUX', dtype='f4', unit=10**(-17)*u.erg/(u.second*u.cm**2))
+                add_field(f'{line}_FLUX_IVAR', dtype='f4', unit=10**34*u.second**2*u.cm**4/u.erg**2)
+                for col in ('VSHIFT', 'FWHM'):
+                    add_field(f'{line}_{col}', dtype='f4', unit=u.kilometer/u.second)
+                    add_field(f'{line}_{col}_IVAR', dtype='f4', unit=u.second**2/u.kilometer**2)
 
             for line in constraints.moments:
                 for n in range(1, 4):

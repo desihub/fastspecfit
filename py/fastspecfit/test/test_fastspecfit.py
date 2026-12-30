@@ -585,6 +585,7 @@ def test_qa_header_options(fastspec_nondefault_output, filenames, templates, out
 
     assert sc_data.cosmology.omega_m == 0.25
     assert sc_data.templates.vdisp_nominal == 220.
+    assert 'oiii_5007_wing' in sc_data.emlines.table['name']
     assert kwargs['use_quasarnet'] is False
     assert kwargs['zmin'] == 1e-3 if zcat is None else kwargs['zmin'] < zcat
 

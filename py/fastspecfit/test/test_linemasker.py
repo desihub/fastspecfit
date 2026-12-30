@@ -192,3 +192,19 @@ def test_masked_line_keeps_strong_lines():
     inrange = (zwaves > wave[0]) & (zwaves < wave[-1])
     assert 'nev_3426' not in out['coadd_linepix']
     assert set(out['coadd_linepix']) == set(table['name'][inrange & table['isstrong']])
+
+
+def test_no_lines_in_range():
+    """The line list for HII regions has no lines in range at high redshift."""
+    from importlib import resources
+    from fastspecfit.emlines import EmlineConstraints
+    from fastspecfit.linemasker import LineMasker
+    from fastspecfit.linetable import LineTable
+    from fastspecfit.resolution import Resolution
+
+    constraints = EmlineConstraints(str(resources.files('fastspecfit').joinpath('data/emline-constraints-hii.yaml')))
+    wave = np.arange(3600., 9800., 0.8)
+    LM = LineMasker(constraints.select_lines(LineTable().table), constraints)
+    out = LM.build_linemask(wave, np.ones(len(wave)), np.ones(len(wave)),
+                            (Resolution(np.ones((1, len(wave)))), ), redshift=4.05)
+    assert len(out['coadd_linepix']) == 0

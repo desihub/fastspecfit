@@ -16,7 +16,8 @@
 #     Names with two ions (e.g., ciii_siliii_1908) are blends, which should not be
 #     fit together with the individual lines (e.g., ciii_1908 and siliii_1892).
 #     The *_broad rows are broad components, not separate lines, so all their
-#     other columns must match those of the narrow line.
+#     other columns must match those of the narrow line. Do not add rows for other
+#     components; use the components section of the constraints file instead.
 #
 #     Columns:
 #       * source - reference for the wavelength (see below)

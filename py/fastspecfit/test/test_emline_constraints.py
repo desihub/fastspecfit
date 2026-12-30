@@ -236,6 +236,47 @@ class TestConsistencyCheck:
         with pytest.raises(ValueError, match=match):
             EmlineConstraints(str(bad))
 
+    @pytest.mark.parametrize('edit, match', [
+        (lambda raw, wing: raw['components'][0].update(suffix='Wing_1'), 'suffix'),
+        (lambda raw, wing: raw['components'][0]['lines'].append('hbeta'), 'not placed'),
+        (lambda raw, wing: raw['components'].append(raw['components'][0]), 'more than once'),
+        (lambda raw, wing: raw['combined'][0].update(label='oiii_5007'), 'same name'),
+        (lambda raw, wing: wing['initial'].update(sigma=2000.), 'outside its bounds'),
+        (lambda raw, wing: wing['test'].update(snr=3.), 'can only have'),
+        (lambda raw, wing: wing['test'].update(wider_than='oiii_4959_wing'), 'another group'),
+        (lambda raw, wing: raw['profiles']['narrow_only']['kinematic_groups'][0].update(test={}), "'global' section"),
+        (lambda raw, wing: raw['combined'][0]['lines'].append('hbeta'), 'different wavelengths'),
+        (lambda raw, wing: None, None), # no errors
+    ])
+    def test_component_rules(self, wing_constraints, tmp_path, edit, match):
+        """Rules for additional components and optional kinematic groups."""
+        import copy, yaml
+        from fastspecfit.emlines import EmlineConstraints
+        from fastspecfit.linetable import LineTable
+        raw = copy.deepcopy(wing_constraints)
+        edit(raw, raw['global']['kinematic_groups'][-1])
+        filename = tmp_path / 'wing.yaml'
+        filename.write_text(yaml.dump(raw))
+        master = LineTable().table
+        if match is not None:
+            with pytest.raises(ValueError, match=match):
+                EmlineConstraints(str(filename)).select_lines(master)
+            return
+
+        ec = EmlineConstraints(str(filename))
+        table = ec.select_lines(master)
+        names = list(table['name'])
+        assert names.index('oiii_5007_wing') == names.index('oiii_5007') + 1
+        assert 'oiii_5007_wing' not in master['name']
+
+        # the ratio of the doublet is inherited
+        ratios = {entry['line']: (entry['ref'], entry['factor']) for entry in ec.amplitude_fixed}
+        assert ratios['oiii_4959_wing'] == ('oiii_5007_wing', ratios['oiii_4959'][1])
+
+        # catalogs from before the wing was added
+        older = [f'{name.upper()}_AMP' for name in names if not name.endswith('_wing')]
+        assert set(ec.select_lines(master, older)['name']) == set(names) - {'oiii_4959_wing', 'oiii_5007_wing'}
+
     def test_broad_halpha_required(self, ec, tmp_path):
         """A line list with broad lines must include broad H-alpha, but the
         broad lines are optional."""
