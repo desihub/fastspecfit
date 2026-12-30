@@ -14,12 +14,12 @@ from enum import IntEnum
 from itertools import chain
 
 from astropy.table import Table, vstack
-from scipy.special import chdtri
+from scipy.special import chdtri, erfc
 
 from fastspecfit.logger import log
 from fastspecfit.photometry import Photometry
 from fastspecfit.util import (C_LIGHT, TINY, SQTINY, F32MAX,
-                              FLUXNORM, monte_ivar, reduced_chi2, fsftime, _uid)
+                              FLUXNORM, monte_ivar, quantile, reduced_chi2, fsftime, _uid)
 from fastspecfit.emline_fit import (EMLine_Solver,
     EMLine_MultiLines, EMLine_find_peak_amplitudes_and_fluxes,
     EMLine_build_model, EMLine_ParamsMapping)
@@ -343,18 +343,28 @@ class EmlineConstraints:
 
     def _parse_test(self, test, context):
         """Parse the criteria for adopting an optional kinematic group."""
-        defaults = {'pvalue': 0.01, 'min_snr': 0., 'min_sigma': 0., 'wider_than': None, 'min_core_snr': None}
+        defaults = {'nsigma': 4., 'min_snr': 0., 'min_core_snr': 0., 'min_sigma': 0.}
         test = test or {}
         if not isinstance(test, dict) or not set(test) <= set(defaults):
             self._raise(f"the test of kinematic group '{context}' can only have {', '.join(defaults)}, not {test}.")
         test = {key: default if test.get(key) is None else test[key] for key, default in defaults.items()}
-        if not 0. < test['pvalue'] < 1. or test['min_snr'] < 0. or test['min_sigma'] < 0.:
-            self._raise(f"the test of kinematic group '{context}' must have 0 < pvalue < 1, "
-                        'min_snr >= 0, and min_sigma >= 0.')
-        if test['min_core_snr'] is not None and (test['wider_than'] is None or test['min_core_snr'] < 0.):
-            self._raise(f"the test of kinematic group '{context}' must have min_core_snr >= 0, which is "
-                        'the S/N of the line in wider_than.')
+        if test['nsigma'] <= 0. or any(test[key] < 0. for key in defaults):
+            self._raise(f"the test of kinematic group '{context}' must have nsigma > 0, and "
+                        'min_snr, min_core_snr, and min_sigma >= 0.')
         return test
+
+
+    def core_lines(self, gname):
+        """Names of the lines which the components in a kinematic group belong
+        to, e.g., [OIII] 4959,5007 for their wings; empty for other lines. If one
+        line of a doublet is included then so is the other, since they must have
+        the same kinematics."""
+        core = dict.fromkeys(self.components[line] for line in self.group_lines[gname]
+                             if line in self.components)
+        for ref, lines in self.paired_lines.items():
+            if not core.keys().isdisjoint([ref, *lines]):
+                core.update(dict.fromkeys([ref, *lines]))
+        return list(core)
 
 
     def ratio_columns(self, line_table):
@@ -521,12 +531,6 @@ class EmlineConstraints:
         missing = sorted(set(self.components) - everything)
         if missing:
             self._raise(f'components which are not placed in any profile: {missing}')
-
-        for gname, test in self.group_tests.items():
-            line = test['wider_than']
-            if line is not None and (line not in everything or line in self.group_lines[gname]):
-                self._raise(f"the test of kinematic group '{gname}' must compare it with a line in "
-                            f'another group, not {line}.')
 
         # test_broad_model compares the widths of narrow and broad H-alpha
         if _getlist(self.profiles.get('narrow_only', {}), 'fixed_lines'):
@@ -809,7 +813,7 @@ class EMFitTools(object):
         return self.build_linemodel('narrow_broad'), self.build_linemodel('narrow_only')
 
 
-    def build_linemodel(self, profile_name, exclude_groups=()):
+    def build_linemodel(self, profile_name, exclude_groups=(), separate=(), only_lines=None):
         """Build the emission-line model table of one constraint profile.
 
         Reads kinematic groups and amplitude constraints from
@@ -822,6 +826,11 @@ class EMFitTools(object):
         exclude_groups : iterable of str, optional
             Optional kinematic groups (e.g., ``'global.wing'``) whose lines are
             fixed to zero.
+        separate : iterable of list of str, optional
+            Sets of lines whose kinematics are not tied to those of the other
+            lines of their kinematic group, only to each other.
+        only_lines : iterable of str or None, optional
+            If not ``None``, all the other lines are fixed to zero.
 
         Returns
         -------
@@ -902,26 +911,42 @@ class EMFitTools(object):
             tiedfactor  = np.empty(n_params, np.float64)
             group_name  = np.full(n_params, '', dtype=object)
 
+            def _get_anchor(lines):
+                # A strong line which is in range, if there is one, but not a line
+                # which must move with the other line of a doublet.
+                paired = set().union(*self.constraints.paired_lines.values())
+                for line in lines:
+                    iline = self.line_map[line]
+                    if self.line_in_range[iline] and self.line_table['isstrong'][iline] and line not in paired:
+                        return line
+                return lines[0]
+
             def _tie_kinematics(groups, prefix):
                 for g in groups:
                     if g['anchor'] not in self.line_map:
                         continue
                     gname = prefix + g['name']
-                    anchor_line = self.line_map[g['anchor']]
-                    _, src_vshift, src_sigma = self.line_table['params'][anchor_line]
-                    group_name[src_vshift] = gname
-                    group_name[src_sigma]  = gname
-                    for member_name in _getlist(g, 'members'):
-                        if member_name not in self.line_map:
+                    # split off the lines with separate kinematics, if any
+                    lines = [line for line in [g['anchor']] + _getlist(g, 'members') if line in self.line_map]
+                    subsets = []
+                    for names in separate:
+                        subsets.append([line for line in lines if line in names])
+                        lines = [line for line in lines if line not in names]
+                    subsets.append(lines)
+                    for lines in subsets:
+                        if len(lines) == 0:
                             continue
-                        member_line = self.line_map[member_name]
-                        _, vshift, sigma = self.line_table['params'][member_line]
-                        group_name[vshift] = gname
-                        group_name[sigma]  = gname
-                        tiedfactor[vshift]  = 1.0
-                        tiedtoparam[vshift] = src_vshift
-                        tiedfactor[sigma]   = 1.0
-                        tiedtoparam[sigma]  = src_sigma
+                        anchor = g['anchor'] if g['anchor'] in lines else _get_anchor(lines)
+                        _, src_vshift, src_sigma = self.line_table['params'][self.line_map[anchor]]
+                        for line in lines:
+                            _, vshift, sigma = self.line_table['params'][self.line_map[line]]
+                            group_name[vshift] = gname
+                            group_name[sigma]  = gname
+                            if line != anchor:
+                                tiedfactor[vshift]  = 1.0
+                                tiedtoparam[vshift] = src_vshift
+                                tiedfactor[sigma]   = 1.0
+                                tiedtoparam[sigma]  = src_sigma
 
             _tie_kinematics(self.constraints.global_kinematic_groups, prefix='global.')
             _tie_kinematics(_getlist(self.constraints.profiles[profile_name], 'kinematic_groups'),
@@ -942,6 +967,8 @@ class EMFitTools(object):
         fixed_lines = list(_getlist(self.constraints.profiles[profile_name], 'fixed_lines'))
         for gname in exclude_groups:
             fixed_lines += self.constraints.group_lines[gname]
+        if only_lines is not None:
+            fixed_lines += [line for line in self.line_map if line not in only_lines]
         forceFixed = []
         for line_name in fixed_lines:
             if line_name in self.line_map:
@@ -2154,38 +2181,17 @@ def test_broad_model(EMFit,
     return adopt_broad, delta_linechi2_balmer, delta_linendof_balmer, broadsnr
 
 
-def get_group_pixels(EMFit, gname, linemodel, emlinewave, emlineivar, redshift):
-    """Pixels of all the lines in one kinematic group, which can be empty."""
-    from fastspecfit.linemasker import LineMasker
-
-    I = np.array([EMFit.line_map[line] for line in EMFit.constraints.group_lines[gname]
-                  if line in EMFit.line_map], dtype=int)
-    I = I[EMFit.line_in_range[I]]
-    if len(I) == 0:
-        return np.array([], dtype=int)
-    params = EMFit.line_table['params'].value[I]
-    values = linemodel['value'].value
-    pix = LineMasker.linepix_and_contpix(
-        emlinewave, emlineivar, EMFit.line_table[I], values[params[:, ParamType.SIGMA]],
-        linevshifts=values[params[:, ParamType.VSHIFT]], redshift=redshift, get_contpix=False)['linepix']
-    return np.unique(np.hstack(list(pix.values()))) if pix else np.array([], dtype=int)
-
-
-def has_core(EMFit, gname, snrs):
-    """Test whether the line which an optional kinematic group is compared with is
-    well detected (``min_core_snr``), given the S/N of every line."""
-    test = EMFit.constraints.group_tests[gname]
-    if test['min_core_snr'] is None:
-        return True
-    line = test['wider_than']
-    return bool(line in EMFit.line_map and snrs[EMFit.line_map[line]] > test['min_core_snr'])
-
-
-def test_group(EMFit, gname, linemodel_without, emlineflux_model_without,
-               linemodel_with, emlineflux_model_with, pixels, emlinewave,
-               emlineflux, emlineivar, redshift, resolution_matrix, camerapix):
+def test_group(EMFit, gname, profile_name, siblings, linemodel, emlineflux_model,
+               initial_guesses, param_bounds, emlinewave, emlineflux, emlineivar,
+               redshift, resolution_matrix, camerapix, minwindow=4000.):
     """Test whether an optional kinematic group is needed, using the criteria in
     its ``test`` block in the constraints file.
+
+    If the lines of the group are components of other lines (e.g., the wings of
+    [OIII] 4959,5007), then we subtract all the lines except these core lines, and
+    only fit the core lines, without and with the group. The kinematics of the
+    core lines are not tied to those of any other lines, so the group cannot make
+    up for differences between them.
 
     Parameters
     ----------
@@ -2193,58 +2199,111 @@ def test_group(EMFit, gname, linemodel_without, emlineflux_model_without,
         Emission-line fitting tools instance.
     gname : str
         Name of the kinematic group, e.g., ``'global.wing'``.
-    linemodel_without, linemodel_with : :class:`astropy.table.Table`
-        Best-fit line models without and with this group.
-    emlineflux_model_without, emlineflux_model_with : :class:`numpy.ndarray`
-        Corresponding model spectra.
-    pixels : :class:`numpy.ndarray`
-        Pixels of the lines of this group; see :func:`get_group_pixels`.
+    profile_name : str
+        Name of the constraint profile of ``linemodel``.
+    siblings : list of str
+        Lines of the groups which were already adopted and have the same core lines.
+    linemodel : :class:`astropy.table.Table`
+        Best-fit line model without this group.
+    emlineflux_model : :class:`numpy.ndarray`
+        Corresponding model spectrum.
+    initial_guesses, param_bounds : :class:`numpy.ndarray`
+        Initial values and bounds of all the parameters.
     emlinewave, emlineflux, emlineivar : :class:`numpy.ndarray`
         Observed wavelength, emission-line flux, and inverse variance.
     redshift : float
         Redshift of the observed spectrum.
     resolution_matrix, camerapix
         Resolution matrix and starting and ending pixels of each camera.
+    minwindow : float, optional
+        Fit the pixels within this velocity of any of the lines [km/s], or within
+        three times the width of the core lines, if that is larger.
 
     Returns
     -------
     adopt : bool
         ``True`` if the group is needed.
-    delta_chi2 : float
-        Decrease in chi2 from adding the group.
-    delta_ndof : int
-        Number of free parameters of the group.
-    snr : float
-        Integrated S/N of the best-detected line of the group.
+    values : :class:`numpy.ndarray`
+        Input values of all the parameters, except for the lines which were fit.
+    stats : tuple or None
+        Decrease in chi2 from adding the group, its number of free parameters,
+        and the S/N of its best-detected line, or ``None`` if the core lines are
+        not well enough detected to try it. The S/N is the observed amplitude
+        divided by the scatter of the residuals in the window.
 
     """
     test = EMFit.constraints.group_tests[gname]
-    lines = [line for line in EMFit.constraints.group_lines[gname] if line in EMFit.line_map]
-    I = np.array([EMFit.line_map[line] for line in lines])
     params = EMFit.line_table['params'].value
+    restwave = EMFit.line_table['restwave'].value
 
-    delta_ndof = np.int32(np.sum(linemodel_with['free'].value[params[I]]))
-    delta_chi2 = np.sum(emlineivar[pixels] * (
-        (emlineflux[pixels] - emlineflux_model_without[pixels])**2 -
-        (emlineflux[pixels] - emlineflux_model_with[pixels])**2))
+    lines = [line for line in EMFit.constraints.group_lines[gname] if line in EMFit.line_map]
+    core = [line for line in EMFit.constraints.core_lines(gname) if line in EMFit.line_map]
+    I = np.array([EMFit.line_map[line] for line in lines])
+    Icore = np.array([EMFit.line_map[line] for line in core], dtype=int)
+    Ifit = np.hstack((Icore, [EMFit.line_map[line] for line in siblings])).astype(int)
+    Iall = np.hstack((Ifit, I))
 
+    def get_snr(model, residuals, ilines):
+        noise = np.ptp(quantile(residuals[pixels], (0.25, 0.75))) / 1.349 # robust sigma
+        # Only use lines with good data, since the amplitude of a masked line in a
+        # doublet is just a prediction from the other line.
+        snrs = [0.]
+        for iline in ilines:
+            vshift, sigma = model['value'].value[params[iline, 1:]]
+            linewave = restwave[iline] * (1. + redshift) * (1. + vshift / C_LIGHT)
+            if noise > 0. and np.any(np.abs(emlinewave[pixels] / linewave - 1.) < 2.5 * sigma / C_LIGHT):
+                snrs.append(model.meta['obsamps'][iline] / noise)
+        return np.max(snrs)
+
+    values = linemodel['value'].value.copy()
+
+    window = max(minwindow, 3. * np.max(values[params[Ifit, ParamType.SIGMA]], initial=0.))
+    pixels = np.zeros(len(emlinewave), bool)
+    for iline in Iall[EMFit.line_in_range[Iall]]:
+        pixels |= np.abs(emlinewave / (restwave[iline] * (1. + redshift)) - 1.) < window / C_LIGHT
+    pixels &= emlineivar > 0.
+    if not np.any(pixels):
+        return False, values, None
+
+    if len(core) > 0 and get_snr(linemodel, emlineflux - emlineflux_model, Icore) <= test['min_core_snr']:
+        return False, values, None
+
+    # Subtract all the other lines.
+    linemodel_other = linemodel.copy()
+    linemodel_other['value'][params[Ifit, ParamType.AMPLITUDE]] = 0.
+    flux = emlineflux - EMFit.bestfit(linemodel_other, redshift, emlinewave, resolution_matrix, camerapix)
+    ivar = np.where(pixels, emlineivar, 0.)
+    weights = np.sqrt(ivar)
+
+    initials = values.copy()
+    initials[params[I]] = initial_guesses[params[I]]
+    prior_mean = EMFit.get_prior_mean(linemodel, initial_guesses)
+
+    fits = []
+    for only_lines in (core + siblings, core + siblings + lines):
+        model = EMFit.build_linemodel(profile_name, separate=[core], only_lines=only_lines)
+        modelflux, nfree, _ = linefit(
+            EMFit, model, initials, param_bounds, emlinewave, flux, ivar, weights,
+            redshift, resolution_matrix, camerapix, prior_mean=prior_mean)
+        fits.append((model, nfree, flux - modelflux))
+    (_, nfree_without, resid_without), (model, nfree_with, resid_with) = fits
+
+    delta_chi2 = np.sum(ivar * (resid_without**2 - resid_with**2))
+    delta_ndof = np.int32(nfree_with - nfree_without)
+    snr = get_snr(model, resid_with, I)
     # The width is that of the anchor, i.e., the first line.
-    values = linemodel_with['value'].value
-    sigma = values[params[I[0], ParamType.SIGMA]]
-    minsigma = test['min_sigma']
-    if test['wider_than'] in EMFit.line_map:
-        minsigma = max(minsigma, values[params[EMFit.line_map[test['wider_than']], ParamType.SIGMA]])
+    sigma = model['value'][params[I[0], ParamType.SIGMA]]
 
-    snrs = EMFit.line_snr(linemodel_with, redshift, emlinewave, emlineivar, resolution_matrix, camerapix)
-    snr = np.max(snrs[I])
-
-    adopt = bool(chi2_improves(delta_chi2, delta_ndof, test['pvalue']) and
-                 snr > test['min_snr'] and sigma > minsigma and has_core(EMFit, gname, snrs))
+    adopt = bool(chi2_improves(delta_chi2, delta_ndof, test['nsigma']) and
+                 snr > test['min_snr'] and sigma > test['min_sigma'] and
+                 (len(core) == 0 or get_snr(model, resid_with, Icore) > test['min_core_snr']))
     log.debug(f"{'Keeping' if adopt else 'Dropping'} {gname}: delta-chi2={delta_chi2:.1f}, "
               f"delta-ndof={delta_ndof:.0f}, S/N={snr:.1f} (minimum {test['min_snr']:.1f}), "
-              f'sigma={sigma:.0f} km/s (minimum {minsigma:.0f} km/s)')
+              f"sigma={sigma:.0f} km/s (minimum {test['min_sigma']:.0f} km/s)")
 
-    return adopt, delta_chi2, delta_ndof, snr
+    values[params[Iall]] = model['value'].value[params[Iall]]
+
+    return adopt, values, (delta_chi2, delta_ndof, snr)
 
 
 def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflux,
@@ -2252,16 +2311,14 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
                      minsnr_balmer_broad=2.5, minsigma_balmer_broad=250.):
     """Fit the emission lines, and choose which of the optional ones are needed.
 
-    The broad Balmer lines (i.e., the ``narrow_broad`` profile) and each
-    kinematic group with a ``test`` in the constraints file are candidates. We fit
-    the spectrum with none of them, which also shows whether the core line of each
-    group is well detected (``min_core_snr``); if not, we do not try that group.
-    Next, we fit the spectrum with all of them. If there is more than one, and
-    together they do not improve chi2, then we drop all the groups, but still test
-    the broad Balmer lines. Otherwise, we refit the spectrum without each one, drop
-    the least significant one which fails its test, and repeat until all the
-    remaining ones pass. Candidates which do not overlap are tested (and dropped)
-    together, to save time.
+    First, we fit the spectrum with and without the broad Balmer lines (i.e., with
+    the ``narrow_broad`` and ``narrow_only`` profiles), and none of the optional
+    kinematic groups, i.e., those with a ``test`` in the constraints file. The
+    optional groups therefore cannot change which objects have broad lines.
+
+    Next, we test each optional group in turn, which only requires fitting a few
+    lines (see :func:`test_group`). If any are needed, we fit all the lines once
+    more, starting from the results of the tests.
 
     Parameters
     ----------
@@ -2286,115 +2343,84 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
         Line model, model spectrum, number of free parameters, and reduced chi2
         of the best model.
     adopted : frozenset of str
-        Candidates which are in the best model: :data:`BROAD_MODEL` and the
-        names of the kinematic groups.
+        Which of these are in the best model: :data:`BROAD_MODEL` and the names of
+        the optional kinematic groups.
     tests : dict
         Change in chi2 and in the number of degrees of freedom, and the S/N, from
-        the last test of each candidate, if it was tested individually.
+        each test.
 
     """
     weights = np.sqrt(emlineivar)
-    optional_groups = EMFit.constraints.group_tests
+    constraints = EMFit.constraints
+    optional_groups = set(constraints.group_tests)
 
-    candidates = [BROAD_MODEL] if broadlinefit else []
-    for gname in optional_groups:
-        I = [EMFit.line_map[line] for line in EMFit.constraints.group_lines[gname] if line in EMFit.line_map]
-        if np.any(EMFit.line_in_range[I]):
-            candidates.append(gname)
+    def fit(profile_name, groups=(), separate=(), initials=initial_guesses):
+        """Fit all the lines of a profile and some of the optional groups."""
+        t0 = time.time()
+        linemodel = EMFit.build_linemodel(profile_name, exclude_groups=optional_groups - set(groups),
+                                          separate=separate)
+        # updates linemodel
+        emlineflux_model, nfree, chi2 = linefit(
+            EMFit, linemodel, initials, param_bounds,
+            emlinewave, emlineflux, emlineivar, weights, redshift,
+            resolution_matrix, camerapix,
+            prior_mean=EMFit.get_prior_mean(linemodel, initial_guesses))
+        log.debug(fsftime('linefit', time.time()-t0,
+                          context=f'targetid={EMFit.uniqueid}, model={"+".join([profile_name, *groups])}, '
+                                  f'nfree={nfree}, niter={linemodel.meta["nfev"]}, rchi2={chi2:.4f}'))
+        return linemodel, emlineflux_model, nfree, chi2
 
-    fits = {}
-
-    def fit(model):
-        """Fit the model with a given set of candidates, unless it is already done."""
-        model = frozenset(model)
-        if model not in fits:
-            t0 = time.time()
-            linemodel = EMFit.build_linemodel('narrow_broad' if BROAD_MODEL in model else 'narrow_only',
-                                              exclude_groups=set(optional_groups) - model)
-            # updates linemodel
-            emlineflux_model, nfree, chi2 = linefit(
-                EMFit, linemodel, initial_guesses, param_bounds,
-                emlinewave, emlineflux, emlineivar, weights, redshift,
-                resolution_matrix, camerapix)
-            fits[model] = (linemodel, emlineflux_model, nfree, chi2)
-            log.debug(fsftime('linefit', time.time()-t0,
-                              context=f'targetid={EMFit.uniqueid}, model={"+".join(sorted(model)) or "narrow"}, '
-                                      f'nfree={nfree}, niter={linemodel.meta["nfev"]}, rchi2={chi2:.4f}'))
-        return fits[model]
-
-    base = frozenset()
     tests = {}
+    adopted = []
+    profile_name = 'narrow_only'
 
-    linemodel_base, _, nfree_base, chi2_base = fit(base)
+    best = fit(profile_name)
+    if broadlinefit:
+        broad = fit('narrow_broad')
+        adopt, *tests[BROAD_MODEL] = test_broad_model(
+            EMFit, best[0], best[1], broad[0], broad[1], emlinewave, emlineflux, emlineivar,
+            redshift, minsnr_balmer_broad, minsigma_balmer_broad)
+        if adopt:
+            best = broad
+            adopted.append(BROAD_MODEL)
+            profile_name = 'narrow_broad'
 
-    if any(name != BROAD_MODEL for name in candidates):
-        snrs = EMFit.line_snr(linemodel_base, redshift, emlinewave, emlineivar, resolution_matrix, camerapix)
-        candidates = [name for name in candidates if name == BROAD_MODEL or has_core(EMFit, name, snrs)]
-    model = frozenset(candidates)
+    linemodel, emlineflux_model = best[:2]
+    initials = linemodel['value'].value.copy()
+    groups, separate = [], []
+    for gname in constraints.group_tests:
+        I = [EMFit.line_map[line] for line in constraints.group_lines[gname] if line in EMFit.line_map]
+        if not np.any(EMFit.line_in_range[I]):
+            continue
+        t0 = time.time()
+        core = constraints.core_lines(gname)
+        siblings = [line for name in groups if set(constraints.core_lines(name)) & set(core)
+                    for line in constraints.group_lines[name] if line in EMFit.line_map]
+        adopt, values, stats = test_group(
+            EMFit, gname, profile_name, siblings, linemodel, emlineflux_model,
+            initial_guesses, param_bounds, emlinewave, emlineflux, emlineivar,
+            redshift, resolution_matrix, camerapix)
+        log.debug(fsftime('test_group', time.time()-t0, context=f'targetid={EMFit.uniqueid}, group={gname}'))
+        if stats is not None:
+            tests[gname] = stats
+        if adopt:
+            initials = values
+            groups.append(gname)
+            if core:
+                separate.append(core)
+            # the next group is tested with this one in the model
+            linemodel = linemodel.copy()
+            linemodel['value'] = values
+            emlineflux_model = EMFit.bestfit(linemodel, redshift, emlinewave, resolution_matrix, camerapix)
 
-    if len(candidates) > 1:
-        _, _, nfree, chi2 = fit(model)
-        nbins = np.sum(emlineivar > 0)
-        delta_chi2 = chi2_base * (nbins - nfree_base) - chi2 * (nbins - nfree)
-        if not chi2_improves(delta_chi2, nfree - nfree_base):
-            log.debug(f'Dropping all the optional groups: delta-chi2={delta_chi2:.1f} is not '
-                      f'significant for delta-ndof={nfree - nfree_base:.0f}')
-            # the broad Balmer lines have their own, less strict test
-            model = model & {BROAD_MODEL}
-
-    while model:
-        linemodel, emlineflux_model, _, _ = fit(model)
-        pixels = {name: get_group_pixels(EMFit, name, linemodel, emlinewave, emlineivar, redshift)
-                  for name in candidates if name in model and name != BROAD_MODEL}
-
-        def overlap(name1, name2):
-            # the broad model also changes how all the other lines are tied
-            return BROAD_MODEL in (name1, name2) or len(np.intersect1d(pixels[name1], pixels[name2])) > 0
-
-        # Sets of candidates which do not overlap.
-        sets = []
-        for name in candidates:
-            if name in model:
-                for names in sets:
-                    if not any(overlap(name, other) for other in names):
-                        names.append(name)
-                        break
-                else:
-                    sets.append([name])
-
-        failed = {}
-        for names in sets:
-            linemodel_without, emlineflux_model_without, _, _ = fit(model - set(names))
-            for name in names:
-                if name == BROAD_MODEL:
-                    adopt, delta_chi2, delta_ndof, snr = test_broad_model(
-                        EMFit, linemodel_without, emlineflux_model_without,
-                        linemodel, emlineflux_model, emlinewave, emlineflux, emlineivar, redshift,
-                        minsnr_balmer_broad, minsigma_balmer_broad)
-                else:
-                    adopt, delta_chi2, delta_ndof, snr = test_group(
-                        EMFit, name, linemodel_without, emlineflux_model_without,
-                        linemodel, emlineflux_model, pixels[name], emlinewave, emlineflux,
-                        emlineivar, redshift, resolution_matrix, camerapix)
-                tests[name] = (delta_chi2, delta_ndof, snr)
-                if not adopt:
-                    failed[name] = delta_chi2
-
-        if not failed:
-            break
-
-        # Overlapping candidates can each make the other one unnecessary, so do
-        # not drop them at the same time.
-        dropped = []
-        for name in sorted(failed, key=failed.get):
-            if not any(overlap(name, other) for other in dropped):
-                dropped.append(name)
-        model = model - set(dropped)
+    if groups:
+        best = fit(profile_name, groups, separate, initials)
+        adopted += groups
 
     if optional_groups:
-        log.info(f'Adopting the {" + ".join(["narrow"] + [name for name in candidates if name in model])} line model.')
+        log.info(f'Adopting the {" + ".join(["narrow", *adopted])} line model.')
 
-    return fit(model), model, tests
+    return best, frozenset(adopted), tests
 
 
 def interpolate_masked_flux(wave, flux, good, camerapix):
@@ -2424,7 +2450,7 @@ def interpolate_masked_flux(wave, flux, good, camerapix):
             flux[ss:ee] = 0. # fully masked camera
 
 
-def chi2_improves(delta_chi2, delta_ndof, pvalue=0.01):
+def chi2_improves(delta_chi2, delta_ndof, nsigma=2.576):
     """Test whether additional free parameters significantly improve chi2.
 
     Parameters
@@ -2433,16 +2459,18 @@ def chi2_improves(delta_chi2, delta_ndof, pvalue=0.01):
         Decrease in (total, not reduced) chi-squared.
     delta_ndof : int
         Number of additional free parameters.
-    pvalue : float, optional
-        Probability that noise alone would give a larger ``delta_chi2``. Note
-        that ``delta_chi2 > delta_ndof`` corresponds to a ``pvalue`` of just 0.3-0.5.
+    nsigma : float, optional
+        Significance of the improvement. With one additional parameter this is
+        ``delta_chi2 > nsigma**2``, and the threshold increases with the number of
+        parameters, e.g., for 4 sigma it is 16 for one and 22.1 for three. The
+        default means that noise alone passes the test 1% of the time.
 
     Returns
     -------
     bool
 
     """
-    return bool(delta_ndof > 0 and delta_chi2 > chdtri(delta_ndof, pvalue))
+    return bool(delta_ndof > 0 and delta_chi2 > chdtri(delta_ndof, erfc(nsigma / np.sqrt(2.))))
 
 
 def line_flux_error(linewave, linesigma, wave, ivar, resolution_matrix, camerapix):

@@ -243,7 +243,7 @@ class TestConsistencyCheck:
         (lambda raw, wing: raw['combined'][0].update(label='oiii_5007'), 'same name'),
         (lambda raw, wing: wing['initial'].update(sigma=2000.), 'outside its bounds'),
         (lambda raw, wing: wing['test'].update(snr=3.), 'can only have'),
-        (lambda raw, wing: wing['test'].update(wider_than='oiii_4959_wing'), 'another group'),
+        (lambda raw, wing: wing['test'].update(min_core_snr=-1.), 'min_core_snr'),
         (lambda raw, wing: raw['profiles']['narrow_only']['kinematic_groups'][0].update(test={}), "'global' section"),
         (lambda raw, wing: raw['combined'][0]['lines'].append('hbeta'), 'different wavelengths'),
         (lambda raw, wing: None, None), # no errors

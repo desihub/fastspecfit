@@ -224,19 +224,27 @@ global:
 #   mask            [bool]    : whether to mask the lines when fitting the continuum (default
 #                               true). With false, the group does not change the continuum, so
 #                               use it for components which are within the mask of another line.
-#   test            [mapping] : makes the group optional, i.e., the object is fit with and
-#                               without it, and its lines are set to zero if it is not needed.
-#                               Only for groups in the global section. All the criteria must be
-#                               met, and each one is optional ("test: {}" uses the defaults):
-#                                 pvalue     - maximum probability that noise alone would give
-#                                              the same decrease in chi2 (default 0.01)
-#                                 min_snr    - minimum S/N of the best-detected line (default 0,
-#                                              i.e., at least one line must be in emission)
-#                                 min_sigma  - minimum line width [km/s] (default 0)
-#                                 wider_than - name of a line (the core) which must be narrower
-#                                 min_core_snr - minimum S/N of the wider_than line, both without
-#                                              this group (if not, it is not tried, which saves
-#                                              time) and with it (default: no minimum)
+#   test            [mapping] : makes the group optional: its lines are set to zero if they are
+#                               not needed. Only for groups in the global section. The broad
+#                               Balmer lines are tested first, without any of the optional
+#                               groups. Then, if the lines of the group are components
+#                               (SECTION 0), only the lines which they belong to (the core) are
+#                               fit with and without the group, with their own kinematics and
+#                               all the other lines subtracted. If the group is needed, the
+#                               core lines also keep their own kinematics in the final model.
+#                               All the criteria must be met, and each one is optional
+#                               ("test: {}" uses the defaults). The S/N is the amplitude
+#                               divided by the scatter of the surrounding residuals, per pixel,
+#                               of the best-detected line:
+#                                 nsigma       - minimum significance of the decrease in chi2,
+#                                                given the number of free parameters of the
+#                                                group (default 4, i.e., 22.1 for three)
+#                                 min_snr      - minimum S/N of the group (default 0, i.e., at
+#                                                least one line must be in emission)
+#                                 min_core_snr - minimum S/N of the core lines, without the
+#                                                group (if not, it is not tried, which saves
+#                                                time) and with it (default 0)
+#                                 min_sigma    - minimum line width [km/s] (default 0)
 #                               The results are in the DELTA_<NAME>CHI2, DELTA_<NAME>NDOF, and
 #                               <NAME>_SNR columns, where <NAME> is the name of the group.
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma

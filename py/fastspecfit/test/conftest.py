@@ -152,7 +152,7 @@ def wing_constraints():
         'name': 'wing', 'role': 'narrow', 'anchor': 'oiii_5007_wing', 'members': ['oiii_4959_wing'],
         'bounds': {'sigma': {'min': 1., 'max': 1500.}, 'vshift': {'min': -1000., 'max': 1000.}},
         'initial': {'vshift': 0., 'sigma': 400.}, 'prior': {'vshift': 300., 'sigma': 200.},
-        'test': {'min_snr': 3., 'wider_than': 'oiii_5007'},
+        'test': {'min_snr': 2.5, 'min_core_snr': 2.5},
         'final_pass': {'free_vshift': False, 'free_sigma': False}})
     yield raw
 
