@@ -148,7 +148,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 
 ### Performance-Critical Code
 
-Read FITS tables with `util.read_table`, not `fitsio.read(columns=...)` or `rows=...`, which is very slow on the NERSC compute nodes (except for tables which may not fit in memory).
+Read FITS tables with `util.read_table`, not `fitsio.read(columns=...)` or `rows=...`, which is very slow on the NERSC compute nodes (except for tables which may not fit in memory). `read_table` does not help with many small output files: `fitsio` takes about 0.4 s per table to parse the ~1000 columns, however few rows there are. To analyze thousands of objects, fit them with `mpi-fastspecfit --samplefile`, merge the catalogs (`--merge`), and read the result with `io.read_fastspecfit`.
 
 Numba `@jit` decorators are used heavily in `emline_fit/`, `continuum.py`, `vdisp.py`, `resolution.py`, `igm.py`, and `util.py`. Expect JIT compilation overhead on first call.
 
