@@ -38,9 +38,9 @@ described in the :ref:`data model<fastspec datamodel>` pages.
                         [--qnfile-prefix QNFILE_PREFIX] [--templates TEMPLATES] [--templateversion TEMPLATEVERSION] [--imf IMF] [--emlinesfile EMLINESFILE]
                         [--constraintsfile CONSTRAINTSFILE] [--cosmology {flatLCDM}] [--omega-m OMEGA_M] [--mapdir MAPDIR] [--fphotodir FPHOTODIR] [--fphotofile FPHOTOFILE]
                         [--seed SEED] [--input-seeds INPUT_SEEDS] [--nmonte NMONTE] [--zmin ZMIN] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds MIN MAX] [--tauv-bounds MIN MAX]
-                        [--fit-dust-slope] [--dust-slope-bounds MIN MAX] [--vdisp-nbin VDISP_NBIN] [--no-broadlinefit] [--ignore-photometry] [--ignore-quasarnet]
-                        [--constrain-age] [--no-smooth-continuum] [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR]
-                        [--fluxcal-uncertainty FLUXCAL_UNCERTAINTY] [--minsnr-balmer-broad MINSNR_BALMER_BROAD] [--write-models] [--debug-plots] [--verbose]
+                        [--fit-dust-slope] [--dust-slope-bounds MIN MAX] [--vdisp-nbin VDISP_NBIN] [--no-broadlinefit] [--no-optional-lines] [--ignore-photometry]
+                        [--ignore-quasarnet] [--constrain-age] [--no-smooth-continuum] [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR]
+                        [--fluxcal-uncertainty FLUXCAL_UNCERTAINTY] [--write-models] [--debug-plots] [--verbose]
                         redrockfiles [redrockfiles ...]
 
         options:
@@ -116,6 +116,7 @@ described in the :ref:`data model<fastspec datamodel>` pages.
           --vdisp-nbin VDISP_NBIN
                                 Number of grid points for the velocity dispersion chi2 scan. (default: 6)
           --no-broadlinefit     Do not model broad Balmer and helium line-emission. (default: True)
+          --no-optional-lines   Do not fit the optional groups of emission lines in the constraints file, e.g., the [OIII] wings. (default: True)
           --ignore-photometry   Ignore the broadband photometry during model fitting. (default: False)
           --ignore-quasarnet    Do not use QuasarNet to improve QSO redshifts. (default: True)
           --constrain-age       Constrain the age of the SED. (default: False)
@@ -128,8 +129,6 @@ described in the :ref:`data model<fastspec datamodel>` pages.
           --fluxcal-uncertainty FLUXCAL_UNCERTAINTY
                                 Fractional uncertainty of the flux calibration at 3600 and 9800 Angstroms, modeled as a linear tilt of the whole spectrum in the joint fit to the
                                 spectrum and photometry; zero for none. If not set, use 0.05, or zero for stacked spectra. (default: None)
-          --minsnr-balmer-broad MINSNR_BALMER_BROAD
-                                Minimum broad Balmer S/N to force broad+narrow-line model. (default: 2.5)
 
         Output:
           --write-models        Write the best-fitting model spectra to a MODELS extension. (default: False)
@@ -252,27 +251,38 @@ Customizing the Emission Lines
 The lines to fit, and how, are set in a YAML file. To use your own, copy the default
 one, edit it, and pass it to ``fastspec`` with ``--constraintsfile``::
 
-  cp $(python -c "from importlib.resources import files; print(files('fastspecfit') / 'data/emline-constraints.yaml')") wing.yaml
+  cp $(python -c "from importlib.resources import files; print(files('fastspecfit') / 'data/emline-constraints.yaml')") custom.yaml
 
 The comments in the file describe all the settings. A line is only fit if it is placed
-in the file, so to remove a line, delete it everywhere. Existing files can be used
-without any changes.
+in the file, so to remove a line, delete it everywhere. Files which were written for
+earlier versions can still be used.
 
-Each line is one Gaussian, but you can add any number of components, e.g., to model
-the wings of [OIII] 4959,5007 in galaxies with outflows. First, add these two sections
-to the end of the file:
+**Limits for the broad Balmer lines.** These are in the ``test`` setting of the
+``broad_balmer`` group:
+
+.. code-block:: yaml
+
+      test: {nsigma: 4.0, min_snr: 2.5, min_sigma: 250.0}
+
+The broad lines are only kept if they improve the fit by at least ``nsigma``, if
+either of the two reddest lines has a signal-to-noise ratio above ``min_snr``, and if
+they are broader than both ``min_sigma`` (in km/s) and the narrow lines. The values
+above are used if there is no ``test``. To not fit these lines at all, use
+``--no-broadlinefit``.
+
+**Additional components.** Each line is one Gaussian, but you can add any number of
+components. The default file has one, for the wings of [OIII] 4959,5007 in galaxies
+with outflows. For example, to also fit the wings of [SII] 6716,31, add them to the
+``components`` section:
 
 .. code-block:: yaml
 
   components:
     - {suffix: wing, lines: [oiii_4959, oiii_5007]}
+    - {suffix: wing, lines: [sii_6716, sii_6731]}
 
-  combined:
-    - {label: OIII_5007_TOTAL, lines: [oiii_5007, oiii_5007_wing]}
-
-``components`` defines ``oiii_4959_wing`` and ``oiii_5007_wing``, which have the same
-amplitude ratio as the [OIII] doublet. The optional ``combined`` section measures the
-sum of the two components of [OIII] 5007.
+This defines ``sii_6716_wing`` and ``sii_6731_wing``. The ratio of the two lines of a
+doublet is constrained in the same way as for the doublet itself.
 
 Next, place the new lines in a kinematic group, i.e., a set of lines with the same
 velocity shift and width, by adding this to the ``kinematic_groups`` list in the
@@ -280,27 +290,34 @@ velocity shift and width, by adding this to the ``kinematic_groups`` list in the
 
 .. code-block:: yaml
 
-    - name: wing
+    - name: sii_wing
       role: narrow
-      anchor: oiii_5007_wing
+      anchor: sii_6716_wing
       members:
-        - oiii_4959_wing
+        - sii_6731_wing
       bounds:
         sigma:  {min: 1.0,     max: 1500.0}
         vshift: {min: -1000.0, max: 1000.0}
       initial: {vshift: 0.0, sigma: 400.0}
       prior: {vshift: 300.0, sigma: 200.0}
-      test: {min_snr: 3.0, wider_than: oiii_5007}
+      mask: false
+      test: {nsigma: 4.0, min_snr: 2.5, min_core_snr: 2.5}
       final_pass: {free_vshift: false, free_sigma: false}
 
-* ``initial`` sets the starting values, in km/s, and the line mask is then measured
-  separately for this group.
-* ``test`` makes the group optional: the wing is only kept if it significantly improves
-  the fit, has a signal-to-noise ratio of at least 3, and is wider than the original
-  component of [OIII] 5007. Without ``test``, the wing is always fit.
+* ``initial`` sets the starting values, in km/s.
+* ``mask: false`` leaves the group out of the line mask, so it does not change the
+  continuum of the objects which do not need it.
+* ``test`` makes the group optional. It is only tried if the signal-to-noise ratio of
+  the original lines is above ``min_core_snr``, and only kept if it improves the fit by
+  at least ``nsigma`` and its own signal-to-noise ratio is above ``min_snr``. You can
+  also set ``min_sigma``, the minimum width. Without ``test``, the group is always fit.
 
-These values are only an example, so check them on your own sample. Each optional group
-also needs additional fits, which take more time.
+The test only fits these lines, with their own velocity shift and width, so it takes
+little time. The other lines are held fixed, so be careful with blended lines, such as
+H-alpha and [NII]. These values are only an example, so check them on your own sample.
+
+Use ``--no-optional-lines`` to skip all the groups which have a ``test``, including the
+[OIII] wings.
 
 See :ref:`Multiple Components<multiple components notes>` for the new output columns.
 ``fastqa`` and ``build_models`` get the name of the line list from the header of the

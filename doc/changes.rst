@@ -10,12 +10,21 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.2.0 (not released yet)
 ------------------------
 
+* Fit an optional wing to the [OIII] 4959,5007 doublet by default, which adds the
+  ``OIII_4959_WING`` and ``OIII_5007_WING`` columns; if there is a wing,
+  ``OIII_5007_FLUX`` is only the flux of the core. Use ``--no-optional-lines`` for
+  the previous behavior. Also, require a 4-sigma improvement for the broad Balmer
+  lines, set their limits in the constraints file instead of with
+  ``--minsnr-balmer-broad``, which was removed, and do not measure the line
+  moments by default. The versioning policy is also more flexible
+  [`PR #359`_].
+
 * Allow any number of components of each emission line in the constraints file,
   with optional tests of whether they are needed; see :ref:`custom line list`.
-  The default line list and results do not change, except for the new
-  ``BROAD_SNR`` column [`PR #356`_].
+  Add the ``BROAD_SNR`` column [`PR #356`_].
 
 .. _`PR #356`: https://github.com/desihub/fastspecfit/pull/356
+.. _`PR #359`: https://github.com/desihub/fastspecfit/pull/359
 
 4.1.0 (2026-12-29)
 ------------------
