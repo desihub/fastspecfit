@@ -39,6 +39,7 @@ def make_init_sc_args(args, mode='fastspec'):
     return {
         'emlines_file':      getattr(args, 'emlinesfile', None),
         'constraints_file':  getattr(args, 'constraintsfile', None),
+        'optional_lines':    getattr(args, 'optional_lines', True),
         'fphotofile':        getattr(args, 'fphotofile', None),
         'mode':              mode,
         'ignore_photometry': getattr(args, 'ignore_photometry', False),
@@ -536,7 +537,8 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             seed=args.seed, inputseeds=input_seeds is not None,
             uncertainty_floor=args.uncertainty_floor,
             ignore_photometry=args.ignore_photometry,
-            broadlinefit=args.broadlinefit, constrain_age=args.constrain_age,
+            broadlinefit=args.broadlinefit, optional_lines=args.optional_lines,
+            constrain_age=args.constrain_age,
             use_quasarnet=args.use_quasarnet,
             no_smooth_continuum=args.no_smooth_continuum,
             smooth_knot_spacing=args.smooth_knot_spacing,

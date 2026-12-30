@@ -191,7 +191,8 @@ def test_masked_line_keeps_strong_lines():
     zwaves = table['restwave'] * (1. + redshift)
     inrange = (zwaves > wave[0]) & (zwaves < wave[-1])
     assert 'nev_3426' not in out['coadd_linepix']
-    assert set(out['coadd_linepix']) == set(table['name'][inrange & table['isstrong']])
+    assert constraints.unmasked_lines == {'oiii_4959_wing', 'oiii_5007_wing'}
+    assert set(out['coadd_linepix']) == set(table['name'][inrange & table['isstrong']]) - constraints.unmasked_lines
 
 
 def test_no_lines_in_range():

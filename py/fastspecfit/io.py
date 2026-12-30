@@ -1848,7 +1848,7 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
                          uncertainty_floor=0.01, nside=None,
                          no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                          fluxcal_uncertainty=FLUXCAL_UNCERTAINTY, ignore_photometry=False,
-                         broadlinefit=True, use_quasarnet=True, constrain_age=False, cosmology=None, omega_m=None):
+                         broadlinefit=True, optional_lines=True, use_quasarnet=True, constrain_age=False, cosmology=None, omega_m=None):
     """Create the primary header, which has the fitting options and the code
     versions.
 
@@ -1889,6 +1889,7 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
         primhdr.append(('SMKNOTS', (smooth_knot_spacing, 'smooth continuum knot spacing (Angstrom)')))
         primhdr.append(('NOPHOTO', (ignore_photometry is True, 'no fitting to photometry')))
         primhdr.append(('BRDLFIT', (broadlinefit is True, 'carry out broad-line fitting')))
+        primhdr.append(('OPTLINES', (optional_lines is True, 'fit the optional emission lines')))
         primhdr.append(('UFLOOR', (uncertainty_floor, 'fractional uncertainty floor')))
         primhdr.append(('FLUXCAL', (fluxcal_uncertainty, 'fractional flux-calibration uncertainty')))
 

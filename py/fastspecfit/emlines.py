@@ -57,6 +57,9 @@ class EmlineConstraints:
         Table of all the known emission lines (see
         :class:`fastspecfit.linetable.LineTable`). When provided, check that
         it has all the lines in the constraints file.
+    optional_lines : :class:`bool`, optional
+        If ``False``, do not fit the optional kinematic groups, i.e., those with a
+        ``test``. Default is ``True``.
 
     """
     # Types of lines: narrow, broad (UV/QSO), and broad Balmer.
@@ -67,7 +70,7 @@ class EmlineConstraints:
     GROUP_TEST = {'nsigma': 4., 'min_snr': 0., 'min_core_snr': 0., 'min_sigma': 0.}
     BROAD_TEST = {'min_snr': 2.5, 'min_sigma': 250.}
 
-    def __init__(self, constraints_file=None, line_table=None):
+    def __init__(self, constraints_file=None, line_table=None, optional_lines=True):
         import yaml
         from importlib import resources
 
@@ -235,6 +238,12 @@ class EmlineConstraints:
                     self._raise(f"mask of kinematic group '{prefix}.{g['name']}' must be true or false, not {mask}.")
                 if not mask:
                     self.unmasked_lines.update(self.group_lines[f'{prefix}.{g["name"]}'])
+
+        # The optional groups are still in the output if they are not fit.
+        self.optional_lines = optional_lines
+        if not optional_lines:
+            for gname in self.group_tests:
+                self.unmasked_lines.update(self.group_lines[gname])
 
         # non-parametric moment groups: {output_label: [line_names]}
         self.moments = {
@@ -2273,8 +2282,16 @@ def test_group(EMFit, gname, profile_name, siblings, linemodel, emlineflux_model
     if not np.any(pixels):
         return False, values, None
 
-    if len(core) > 0 and get_snr(linemodel, emlineflux - emlineflux_model, Icore) <= test['min_core_snr']:
-        return False, values, None
+    # e.g., "wing" instead of "global.wing"
+    name = gname.partition('.')[2]
+
+    if len(core) > 0:
+        core_snr = get_snr(linemodel, emlineflux - emlineflux_model, Icore)
+        if core_snr <= test['min_core_snr']:
+            log.debug(f"Skipping {name} model: S/N ({', '.join(core)}) = {core_snr:.1f} < {test['min_core_snr']:.1f}")
+            return False, values, None
+
+    log.info(f"Testing {name} model: {', '.join(lines)}")
 
     # Subtract all the other lines.
     linemodel_other = linemodel.copy()
@@ -2302,12 +2319,35 @@ def test_group(EMFit, gname, profile_name, siblings, linemodel, emlineflux_model
     # The width is that of the anchor, i.e., the first line.
     sigma = model['value'][params[I[0], ParamType.SIGMA]]
 
-    adopt = bool(chi2_improves(delta_chi2, delta_ndof, test['nsigma']) and
-                 snr > test['min_snr'] and sigma > test['min_sigma'] and
-                 (len(core) == 0 or get_snr(model, resid_with, Icore) > test['min_core_snr']))
-    log.debug(f"{'Keeping' if adopt else 'Dropping'} {gname}: delta-chi2={delta_chi2:.1f}, "
-              f"delta-ndof={delta_ndof:.0f}, S/N={snr:.1f} (minimum {test['min_snr']:.1f}), "
-              f"sigma={sigma:.0f} km/s (minimum {test['min_sigma']:.0f} km/s)")
+    vshift = model['value'][params[I[0], ParamType.VSHIFT]]
+
+    chi2test = chi2_improves(delta_chi2, delta_ndof, test['nsigma'])
+    snrtest = snr > test['min_snr']
+    sigtest = sigma > test['min_sigma']
+    coretest = True
+    if len(core) > 0:
+        core_snr = get_snr(model, resid_with, Icore)
+        coretest = core_snr > test['min_core_snr']
+    adopt = bool(chi2test and snrtest and sigtest and coretest)
+
+    minchi2 = f"{chi2_threshold(delta_ndof, test['nsigma']):.1f} ({test['nsigma']:g} sigma for delta-ndof={delta_ndof:.0f})"
+    if adopt:
+        log.info(f'Adopting {name} model:')
+        log.info(f'  delta-chi2={delta_chi2:.1f} > {minchi2}')
+        sigmas = f'sigma_{name}={sigma:.1f} km/s'
+        if len(core) > 0:
+            sigmas += f", sigma_core={model['value'][params[Icore[0], ParamType.SIGMA]]:.1f} km/s"
+        log.info(f'  {sigmas}, vshift_{name}={vshift:.1f} km/s')
+        log.info(f"  S/N ({name}) = {snr:.1f} > {test['min_snr']:.1f}" +
+                 (f", S/N (core) = {core_snr:.1f} > {test['min_core_snr']:.1f}" if len(core) > 0 else ''))
+    elif not chi2test:
+        log.debug(f'Dropping {name} model: delta-chi2={delta_chi2:.1f} < {minchi2}')
+    elif not snrtest:
+        log.debug(f"Dropping {name} model: S/N = {snr:.1f} < {test['min_snr']:.1f} (delta-chi2={delta_chi2:.1f})")
+    elif not sigtest:
+        log.debug(f"Dropping {name} model: sigma={sigma:.1f} km/s < {test['min_sigma']:.0f} km/s (delta-chi2={delta_chi2:.1f})")
+    else:
+        log.debug(f"Dropping {name} model: S/N (core) = {core_snr:.1f} < {test['min_core_snr']:.1f} (delta-chi2={delta_chi2:.1f})")
 
     values[params[Iall]] = model['value'].value[params[Iall]]
 
@@ -2393,7 +2433,7 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
     linemodel, emlineflux_model = best[:2]
     initials = linemodel['value'].value.copy()
     groups, separate = [], []
-    for gname in constraints.group_tests:
+    for gname in constraints.group_tests if constraints.optional_lines else ():
         I = [EMFit.line_map[line] for line in constraints.group_lines[gname] if line in EMFit.line_map]
         if not np.any(EMFit.line_in_range[I]):
             continue
@@ -2455,6 +2495,12 @@ def interpolate_masked_flux(wave, flux, good, camerapix):
             flux[ss:ee] = 0. # fully masked camera
 
 
+def chi2_threshold(delta_ndof, nsigma):
+    """Decrease in chi2 which is significant at ``nsigma`` with ``delta_ndof``
+    additional free parameters; see :func:`chi2_improves`."""
+    return chdtri(delta_ndof, erfc(nsigma / np.sqrt(2.)))
+
+
 def chi2_improves(delta_chi2, delta_ndof, nsigma=2.576):
     """Test whether additional free parameters significantly improve chi2.
 
@@ -2475,7 +2521,7 @@ def chi2_improves(delta_chi2, delta_ndof, nsigma=2.576):
     bool
 
     """
-    return bool(delta_ndof > 0 and delta_chi2 > chdtri(delta_ndof, erfc(nsigma / np.sqrt(2.))))
+    return bool(delta_ndof > 0 and delta_chi2 > chi2_threshold(delta_ndof, nsigma))
 
 
 def line_flux_error(linewave, linesigma, wave, ivar, resolution_matrix, camerapix):

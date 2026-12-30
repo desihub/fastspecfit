@@ -42,16 +42,16 @@
 # =============================================================================
 # Each line in emlines.ecsv is one Gaussian. To fit a line with more than one,
 # list its additional components here and place each one in the profiles, below,
-# as for any other line. For example, this adds oiii_4959_wing and oiii_5007_wing
-# (i.e., the output columns OIII_4959_WING_* and OIII_5007_WING_*):
-#
-#   components:
-#     - {suffix: wing, lines: [oiii_4959, oiii_5007]}
+# as for any other line. For example, the suffix wing adds oiii_4959_wing and
+# oiii_5007_wing (i.e., the output columns OIII_4959_WING_* and OIII_5007_WING_*).
 #
 # A line can have any number of components with different suffixes. If both lines
 # of a doublet have a component, its amplitude ratio is constrained in the same
 # way as the doublet (with the suffix added to param_name), unless SECTION 1 has
 # an entry for the component.
+
+components:
+  - {suffix: wing, lines: [oiii_4959, oiii_5007]}
 
 
 # =============================================================================
@@ -197,6 +197,23 @@ global:
       prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
       final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
+    - name: wing
+      role: narrow
+      # Optional second component of [OIII] 4959,5007, e.g., from an outflow. It can
+      # be on either side of the core, and does not have to be broader. It is not
+      # masked, so that it does not change the continuum of the other objects.
+      anchor: oiii_5007_wing
+      bounds:
+        sigma:  {min: 1.0,     max: 1500.0}
+        vshift: {min: -1000.0, max: 1000.0}
+      members:
+        - oiii_4959_wing   # amplitude ratio as for the doublet itself
+      initial: {vshift: 0.0, sigma: 400.0}
+      prior: {vshift: 300.0, sigma: 200.0}
+      mask: false
+      test: {nsigma: 4.0, min_snr: 2.5, min_core_snr: 2.5, min_sigma: 0.0}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: null, delta_sigma_max: null}
+
 
 # =============================================================================
 # SECTION 3: Named kinematic profiles
@@ -232,6 +249,7 @@ global:
 #                               fit with and without the group, with their own kinematics and
 #                               all the other lines subtracted. If the group is needed, the
 #                               core lines also keep their own kinematics in the final model.
+#                               Use --no-optional-lines to skip all of these groups.
 #                               All the criteria must be met, and each one is optional
 #                               ("test: {}" uses the defaults). The S/N is the amplitude
 #                               divided by the scatter of the surrounding residuals, per pixel,
@@ -473,7 +491,7 @@ profiles:
 # _VSHIFT, and _FWHM), and their inverse variances, which cannot be calculated from
 # the columns of the components because these are correlated. They only include the
 # components which are in the best-fitting model.
-# For example (the first one needs the components in SECTION 0):
+# For example:
 #
 #   combined:
 #     - {label: OIII_5007_TOTAL, lines: [oiii_5007, oiii_5007_wing]}

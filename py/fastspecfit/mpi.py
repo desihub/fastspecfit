@@ -516,6 +516,7 @@ def _read_header_options(filename):
     deps['SMKNOTS'] = SMOOTH_KNOT_SPACING
     deps['NOPHOTO'] = False
     deps['BRDLFIT'] = True
+    deps['OPTLINES'] = True
     deps['UFLOOR'] = 0.01
     deps['FLUXCAL'] = 0. # not in older catalogs
     deps['VDISPNOM'] = VDISP_NOMINAL
@@ -552,6 +553,7 @@ def _read_header_options(filename):
         'vdisp_bounds': bounds['VDISPBND'], 'tauv_bounds': bounds['TAUVBND'],
         'dust_slope_bounds': bounds['SLOPEBND'],
         'ignore_photometry': deps['NOPHOTO'], 'broadlinefit': deps['BRDLFIT'],
+        'optional_lines': deps['OPTLINES'],
         'constrain_age': deps['CONSAGE'], 'use_quasarnet': deps['USEQNET'],
         'no_smooth_continuum': deps['NOSCORR'], 'smooth_knot_spacing': deps['SMKNOTS'],
         'cosmology': deps['COSMO'], 'omega_m': deps['OMEGAM'],

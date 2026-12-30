@@ -32,6 +32,7 @@ NONDEFAULT_FASTSPEC = {
     'smooth_knot_spacing': ('SMKNOTS', 650.),
     'ignore_photometry': ('NOPHOTO', True),
     'broadlinefit': ('BRDLFIT', False),
+    'optional_lines': ('OPTLINES', False),
     'uncertainty_floor': ('UFLOOR', 0.05),
     'fluxcal_uncertainty': ('FLUXCAL', 0.03),
 }

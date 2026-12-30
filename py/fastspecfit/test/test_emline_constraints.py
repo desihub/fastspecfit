@@ -157,9 +157,10 @@ class TestLoading:
 
 class TestConsistencyCheck:
 
-    def test_bundled_files_pass(self, line_table):
+    def test_bundled_files_pass(self):
         from fastspecfit.emlines import EmlineConstraints
-        EmlineConstraints(line_table=line_table)   # must not raise
+        from fastspecfit.linetable import LineTable
+        EmlineConstraints(line_table=LineTable().table)   # must not raise
 
     def test_select_lines(self, ec):
         """Only the lines in the constraints file are fit."""
@@ -474,8 +475,8 @@ class TestAmplitudeConstraints:
         # Derived from the constraint file, in rest-wavelength order.
         assert ec.ratio_columns(line_table) == [
             'MGII_DOUBLET_RATIO', 'NEV_DOUBLET_RATIO', 'OII_DOUBLET_RATIO',
-            'NEIII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO', 'OI_DOUBLET_RATIO',
-            'NII_DOUBLET_RATIO', 'SII_DOUBLET_RATIO', 'OIIRED_DOUBLET_RATIO',
+            'NEIII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO', 'OIII_DOUBLET_RATIO_WING',
+            'OI_DOUBLET_RATIO', 'NII_DOUBLET_RATIO', 'SII_DOUBLET_RATIO', 'OIIRED_DOUBLET_RATIO',
             'ARIII_DOUBLET_RATIO']
 
     def test_ratio_columns_skip_missing_lines(self, ec, line_table):
@@ -607,7 +608,7 @@ class TestAmplitudeConstraints:
     def test_allow_negative_bounds(self, ec, line_table, tmp_path, allow_negative):
         from fastspecfit.emlines import EmlineConstraints, EMFitTools, ParamType
         outfile = self._write_allow_negative(ec, tmp_path, allow_negative)
-        ec2 = EmlineConstraints(constraints_file=outfile, line_table=line_table)
+        ec2 = EmlineConstraints(constraints_file=outfile)
         assert ec2.allow_negative is allow_negative
 
         # every amplitude lower bound (excluding the doublet ratios, which

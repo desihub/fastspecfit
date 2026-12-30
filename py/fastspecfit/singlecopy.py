@@ -41,6 +41,7 @@ class Singletons(object):
                    mapdir=None,
                    cosmology=None,
                    catalog_columns=None,
+                   optional_lines=True,
     ):
         """Load all singleton data structures from disk.
 
@@ -91,6 +92,9 @@ class Singletons(object):
         catalog_columns : :class:`tuple` of :class:`str` or None, optional
             Columns of an existing catalog, to only use the lines which it has;
             see :meth:`fastspecfit.emlines.EmlineConstraints.select_lines`.
+        optional_lines : :class:`bool`, optional
+            If ``False``, do not fit the optional kinematic groups in the
+            constraints file. Default is ``True``.
 
         """
         if log_verbose:
@@ -101,7 +105,7 @@ class Singletons(object):
         key = (emlines_file, constraints_file, fphotofile, mode.name,
                ignore_photometry, template_file, template_version, template_imf,
                vdisp_nominal, tuple(vdisp_bounds) if vdisp_bounds is not None else None,
-               mapdir, cosmology, catalog_columns)
+               mapdir, cosmology, catalog_columns, optional_lines)
         if getattr(self, '_init_key', None) == key:
             return
         self._init_key = key
@@ -124,7 +128,8 @@ class Singletons(object):
 
         # constraints file, which also sets which of the lines are fit
         from fastspecfit.emlines import EmlineConstraints
-        self.constraints = EmlineConstraints(constraints_file, self.emlines.table)
+        self.constraints = EmlineConstraints(constraints_file, self.emlines.table,
+                                             optional_lines=optional_lines)
         self.emlines.table = self.constraints.select_lines(self.emlines.table, catalog_columns)
         log.debug(f'Cached emission-line constraints {self.constraints.file}')
 
