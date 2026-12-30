@@ -1241,10 +1241,16 @@ class ContinuumSolver(object):
     def _design(self, tauv, dust_slope=None):
         """Full-wavelength templates, and at each data point in units of sigma,
         with the spectroscopy before the photometry."""
-        CTools = self.CTools
         if dust_slope is None:
             dust_slope = self.fixed_slope
         phi = self.component.columns(tauv, dust_slope)
+        return phi, self._project(phi)
+
+
+    def _project(self, phi):
+        """Full-wavelength spectra at each data point in units of sigma, with
+        the spectroscopy before the photometry."""
+        CTools = self.CTools
         design = []
         if self.specistd is not None:
             spec = CTools.continuum_to_spectroscopy_batch(phi).T * self.specistd[:, np.newaxis]
@@ -1253,7 +1259,25 @@ class ContinuumSolver(object):
             design.append(spec.T)
         if self.objflamistd is not None:
             design.append(CTools.continuum_to_photometry_batch(phi) * self.objflamistd)
-        return phi, np.hstack(design)
+        return np.hstack(design)
+
+
+    def _weighted_data(self, objflam=None, specflux=None):
+        """Data in units of sigma, in the same order as :meth:`_project`."""
+        data = []
+        for name, flux, istd in (('spectroscopic', specflux, self.specistd),
+                                 ('photometric', objflam, self.objflamistd)):
+            if istd is None:
+                continue
+            data.append(flux * istd)
+            nbad = np.count_nonzero(~np.isfinite(data[-1]))
+            if nbad > 0:
+                errmsg = f'{nbad} non-finite {name} value(s) [{_uid(self.CTools.data)}].'
+                log.critical(errmsg)
+                raise ValueError(errmsg)
+        if self.specistd is not None and self.calvec is not None:
+            whiten_fluxcal(data[0], self.calvec)
+        return np.hstack(data)
 
 
     def solve(self, objflam=None, specflux=None):
@@ -1281,20 +1305,7 @@ class ContinuumSolver(object):
             Residuals (model - data) in units of the uncertainties.
 
         """
-        data = []
-        for name, flux, istd in (('spectroscopic', specflux, self.specistd),
-                                 ('photometric', objflam, self.objflamistd)):
-            if istd is None:
-                continue
-            data.append(flux * istd)
-            nbad = np.count_nonzero(~np.isfinite(data[-1]))
-            if nbad > 0:
-                errmsg = f'{nbad} non-finite {name} value(s) [{_uid(self.CTools.data)}].'
-                log.critical(errmsg)
-                raise ValueError(errmsg)
-        if self.specistd is not None and self.calvec is not None:
-            whiten_fluxcal(data[0], self.calvec)
-        data = np.hstack(data)
+        data = self._weighted_data(objflam, specflux)
 
         # Solve for the coefficients again using the exact model.
         (tauv, *slope), _, _ = self.solver.solve(data)
@@ -1305,6 +1316,278 @@ class ContinuumSolver(object):
         coeff = solve_nonnegative(design, data)
 
         return tauv, dust_slope, coeff, coeff @ phi, coeff @ design - data
+
+
+class QuasarSolver(ContinuumSolver):
+    """Fit the continuum of one quasar.
+
+    The nonlinear parameters are the slope of the power law, the V-band optical
+    depth, and the width of the iron lines; see :class:`ContinuumSolver`. By
+    default, only the slope is free.
+
+    W1 and W2 cannot constrain both the hot and the warm dust, so their ratio has a
+    Gaussian prior, which is centered on the typical value and only matters if
+    there is no significant W3 or W4. The components without any data are not
+    fit, and have coefficients of zero.
+
+    Parameters
+    ----------
+    CTools : :class:`ContinuumTools`
+        Initialized continuum-fitting tools for this object.
+    component : :class:`fastspecfit.components.QuasarContinuum`
+        Continuum model.
+    specistd : :class:`numpy.ndarray` [nspec]
+        Square root of the inverse variance of the spectrum.
+    objflamistd : :class:`numpy.ndarray` [nphot] or None, optional
+        Square root of the inverse variance of the photometry; ``None`` if
+        only fitting spectroscopy.
+    calvec : :class:`numpy.ndarray` [nspec] or None, optional
+        See :class:`ContinuumSolver`.
+    hotdust : float, optional
+        Approximate coefficient of the hot dust, which sets the width of the prior
+        on the ratio. Required if fitting photometry.
+    slope_bounds, tauv_bounds, fe_sigma_bounds : tuple or None, optional
+        Bounds on the slope, tau(V), and the iron width in km/s; equal bounds fix
+        them. tau(V) and the iron width default to ``None``, i.e., fixed at the
+        default values of ``component``; use ``TAUV_BOUNDS`` and
+        ``FE_SIGMA_BOUNDS`` to fit them.
+
+    """
+    SLOPE_BOUNDS = (-3., 1.)
+    TAUV_BOUNDS = (0., 1.)          # a factor of ~100 at 1500 A
+    FE_SIGMA_BOUNDS = (500., 6000.)
+    NFE_SIGMA = 9                   # number of nodes for the iron width
+    DUST_RATIO_SCATTER = 1.         # relative to the typical ratio
+    MINPIX = 50                     # smallest number of pixels to fit a component
+
+    def __init__(self, CTools, component, specistd, objflamistd=None, calvec=None,
+                 hotdust=0., slope_bounds=SLOPE_BOUNDS, tauv_bounds=None,
+                 fe_sigma_bounds=None):
+        self.CTools = CTools
+        self.component = component
+        self.objflamistd = objflamistd
+        self.specistd = specistd
+        self.calvec = calvec
+
+        if tauv_bounds is None:
+            tauv_bounds = (component.TAUV, component.TAUV)
+        if fe_sigma_bounds is None:
+            fe_sigma_bounds = (component.FE_SIGMA, component.FE_SIGMA)
+
+        # Only fit the components with enough data.
+        zp1 = 1. + component.redshift
+        specwave = np.hstack(CTools.data['wave'])[specistd > 0.] / zp1
+        self.fit_dust = objflamistd is not None and hotdust > 0. and np.any(objflamistd > 0.)
+        self.keep = np.zeros(component.ncoeff, bool)
+        for i, name in enumerate(component.names):
+            if name in ('HOT', 'WARM'):
+                self.keep[i] = self.fit_dust
+            else:
+                lo, hi = component.waverange[name]
+                self.keep[i] = np.count_nonzero((specwave > lo) & (specwave < hi)) >= self.MINPIX
+
+        self.penalty = np.zeros((component.ncoeff, 1))
+        if self.fit_dust:
+            ratio = component.WARM_HOT_RATIO
+            sigma = self.DUST_RATIO_SCATTER * ratio * hotdust
+            self.penalty[component.names.index('HOT')] = -ratio / sigma
+            self.penalty[component.names.index('WARM')] = 1. / sigma
+
+        # Each component depends on a subset of the parameters, so only compute it
+        # once for each of their values.
+        self._cache = {}
+
+        wave = [specwave] if len(specwave) > 0 else []
+        if self.fit_dust:
+            wave.append(CTools.phot_pre[1][objflamistd > 0.] / zp1)
+        rate = 0.5 * np.ptp(slope_bounds) * np.max(np.abs(np.log(np.hstack(wave) / component.PL_WAVE)))
+        tauv_rate = 0.5 * np.ptp(tauv_bounds) * CTools.templates.klambda(912., component.DUST_SLOPE)
+        params = [Parameter(slope_bounds, exponential_nodes(rate, tol=1e-5)),
+                  Parameter(tauv_bounds, exponential_nodes(tauv_rate)),
+                  Parameter(fe_sigma_bounds, self.NFE_SIGMA, log=True)]
+        self.solver = VarProSolver(self._design, params)
+        self._cache = {}
+
+
+    def _design(self, slope, tauv, fe_sigma):
+        """Components at each data point in units of sigma, followed by the prior
+        on the ratio of the hot and warm dust."""
+        design = []
+        for func, args in ((self.component.powerlaw, (slope, tauv)),
+                           (self.component.iron, (fe_sigma, tauv)),
+                           (self.component.fixed, (tauv,))):
+            key = (func.__name__,) + args
+            if key not in self._cache:
+                self._cache[key] = self._project(func(*args))
+            design.append(self._cache[key])
+        return np.hstack((np.vstack(design), self.penalty))[self.keep]
+
+
+    def solve(self, objflam=None, specflux=None):
+        """Fit one set of fluxes.
+
+        Parameters
+        ----------
+        objflam, specflux
+            See :meth:`ContinuumSolver.solve`.
+
+        Returns
+        -------
+        slope : float
+            Best-fitting slope of the power law.
+        tauv : float
+            Best-fitting V-band optical depth.
+        fe_sigma : float
+            Best-fitting width of the iron lines in km/s.
+        coeff : :class:`numpy.ndarray` [ncoeff]
+            Best-fitting, non-negative coefficients.
+        contmodel : :class:`numpy.ndarray` [npix]
+            Full-wavelength, observed-frame model spectrum.
+        resid : :class:`numpy.ndarray` [nspec + nphot]
+            Residuals (model - data) in units of the uncertainties.
+
+        """
+        data = np.append(self._weighted_data(objflam, specflux), 0.)
+
+        # Solve for the coefficients again using the exact model.
+        params, _, _ = self.solver.solve(data)
+        self._cache = {}
+        design = self._design(*params)
+        coeff = np.zeros(self.component.ncoeff)
+        coeff[self.keep] = solve_nonnegative(design, data)
+
+        return (*params, coeff, self.component.model(coeff, *params),
+                (coeff[self.keep] @ design - data)[:-1])
+
+
+def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., mindepth=0.25):
+    """Find absorption lines in the spectrum of a quasar.
+
+    Broad troughs are found by comparing with the continuum model, but only at the
+    wavelengths where they can occur, i.e., within 25,000 km/s blueward of a few
+    strong lines. Otherwise we would reject the blue part of the spectrum of red
+    quasars. Narrow lines can be at any wavelength (blueward of 2900 A, to avoid
+    the host galaxy), so they are compared with the median spectrum nearby.
+
+    Parameters
+    ----------
+    restwave, specflux, model, specistd : :class:`numpy.ndarray` [nspec]
+        Rest-frame wavelengths, observed spectrum, model, and square root of the
+        inverse variance, which is zero for masked pixels.
+    camerapix : array-like [ncamera, 2]
+        First and last (exclusive) pixel of each camera.
+    minsnr : float, optional
+        Minimum significance of the absorption.
+    mindepth : float, optional
+        Minimum depth relative to the continuum.
+
+    Returns
+    -------
+    :class:`numpy.ndarray` [nspec]
+        ``True`` for the pixels with absorption.
+
+    """
+    from scipy.ndimage import median_filter
+
+    lines = np.array([1238.82, 1393.76, 1548.20, 1854.72, 2796.35]) # NV, SiIV, CIV, AlIII, MgII
+    maxvel, maxwave = 25000., 2900.
+    widths = {'narrow': (5, 11), 'broad': (15, 45)} # [pixels]
+    nmedian, nskip = 201, 5 # width of the running median, which is subsampled for speed
+
+    trough = np.any((restwave < lines[:, np.newaxis]) &
+                    (restwave > lines[:, np.newaxis] * (1. - maxvel / C_LIGHT)), axis=0)
+    blue = restwave < maxwave
+
+    absorbed = np.zeros(len(specflux), bool)
+    for s, e in camerapix:
+        if not np.any(blue[s:e]):
+            continue
+        ivar = specistd[s:e]**2 * blue[s:e]
+        flux, broad = specflux[s:e], model[s:e]
+
+        # running median of the good pixels, relative to the model
+        good = np.where((ivar > 0.) & (broad > 0.))[0]
+        if len(good) < nmedian:
+            continue
+        ratio = median_filter((flux[good] / broad[good])[::nskip], nmedian // nskip, mode='nearest')
+        narrow = broad * np.interp(np.arange(e - s), good[::nskip], ratio)
+
+        for kind, continuum in (('narrow', narrow), ('broad', broad)):
+            weight = ivar * trough[s:e] if kind == 'broad' else ivar
+            sums = np.cumsum(np.pad([(flux - continuum) * weight, continuum * weight, weight],
+                                    ((0, 0), (1, 0))), axis=1)
+            for width in widths[kind]:
+                diff, norm, total = sums[:, width:] - sums[:, :-width]
+                bad = (diff < -minsnr * np.sqrt(total)) & (diff < -mindepth * norm)
+                # mask all the pixels in each of these windows
+                count = np.zeros(e - s + 1, int)
+                count[:-width] += bad
+                count[width:] -= bad
+                absorbed[s:e] |= (np.cumsum(count)[:-1] > 0) & (weight > 0.)
+    return absorbed
+
+
+def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltachi2min=25.):
+    """Preliminary fit of the spectrum of a quasar, without the photometry.
+
+    This rejects absorption lines and measures the width of the iron lines, neither
+    of which has to be repeated when also fitting the photometry. Like the
+    velocity dispersion of the stars, the iron width is only measured if there is
+    enough rest-frame coverage, if it significantly improves the fit, and if the
+    best value is not at a bound.
+
+    Parameters
+    ----------
+    CTools : :class:`ContinuumTools`
+        Initialized continuum-fitting tools for this object.
+    component : :class:`fastspecfit.components.QuasarContinuum`
+        Continuum model.
+    specflux, specistd : :class:`numpy.ndarray` [nspec]
+        Spectrum and square root of its inverse variance.
+    maxiter : int, optional
+        Maximum number of times to reject absorption lines.
+    deltachi2min : float, optional
+        Minimum improvement in chi2 needed to measure the iron width.
+
+    Returns
+    -------
+    solver : :class:`QuasarSolver`
+        Solver for this spectrum. The iron width is free if it was measured, so
+        that it can be used for the Monte Carlo realizations.
+    fit : tuple
+        Output of :meth:`QuasarSolver.solve`.
+    absorbed : :class:`numpy.ndarray` [nspec]
+        ``True`` for the rejected pixels.
+
+    """
+    # rest-frame wavelengths with strong iron emission, and minimum number of pixels
+    fe_windows, fe_minpix = ((2200., 3100.), (4434., 4684.), (5100., 5400.)), 500
+
+    restwave = np.hstack(CTools.data['wave']) / (1. + component.redshift)
+    absorbed = np.zeros(len(specflux), bool)
+    for niter in range(maxiter + 1):
+        solver = QuasarSolver(CTools, component, specistd * ~absorbed)
+        fit = solver.solve(specflux=specflux)
+        if niter == maxiter:
+            break # always fit without all the rejected pixels
+        model = CTools.continuum_to_spectroscopy(fit[4])
+        new = find_absorption(restwave, specflux, model, solver.specistd, CTools.data['camerapix'])
+        # do not reject most of the spectrum if the model is wrong
+        if not np.any(new) or np.count_nonzero(absorbed | new) > 0.5 * np.count_nonzero(specistd > 0.):
+            break
+        absorbed |= new
+
+    npix = sum(np.count_nonzero((restwave > lo) & (restwave < hi) & (solver.specistd > 0.))
+               for lo, hi in fe_windows)
+    if npix >= fe_minpix:
+        lo, hi = QuasarSolver.FE_SIGMA_BOUNDS
+        free = QuasarSolver(CTools, component, solver.specistd, fe_sigma_bounds=(lo, hi))
+        freefit = free.solve(specflux=specflux)
+        deltachi2 = fit[-1].dot(fit[-1]) - freefit[-1].dot(freefit[-1])
+        if deltachi2 > deltachi2min and 1.02 * lo < freefit[2] < 0.98 * hi:
+            solver, fit = free, freefit
+
+    return solver, fit, absorbed
 
 
 def build_stellar_continuum(coeff, tauv, redshift, templates, cosmo, igm,
