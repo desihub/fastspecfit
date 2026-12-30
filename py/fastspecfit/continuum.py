@@ -1186,6 +1186,221 @@ class ContinuumTools(object):
         return monte_ivar(slopes, min_sigma=MIN_SIGMA['stellar']['DUST_SLOPE'], use_std=True)
 
 
+    @staticmethod
+    def realizations(specflux, specivar, objflam, objflamivar, nmonte, rng):
+        """Monte Carlo realizations of the spectrum and photometry.
+
+        Parameters
+        ----------
+        specflux, specivar : :class:`numpy.ndarray` [nspec]
+            Spectrum and inverse variance. The inverse variance should not be zero
+            in the emission-line mask, because the same realizations are used to
+            fit the emission lines.
+        objflam, objflamivar : :class:`numpy.ndarray` [nband]
+            Photometry and inverse variance.
+        nmonte : int
+            Number of realizations.
+        rng : :class:`numpy.random.Generator`
+            Random number generator.
+
+        Returns
+        -------
+        specflux_monte, objflam_monte : :class:`numpy.ndarray` or None
+            Realizations of the spectrum and photometry, or ``None`` if there are
+            no realizations or no data. Data with zero inverse variance do not vary.
+
+        """
+        if nmonte == 0 or not (np.any(specivar > 0.) or np.any(objflamivar > 0.)):
+            return None, None
+
+        def draw(flux, ivar):
+            istd = np.sqrt(ivar)
+            std = np.zeros_like(istd)
+            I = istd > 0.
+            std[I] = 1. / istd[I]
+            return rng.normal(flux[np.newaxis, :], std[np.newaxis, :], size=(nmonte, len(flux)))
+
+        specflux_monte = draw(specflux, specivar)
+        if np.any(objflamivar > 0.):
+            objflam_monte = draw(objflam, objflamivar)
+        else:
+            objflam_monte = np.tile(objflam, (nmonte, 1))
+        return specflux_monte, objflam_monte
+
+
+    def aperture_correction(self, contmodel):
+        """Ratio of the observed photometry to a model fit to the spectrum.
+
+        Parameters
+        ----------
+        contmodel : :class:`numpy.ndarray` [npix]
+            Full-wavelength model.
+
+        Returns
+        -------
+        median_apercorr : float
+            Median aperture correction, or 1 if it cannot be measured.
+        apercorrs : :class:`numpy.ndarray`
+            Aperture correction in each of the ``synth_bands``.
+
+        """
+        data, phot = self.data, self.phot
+
+        apercorrs = np.ones(len(phot.synth_bands))
+        median_apercorr = 1.
+
+        if not np.any(data['bands_to_fit']):
+            log.info('Skipping aperture correction since no bands were fit.')
+        elif np.any(contmodel != 0.):
+            sedflam = self.continuum_to_photometry(
+                contmodel, filters=phot.synth_filters[data['photsys']])
+
+            I = np.isin(data['photometry']['band'], phot.synth_bands)
+            objflam_aper = self.fluxnorm * data['photometry'][I]['flam'].value
+
+            I = ((objflam_aper > 0.) & (sedflam > 0.))
+            if np.any(I):
+                apercorrs[I] = objflam_aper[I] / sedflam[I]
+
+            I = (apercorrs > 0.)
+            if np.any(I):
+                median_apercorr = median(apercorrs[I])
+
+                if median_apercorr <= 0.:
+                    log.warning(f'Aperture correction not well-defined [{_uid(data)}]; adopting 1.0.')
+                    median_apercorr = 1.
+                else:
+                    log.info(f'Median aperture correction {median_apercorr:.3f} ' + \
+                             f'[{np.min(apercorrs):.3f}-{np.max(apercorrs):.3f}].')
+
+        return median_apercorr, apercorrs
+
+
+    def fluxcal_error(self, contmodel, fluxcal_uncertainty):
+        """Correlated (one-sigma) uncertainty of the flux calibration.
+
+        This is a tilt which is linear in log-wavelength; see
+        :func:`continuum_fastspec`. It is scaled to a model, not the data, which
+        would bias the fit.
+
+        Parameters
+        ----------
+        contmodel : :class:`numpy.ndarray` [npix]
+            Full-wavelength model.
+        fluxcal_uncertainty : float
+            Fractional uncertainty at either end of the spectrum.
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [nspec]
+            Flux uncertainty, which is zero for pixels without data.
+
+        """
+        specwave = np.hstack(self.data['wave'])
+        minwave, maxwave = FLUXCAL_WAVE
+        tilt = 2. * np.log(specwave / np.sqrt(minwave * maxwave)) / np.log(maxwave / minwave)
+        calerr = fluxcal_uncertainty * tilt * self.continuum_to_spectroscopy(contmodel)
+        calerr[np.hstack(self.data['ivar']) == 0.] = 0.
+        return calerr
+
+
+    def no_smooth_continuum(self):
+        """Output of :meth:`residual_continuum` without a smooth continuum."""
+        ncam = len(self.data['camerapix'])
+        stats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'rms': np.zeros(ncam),
+                 'knots': [np.array([])] * ncam, 'coeff': [np.array([])] * ncam}
+        return np.zeros(sum(map(len, self.data['wave']))), None, stats
+
+
+    def residual_continuum(self, continuummodel, apercorr, specflux_monte=None,
+                           continuummodel_monte=None, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
+                           debug_plots=False):
+        """Fit the smooth continuum to the residuals of the continuum model.
+
+        Parameters
+        ----------
+        continuummodel : :class:`numpy.ndarray` [nspec]
+            Continuum model without emission lines, multiplied by the aperture
+            correction.
+        apercorr : float
+            Aperture correction.
+        specflux_monte, continuummodel_monte : :class:`numpy.ndarray` [nmonte, nspec] or None, optional
+            Realizations of the spectrum and their continuum models. They are also
+            fitted, so that the uncertainty of the smooth continuum is propagated
+            into the emission-line fitting.
+        smooth_knot_spacing : float, optional
+            Approximate knot spacing in Angstroms.
+        debug_plots : bool, optional
+            If ``True``, write a QA plot to the current directory.
+
+        Returns
+        -------
+        smoothcontinuum : :class:`numpy.ndarray` [nspec]
+            Smooth continuum, multiplied by the aperture correction.
+        smoothcontinuum_monte : :class:`numpy.ndarray` [nmonte, nspec] or None
+            Smooth continuum of each realization.
+        smoothstats : dict
+            Properties of the smooth continuum in each camera; all zero for a
+            camera without one.
+
+        """
+        data = self.data
+        specwave = np.hstack(data['wave'])
+        specflux = np.hstack(data['flux'])
+        specivar_nolinemask = np.hstack(data['ivar'])
+        linemask = np.hstack(data['linemask'])
+        specivar = specivar_nolinemask * np.logical_not(linemask)
+
+        _, _, smoothstats = self.no_smooth_continuum()
+
+        # Need to be careful we don't pass a large negative residual where
+        # there are gaps in the data.
+        gaps = ((specflux == 0.) & (specivar == 0.))
+        residuals = specflux * apercorr - continuummodel
+        residuals[gaps] = 0.
+
+        if specflux_monte is not None:
+            residuals_monte = specflux_monte * apercorr - continuummodel_monte
+            residuals_monte[:, gaps] = 0.
+        else:
+            residuals_monte = None
+
+        out = self.smooth_continuum(
+            specwave, residuals, specivar / apercorr**2,
+            linemask, uniqueid=data['uniqueid'],
+            camerapix=data['camerapix'], smooth_knot_spacing=smooth_knot_spacing,
+            flux_monte=residuals_monte, debug_plots=debug_plots, return_stats=True)
+
+        if residuals_monte is not None:
+            smoothcontinuum, smoothcontinuum_monte, stats = out
+        else:
+            smoothcontinuum, stats = out
+            smoothcontinuum_monte = None
+        smoothstats['dchi2'][:] = stats['dchi2']
+        smoothstats['ndof'][:] = stats['ndof']
+        smoothstats['knots'] = stats['knots']
+        smoothstats['coeff'] = stats['coeff']
+
+        # RMS of the smooth continuum relative to the median continuum model,
+        # over all the pixels with data (including the pixels in the
+        # emission-line mask). Only measured if this camera has a smooth
+        # continuum and a positive continuum model.
+        for icam, (ss, ee) in enumerate(data['camerapix']):
+            if smoothstats['ndof'][icam] == 0:
+                continue
+            I = specivar_nolinemask[ss:ee] > 0.
+            if np.count_nonzero(I) > 3:
+                norm = median(continuummodel[ss:ee][I])
+                if np.isfinite(norm) and norm > 0.:
+                    with np.errstate(over='ignore', invalid='ignore'):
+                        rms = np.sqrt(np.mean(smoothcontinuum[ss:ee][I]**2)) / norm
+                    # a tiny continuum must not overflow float32 [%]
+                    if 100. * rms < F32MAX:
+                        smoothstats['rms'][icam] = rms
+
+        return smoothcontinuum, smoothcontinuum_monte, smoothstats
+
+
 class ContinuumSolver(object):
     """Fit one object at fixed velocity dispersion.
 
@@ -2123,7 +2338,6 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     from fastspecfit.vdisp import VdispSolver
 
     data = CTools.data
-    phot = CTools.phot
     templates = CTools.templates
     agekeep = CTools.agekeep
     nage = CTools.nage
@@ -2153,30 +2367,8 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     ndof_cont = np.sum(specivar > 0.)
     ndof_phot = np.sum(objflamivar > 0.)
 
-    if nmonte > 0 and (ndof_cont > 0 or ndof_phot > 0):
-        # ndof_cont==0 should never happen...
-
-        # Use specivar_nolinemask here rather than specivar because we are
-        # going to use the same set of realizations in line-fitting.
-        specstd = np.zeros_like(specivar_nolinemask)
-        I = specivar_nolinemask > 0.
-        specstd[I] = 1. / np.sqrt(specivar_nolinemask[I])
-        specflux_monte = rng.normal(specflux[np.newaxis, :],
-                                    specstd[np.newaxis, :],
-                                    size=(nmonte, len(specflux)))
-
-        if ndof_phot > 0:
-            objflamstd = np.zeros_like(objflamistd)
-            I = objflamistd > 0.
-            objflamstd[I] = 1. / objflamistd[I]
-            objflam_monte = rng.normal(objflam[np.newaxis, :],
-                                       objflamstd[np.newaxis, :],
-                                       size=(nmonte, len(objflam)))
-        else:
-            # should be all zeros
-            objflam_monte = np.repeat(objflam, nmonte).reshape(nmonte, len(objflam))
-    else:
-        specflux_monte = None
+    specflux_monte, objflam_monte = CTools.realizations(
+        specflux, specivar_nolinemask, objflam, objflamivar, nmonte, rng)
 
     # Attempt to solve for the velocity dispersion based on the rest-wavelength coverage.
     compute_vdisp, (vdisp_s, vdisp_e) = can_compute_vdisp(redshift, specwave)
@@ -2318,47 +2510,13 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         log.debug(fsftime('vdisp_fit', time.time()-t0))
 
     # Next, estimate the aperture correction.
-    apercorrs = np.ones(len(phot.synth_bands))
-    median_apercorr = 1.
+    median_apercorr, apercorrs = CTools.aperture_correction(contmodel)
 
-    if not np.any(data['bands_to_fit']):
-        log.info('Skipping aperture correction since no bands were fit.')
-    else:
-        if np.all(coeff == 0.):
-            #log.warning(f'Unable to estimate aperture correction because continuum '
-            #            f'coefficients are all zero [{data["uniqueid"]}]; adopting 1.0.')
-            pass
-        else:
-            sedflam = CTools.continuum_to_photometry(
-                contmodel, filters=phot.synth_filters[data['photsys']])
-
-            I = np.isin(data['photometry']['band'], phot.synth_bands)
-            objflam_aper = CTools.fluxnorm * data['photometry'][I]['flam'].value
-
-            I = ((objflam_aper > 0.) & (sedflam > 0.))
-            if np.any(I):
-                apercorrs[I] = objflam_aper[I] / sedflam[I]
-
-            I = (apercorrs > 0.)
-            if np.any(I):
-                median_apercorr = median(apercorrs[I])
-
-                if median_apercorr <= 0.:
-                    log.warning(f'Aperture correction not well-defined [{_uid(data)}]; adopting 1.0.')
-                    median_apercorr = 1.
-                else:
-                    log.info(f'Median aperture correction {median_apercorr:.3f} ' + \
-                             f'[{np.min(apercorrs):.3f}-{np.max(apercorrs):.3f}].')
-
-    # Correlated flux-calibration uncertainty, scaled to the preliminary model
-    # (not the data, which would bias the fit). The aperture correction cancels
-    # in calvec.
+    # Correlated flux-calibration uncertainty. The aperture correction cancels in
+    # calvec.
     calvec = None
     if fluxcal_uncertainty > 0.:
-        minwave, maxwave = FLUXCAL_WAVE
-        tilt = 2. * np.log(specwave / np.sqrt(minwave * maxwave)) / np.log(maxwave / minwave)
-        calerr = fluxcal_uncertainty * tilt * CTools.continuum_to_spectroscopy(contmodel)
-        calerr[specivar_nolinemask == 0.] = 0.
+        calerr = CTools.fluxcal_error(contmodel, fluxcal_uncertainty)
         calvec = calerr * specistd
         if specflux_monte is not None:
             specflux_monte += rng.normal(size=nmonte)[:, np.newaxis] * calerr
@@ -2456,68 +2614,19 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
     # Get the smooth continuum.
     t0 = time.time()
 
-    # Per-camera statistics of the smooth continuum; all zero for a camera
-    # without one.
-    ncam = len(data['camerapix'])
-    smoothstats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'rms': np.zeros(ncam),
-                   'knots': [np.array([])] * ncam, 'coeff': [np.array([])] * ncam}
-
     if np.all(coeff == 0.) or no_smooth_continuum:
-        smoothcontinuum = np.zeros_like(specwave)
-        smoothcontinuum_monte = None
+        smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.no_smooth_continuum()
     else:
-        gaps = ((specflux == 0.) & (specivar == 0.))
+        smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.residual_continuum(
+            desimodel_nolines, median_apercorr, specflux_monte=specflux_monte,
+            continuummodel_monte=continuummodel_monte,
+            smooth_knot_spacing=smooth_knot_spacing, debug_plots=debug_plots)
 
-        # Need to be careful we don't pass a large negative residual where
-        # there are gaps in the data.
-        residuals = specflux * median_apercorr - desimodel_nolines
-        residuals[gaps] = 0.
-
-        # Also fit the smooth continuum of each realization so that its
-        # uncertainty is propagated into the emission-line fitting.
-        if specflux_monte is not None:
-            residuals_monte = specflux_monte * median_apercorr - continuummodel_monte
-            residuals_monte[:, gaps] = 0.
-        else:
-            residuals_monte = None
-
-        out = CTools.smooth_continuum(
-            specwave, residuals, specivar / median_apercorr**2,
-            slinemask, uniqueid=data['uniqueid'],
-            camerapix=data['camerapix'], smooth_knot_spacing=smooth_knot_spacing,
-            flux_monte=residuals_monte, debug_plots=debug_plots, return_stats=True)
-
-        if residuals_monte is not None:
-            smoothcontinuum, smoothcontinuum_monte, stats = out
-            # mirror the nominal fit: no smooth continuum without a stellar
-            # continuum
+        # mirror the nominal fit: no smooth continuum without a stellar continuum
+        if smoothcontinuum_monte is not None:
             for imonte in range(nmonte):
                 if not np.any(coeff_monte[imonte] != 0.):
                     smoothcontinuum_monte[imonte, :] = 0.
-        else:
-            smoothcontinuum, stats = out
-            smoothcontinuum_monte = None
-        smoothstats['dchi2'][:] = stats['dchi2']
-        smoothstats['ndof'][:] = stats['ndof']
-        smoothstats['knots'] = stats['knots']
-        smoothstats['coeff'] = stats['coeff']
-
-        # RMS of the smooth continuum relative to the median stellar
-        # continuum, over all the pixels with data (including the pixels in
-        # the emission-line mask). Only measured if this camera has a smooth
-        # continuum and a positive stellar continuum.
-        for icam, (ss, ee) in enumerate(data['camerapix']):
-            if smoothstats['ndof'][icam] == 0:
-                continue
-            I = specivar_nolinemask[ss:ee] > 0.
-            if np.count_nonzero(I) > 3:
-                norm = median(desimodel_nolines[ss:ee][I])
-                if np.isfinite(norm) and norm > 0.:
-                    with np.errstate(over='ignore', invalid='ignore'):
-                        rms = np.sqrt(np.mean(smoothcontinuum[ss:ee][I]**2)) / norm
-                    # a tiny stellar continuum must not overflow float32 [%]
-                    if 100. * rms < F32MAX:
-                        smoothstats['rms'][icam] = rms
 
     log.debug(fsftime('smooth_continuum', time.time()-t0))
 
