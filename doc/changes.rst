@@ -770,34 +770,21 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 Versioning Policy
 -----------------
 
-``FastSpecFit`` follows `semantic versioning`_ (MAJOR.MINOR.PATCH). The public
-interface includes the command-line interface, the public Python API, and the
-output data model, by which we mean the HDUs, columns, and header keywords and
-the meaning and units of each column. The public Python API is
-``fastspecfit.io.read_fastspecfit``, ``fastspecfit.models.build_models``,
-``fastspecfit.emlines.line_flux_error``, and the ``fastspecfit.stacking`` module;
-everything else in the :ref:`API documentation <api>` is for developers and can
-change in a minor release.
+Version numbers are MAJOR.MINOR.PATCH, but ``FastSpecFit`` does not follow strict
+semantic versioning, because its data model is still being developed.
 
-* A patch release (e.g., 3.7.1) fixes bugs so that the code behaves as
+* A patch release (e.g., 4.1.1) fixes bugs so that the code behaves as
   documented, without adding, removing, renaming, or redefining any
   command-line argument or output column.
-* A minor release (e.g., 3.8.0) adds backward-compatible functionality, such as
-  new columns, optional arguments, or modules, or changes an algorithm such
-  that the output values change but their meaning does not.
-* A major release (e.g., 4.0.0) makes a backward-incompatible change, such as
-  removing or renaming a command-line argument, entry point, output column, or
-  HDU; changing the meaning or units of an existing column; changing the
-  default output format; or no longer reading existing constraints or template
-  files.
+* A minor release (e.g., 4.2.0) can add, remove, rename, or redefine
+  command-line arguments, output columns, and header keywords, or change an
+  algorithm such that the output values change. Every change to the data model
+  or the command-line interface is listed in the change log.
+* A major release (e.g., 5.0.0) marks a new generation of the code or catalogs,
+  at the discretion of the developers.
 
-The exception is a fitting mode which is labeled experimental in the
-documentation: its command-line arguments and the columns and HDUs which are
-specific to that mode can change in a minor release.
+Each value-added catalog is made with a single tagged version, which is recorded
+in its header, and has its own documentation page. Before comparing catalogs
+made with different versions, check the change log.
 
-Releases before 3.7.1 did not always follow this policy. In particular, 3.1.1
-and 3.7.0 include backward-incompatible changes to the data model (and, in
-3.7.0, to the command-line interface), and 3.4.2 and 3.6.1 add new features in
-patch releases.
-
-.. _`semantic versioning`: https://semver.org
+Releases before 4.2.0 used a stricter policy, or (before 3.7.1) none.

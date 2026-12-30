@@ -87,8 +87,8 @@ DE-SC0020086.
 License and Versioning
 ----------------------
 
-``FastSpecFit`` is distributed under a `BSD 3-Clause license`_. Releases follow
-semantic versioning, as described in our `versioning policy`_.
+``FastSpecFit`` is distributed under a `BSD 3-Clause license`_. The data model
+can change between minor releases; see our `versioning policy`_.
 
 .. _`DESI`: https://desi.lbl.gov
 .. _`PyPI`: https://pypi.org/project/fastspecfit
