@@ -427,12 +427,10 @@ def _quasar_legend(specphot, fastphot):
         logl = specphot[f'LOGL_{wave}']
         if specphot['PL_FLUX'] > 0.:
             lums += [r'$\log\,\lambda L_{' + wave + '}' + f'={logl + solarlum:.2f}$ erg/s']
-    if specphot['NPIX_ABSORBED'] > 0:
-        lums += ['', f'{specphot["NPIX_ABSORBED"]} absorbed pixels']
 
     width = _format_value(specphot, r'$\sigma_{\mathrm{Fe}}$', 'FE_SIGMA', '{:.0f}', ' km/s')
     if specphot['FE_SIGMA_IVAR'] == 0.:
-        width += ' km/s (fixed)'
+        width += ' km/s' # not measured
 
     return {'sed': sed, 'width': [width], 'spectrum': lums}
 
@@ -1796,7 +1794,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         if sedparts:
             handles = [Line2D([0], [0], color=color, lw=2, ls='--', label=label)
                        for label, color, _, _ in sedparts]
-            sedax.legend(handles=handles, loc='upper center', fontsize=legfntsz1, framealpha=0.5)
+            sedax.legend(handles=handles, loc='upper center', ncol=2, fontsize=legfntsz1, framealpha=0.5)
 
         if not fastphot:
             # draw lines connecting the SED and spectral plots

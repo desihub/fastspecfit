@@ -1549,7 +1549,9 @@ class QuasarSolver(ContinuumSolver):
     W1 and W2 cannot constrain both the hot and the warm dust, so their ratio has a
     Gaussian prior, which is centered on the typical value and only matters if
     there is no significant W3 or W4. The components without any data are not
-    fit, and have coefficients of zero.
+    fit, and have coefficients of zero. Neither is the Balmer continuum unless the
+    spectrum extends redward of the Balmer edge, because otherwise it is degenerate
+    with the power law, and biases its slope.
 
     Parameters
     ----------
@@ -1609,6 +1611,9 @@ class QuasarSolver(ContinuumSolver):
             else:
                 lo, hi = component.waverange[name]
                 self.keep[i] = np.count_nonzero((specwave > lo) & (specwave < hi)) >= self.MINPIX
+                if name == 'BALMER':
+                    edge = hi * (1. + component.BALMER_FWHM / C_LIGHT) # include the broadening
+                    self.keep[i] &= np.count_nonzero(specwave > edge) >= self.MINPIX
 
         self.penalty = np.zeros((component.ncoeff, 1))
         if self.fit_dust:
@@ -2738,8 +2743,10 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
         errmsg = 'Some inverse variances are negative!'
         log.critical(errmsg)
         raise ValueError(errmsg)
-    # do not fit the Lyman-alpha forest
-    specivar = specivar_nolinemask * np.logical_not(np.hstack(data['linemask'])) * (specwave > 1216. * zp1)
+    # Do not fit the Lyman-alpha forest, where the model is the power law multiplied
+    # by the mean transmission of the intergalactic medium.
+    forest = specwave <= 1216. * zp1
+    specivar = specivar_nolinemask * np.logical_not(np.hstack(data['linemask']) | forest)
     specistd = np.sqrt(specivar)
 
     log.info('Median spectral ' + ' '.join(
@@ -2868,7 +2875,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     else:
         smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.residual_continuum(
             desimodel, median_apercorr, specflux_monte=specflux_monte,
-            continuummodel_monte=continuummodel_monte, absorbed=absorbed,
+            continuummodel_monte=continuummodel_monte, absorbed=absorbed | forest,
             smooth_knot_spacing=smooth_knot_spacing, debug_plots=debug_plots)
     log.debug(fsftime('smooth_continuum', time.time()-t0))
 
