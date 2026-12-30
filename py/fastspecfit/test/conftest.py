@@ -141,13 +141,15 @@ def fastspec_output(filenames, templates):
 
 @pytest.fixture(scope='session')
 def wing_constraints():
-    """Default constraints plus an optional [OIII] wing, as a dictionary."""
+    """Default constraints plus an optional [OIII] wing and the [OIII] moments, as a
+    dictionary."""
     import yaml
     from importlib import resources
     with open(resources.files('fastspecfit').joinpath('data/emline-constraints.yaml')) as F:
         raw = yaml.safe_load(F)
     raw['components'] = [{'suffix': 'wing', 'lines': ['oiii_4959', 'oiii_5007']}]
     raw['combined'] = [{'label': 'OIII_5007_TOTAL', 'lines': ['oiii_5007', 'oiii_5007_wing']}]
+    raw['moments'] = [{'label': 'OIII_5007', 'lines': ['oiii_5007']}]
     raw['global']['kinematic_groups'].append({
         'name': 'wing', 'role': 'narrow', 'anchor': 'oiii_5007_wing', 'members': ['oiii_4959_wing'],
         'bounds': {'sigma': {'min': 1., 'max': 1500.}, 'vshift': {'min': -1000., 'max': 1000.}},

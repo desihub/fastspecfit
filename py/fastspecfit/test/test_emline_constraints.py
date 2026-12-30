@@ -221,7 +221,7 @@ class TestConsistencyCheck:
         (lambda raw, group: group(raw, 'forbidden')['members'].append('civ_1549'), 'more than once'),
         (lambda raw, group: group(raw, 'forbidden')['members'].remove('oi_6300'), 'missing lines'),
         (lambda raw, group: [raw['profiles'][p]['fixed_lines'].append('pa9') for p in raw['profiles']], 'not fit in any'),
-        (lambda raw, group: raw['moments'][0]['lines'].append('pa9'), 'moment group'),
+        (lambda raw, group: raw.update(moments=[{'label': 'PA9', 'lines': ['pa9']}]), 'moment group'),
         (lambda raw, group: raw['amplitude_constraints']['fixed'][0].update(ref='pa9'), "amplitude constraint of 'nii_6548'"),
     ])
     def test_rules(self, ec, tmp_path, edit, match):
