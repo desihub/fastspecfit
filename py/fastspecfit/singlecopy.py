@@ -52,7 +52,7 @@ class Singletons(object):
             default when ``None``.
         constraints_file : :class:`str` or None, optional
             Path to the emission-line kinematic constraint YAML file; uses
-            the bundled default when ``None``. A consistency check against
+            the bundled default of ``mode`` when ``None``. A consistency check against
             ``emlines_file`` is run at startup.
         fphotofile : :class:`str` or None, optional
             Path to the photometric configuration YAML file; uses the
@@ -128,7 +128,7 @@ class Singletons(object):
 
         # constraints file, which also sets which of the lines are fit
         from fastspecfit.emlines import EmlineConstraints
-        self.constraints = EmlineConstraints(constraints_file, self.emlines.table,
+        self.constraints = EmlineConstraints(constraints_file or mode.constraints_file, self.emlines.table,
                                              optional_lines=optional_lines)
         self.emlines.table = self.constraints.select_lines(self.emlines.table, catalog_columns)
         log.debug(f'Cached emission-line constraints {self.constraints.file}')

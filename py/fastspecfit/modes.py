@@ -10,7 +10,7 @@ mode. To add a mode, write its driver and add an entry to :data:`FITMODES`.
 """
 import re
 from dataclasses import dataclass
-from importlib import import_module
+from importlib import import_module, resources
 
 # The most commonly used measurements of each emission line, e.g.,
 # HALPHA_FLUX_IVAR (but not HALPHA_BOXFLUX or HALPHA_MODELAMP).
@@ -88,6 +88,8 @@ class FitMode:
         ``True`` if the mode is supported by ``mpi-fastspecfit``.
     qa : :class:`str`
         Like ``driver`` but for the function which generates the QA figures.
+    constraints : :class:`str`
+        Default constraints file, i.e., line list, in the ``data`` directory.
 
     """
     name: str
@@ -100,6 +102,7 @@ class FitMode:
     gzip: bool = True
     production: bool = True
     qa: str = 'fastspecfit.qa:fastqa'
+    constraints: str = 'emline-constraints.yaml'
 
     @property
     def companions(self):
@@ -115,6 +118,11 @@ class FitMode:
 
         """
         return 'lines' if LINE_COLUMNS.search(column) else 'extra'
+
+    @property
+    def constraints_file(self):
+        """Full path to the default constraints file."""
+        return str(resources.files('fastspecfit').joinpath('data', self.constraints))
 
     def get_driver(self):
         """Import and return the driver function."""
@@ -136,7 +144,7 @@ FITMODES = {mode.name: mode for mode in (
     FitMode('fastphot', driver='fastspecfit.fastspecfit:fastphot', prefix='fastphot',
             hdu=None, fit_spectra=False, gzip=False),
     FitMode('fastqso', driver='fastspecfit.fastspecfit:fastqso', prefix='fastqso',
-            components=('quasar',)),
+            components=('quasar',), constraints='emline-constraints-qso.yaml'),
     FitMode('stackfit', driver='fastspecfit.fastspecfit:stackfit', prefix='fastspec',
             stacked=True, production=False),
 )}

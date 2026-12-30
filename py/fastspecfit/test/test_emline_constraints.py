@@ -309,7 +309,8 @@ class TestConsistencyCheck:
         assert 'halpha' in roles and 'broad_balmer' not in roles.values()
 
     @pytest.mark.parametrize('constraints_file', [
-        'emline-constraints.yaml', 'emline-constraints-hii.yaml', 'emline-constraints-v3.yaml'])
+        'emline-constraints.yaml', 'emline-constraints-hii.yaml', 'emline-constraints-qso.yaml',
+        'emline-constraints-v3.yaml'])
     def test_blends(self, constraints_file):
         """A blend is never fit together with its individual lines."""
         from importlib import resources

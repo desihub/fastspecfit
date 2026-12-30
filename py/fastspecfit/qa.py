@@ -1869,8 +1869,10 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 if meanwave > spec_wavelims[0] and meanwave < spec_wavelims[1]:
                     if '1640' in linename or 'AlIII' in linename:
                         # separate HeII 1640 from CIV 1549 and AlIII 1857 from CIII]/SiIII] 1908
-                        for oneline in linetable[linetable['nicename'] == _linename]:
-                            speclabels.append((oneline['restwave']*(1+redshift), oneline['label'].replace('-$', ' $')))
+                        # (once, if a line has more than one component)
+                        lines = linetable[linetable['nicename'] == _linename]
+                        for restwave, label in sorted(set(lines.iterrows('restwave', 'label'))):
+                            speclabels.append((restwave*(1+redshift), label.replace('-$', ' $')))
                     else:
                         speclabels.append((meanwave, linename))
 
