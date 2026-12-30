@@ -4,11 +4,11 @@
 
 This script generates the ``ftemplates-{imf}-{version}.fits`` files that
 FastSpecFit uses to model galaxy stellar continua, nebular emission, dust
-emission, AGN torus emission, and UV iron emission. Running it requires
+emission, and the iron emission of quasars. Running it requires
 ``python-fsps`` (and a compiled FSPS library) and ``PyNeb`` installed in the
 active environment — see ``doc/templates.rst`` for how to set it up — unless only
-the dust emission spectrum of an existing file is replaced
-(``--update-dust``).
+the dust emission spectrum or the AGN templates of an existing file are replaced
+(``--update-dust`` and ``--update-agn``).
 
 Usage
 -----
@@ -32,6 +32,12 @@ Usage
       --origdir $DESI_ROOT/users/ioannis/fastspecfit/templates/original \\
       --update-dust $FTEMPLATES_DIR/2.2.0/ftemplates-chabrier-2.2.0.fits
 
+  # only replace the AGN templates; does not need python-fsps
+  python bin/build-templates --version 4.1.0 \\
+      --templatedir $DESI_ROOT/users/ioannis/fastspecfit/templates \\
+      --origdir $DESI_ROOT/users/ioannis/fastspecfit/templates/original \\
+      --update-agn $FTEMPLATES_DIR/4.0.0/ftemplates-chabrier-4.0.0.fits
+
 Input Files
 -----------
 The script expects the following raw data files under ``origdir``
@@ -41,12 +47,18 @@ does not need its own copy):
 
 - ``DL07_MW3.1_{00,10,20,30,40,50,60}.dat`` — Draine & Li (2007) dust
   emission grids (Table 3 of https://arxiv.org/pdf/astro-ph/0608003).
-  Always required. FSPS-compatible versions of these files are available at
+  Always required, except with ``--update-agn``. FSPS-compatible versions of
+  these files are available at
   https://github.com/cconroy20/fsps/tree/master/dust/dustem.
-- ``fetemplates-1.0.fits`` — Vestergaard & Wilkes (2001) UV Fe emission
-  template (``VW01ALT`` extension). Not needed with ``--no-agn``.
-- ``Nenkova08_y010_torusg_n10_q2.0.dat`` — Nenkova et al. (2008) clumpy
-  AGN torus model grid. Not needed with ``--no-agn``.
+- ``fetemplates-1.0.fits`` — iron templates of Vestergaard & Wilkes (2001),
+  Tsuzuki et al. (2006), and Salviander et al. (2007), compiled by P. Martini.
+- ``simqso_templates.fits`` — only used for the optical iron template of Boroson
+  & Green (1992); from ``simqso/data`` in https://github.com/desihub/simqso.
+- ``park2022_table1.txt`` — iron template of Park et al. (2022); this is
+  ``tab1.txt`` from https://github.com/DaeseongPark/Iron_Template.
+
+The iron templates are not needed with ``--no-agn``, ``--combined``, or
+``--update-dust``.
 
 Stellar Population Model
 ------------------------
@@ -67,8 +79,7 @@ Stellar spectra are computed with ``python-fsps`` using:
 Output FITS Extensions
 ----------------------
 Shapes are in numpy order. The metallicity, age, T_e, and qPAH axes can have
-any length. ``AGNFLUX``, ``AGNWAVE``, ``FEFLUX``, and ``FEWAVE`` are omitted
-when ``--no-agn`` is passed.
+any length. ``FE``, ``FEWAVE``, and ``FEINFO`` are omitted with ``--no-agn``.
 
 Primary HDU
     No data. ``VERSION``, ``IMF``, ``ZSUN``, and the versions of the software
@@ -118,8 +129,18 @@ Primary HDU
 ``DUSTWAVE`` [ndustwave], ``DUSTQPAH`` [nqpah]
     Wavelengths in Angstroms, and percentage of the dust mass in PAHs.
 
-``AGNFLUX``, ``AGNWAVE``, ``FEFLUX``, ``FEWAVE``
-    See below.
+``FE`` [nfe, nfewave]
+    Iron emission templates in 1/Angstrom, not broadened, and zero outside the
+    wavelengths where they are defined; see ``build_fe_templates`` for the
+    normalization. Version 4.0.0 instead has a single UV template (``FEFLUX``)
+    and a torus spectrum (``AGNFLUX`` and ``AGNWAVE``), which were never used.
+
+``FEWAVE`` [nfewave]
+    Vacuum wavelengths in Angstroms, with a constant pixel size of ``PIXKMS`` km/s.
+
+``FEINFO`` (table, nfe rows)
+    ``NAME``, ``REFERENCE``, and wavelength range (``WAVEMIN`` and ``WAVEMAX``) of
+    each template. ``COMBINED`` covers the UV and optical.
 
 Older Layout
 ------------
@@ -152,21 +173,6 @@ following extensions (in order).
 
 ``METADATA`` (table, nmodel rows)
     Per-template age (Gyr), Z/Zsun, stellar mass, and SFR.
-
-``AGNFLUX`` (float64 [nagnwave])
-    Nenkova et al. (2008) clumpy AGN torus spectrum normalized to unit
-    bolometric luminosity. Header keyword: ``AGNTAU``.
-
-``AGNWAVE`` (float64 [nagnwave])
-    Vacuum wavelength array for the AGN torus spectrum in Angstroms.
-
-``FEFLUX`` (float64 [nfewave])
-    Vestergaard & Wilkes (2001) UV Fe emission template resampled onto
-    a constant log-lambda grid at ``AGN_PIXKMS`` km/s per pixel and
-    normalized to the median flux.
-
-``FEWAVE`` (float64 [nfewave])
-    Vacuum wavelength array for the Fe emission template in Angstroms.
 
 ``LINEFLUXES`` (float64 [nlines x nmodel])
     Per-template FSPS emission-line luminosities in
@@ -439,134 +445,122 @@ def build_dustem_templates(origdir, qpah=3.5, umin=1., gamma=0.01, png=None):
     return dustwave, mduste
 
 
-def build_fe_templates(origdir, version='1.0', png=None):
-    """Build the Fe emission template.
+def _air_to_vacuum(wave):
+    """Convert wavelengths in Angstroms from air to vacuum (Ciddor 1996)."""
+    k2 = (1e4 / wave)**2
+    return wave * (1. + 5.792105e-2 / (238.0185 - k2) + 1.67917e-3 / (57.362 - k2))
+
+
+def build_fe_templates(origdir, png=None):
+    """Build the iron emission templates.
+
+    All the templates have the same wavelengths and are zero where they are not
+    defined. They are normalized to unit flux at 2250-2650 A, except for the ones
+    in the optical, which have the same flux at 4434-4684 A as ``COMBINED``.
+    ``VW01``, ``T06``, and ``BG92`` are all from I Zw 1, so their relative
+    normalization in ``COMBINED`` is the observed one. There is no template at
+    3500-3686 A, so ``COMBINED`` is linear there.
 
     Parameters
     ----------
     origdir : :class:`str`
-        Directory containing the raw ``fetemplates-{version}.fits`` input file.
-    version : :class:`str`, optional
-        Template file version string. Default is ``'1.0'``.
+        Directory containing the raw input files.
     png : :class:`str` or None, optional
         If not ``None``, write a QA figure to this path.
 
     Returns
     -------
-    newwave : :class:`numpy.ndarray`
-        Wavelength array in Angstroms on a constant log-lambda grid.
-    newflux : :class:`numpy.ndarray`
-        Normalized Fe emission flux spectrum.
+    fewave : :class:`numpy.ndarray` [nwave]
+        Vacuum wavelengths in Angstroms, with pixels of a constant size in km/s.
+    fe : :class:`numpy.ndarray` [ntemplate, nwave]
+        Templates in 1/Angstrom.
+    info : :class:`dict`
+        ``NAME``, ``WAVEMIN``, ``WAVEMAX``, and ``REFERENCE`` of each template.
 
     """
-    from scipy.ndimage import gaussian_filter1d
+    # edges of the segments of the combined template [Angstrom]
+    uvsplit, optsplit = 2200., 3500.
 
-    def _qa_fe_templates(fewave, feflux, title):
-        fig, ax = plt.subplots()
-        ax.plot(fewave, feflux, color='k', lw=1.5, label='Original', alpha=0.5)
-        for vdisp in np.logspace(np.log10(150.), np.log10(1e4), 5):
-            sigma = vdisp / Templates.AGN_PIXKMS # [pixels]
-            sfeflux = gaussian_filter1d(feflux, sigma=sigma)
-            ax.plot(fewave, sfeflux, lw=2, label=r'$\sigma=$'+f'{vdisp:.0f} km/s', alpha=0.75)
-        ax.set_xlabel(r'Wavelength ($\AA$)')
-        ax.set_ylabel('Flux (arbitrary units)')
-        #ax.set_xscale('log')
-        #ax.set_yscale('log')
-        ax.legend(loc='upper left', ncol=2)
-        ax.set_title(title)
-        fig.tight_layout()
-        fig.savefig(png)
+    raw = {}
+    fefile = os.path.join(origdir, 'fetemplates-1.0.fits')
+    for name, ext in (('VW01', 'DEFAULT'), ('VW01_NOFE3', 'VW01ALT'), ('T06', 'T06'), ('S07', 'S07')):
+        data = fitsio.read(fefile, ext)
+        raw[name] = (data['WAVE'].astype('f8'), data['FLUX'].astype('f8'))
 
-    templatefile = os.path.join(origdir, f'fetemplates-{version}.fits')
-    fe = fitsio.read(templatefile, 'VW01ALT')
-    fewave = fe['WAVE'].astype('f8')
-    feflux = fe['FLUX'].astype('f8')
+    # This file has the templates divided by the continuum of I Zw 1 from page 6
+    # of VW01; see mktemplates.py in simqso.
+    data = fitsio.read(os.path.join(origdir, 'simqso_templates.fits'), 'FE_UVOPT_V01_T06_BR92')
+    wave = data['wave'].astype('f8')
+    continuum = np.where(wave > 1716., 3.89e-14 * (wave / 1500.)**-1., 3.45e-14 * (wave / 1500.)**-0.1)
+    I = wave > optsplit
+    raw['BG92'] = (_air_to_vacuum(wave[I]), (data['f_lambda'] * continuum)[I])
 
-    #ma.clump_masked(ma.array(feflux, mask=(fewave > 2750.) * (fewave < 2850.) * (feflux == 0.)))
+    data = np.loadtxt(os.path.join(origdir, 'park2022_table1.txt'))
+    raw['P22'] = (data[:, 0], data[:, 1])
 
-    # rebin to constant log-lambda (i.e., constant velocity)
-    dlogwave = Templates.AGN_PIXKMS / C_LIGHT / np.log(10) # pixel size [log-lambda]
-    newwave = 10.**np.arange(np.log10(Templates.AGN_PIXKMS_BOUNDS[0]),
-                             np.log10(Templates.AGN_PIXKMS_BOUNDS[1]),
-                             dlogwave)
-    newflux = resample_flux(newwave, fewave, feflux)
+    references = {
+        'COMBINED': f'VW01 (<{uvsplit:.0f} A), T06 (<{optsplit:.0f} A), and BG92',
+        'VW01': 'Vestergaard & Wilkes (2001)',
+        'VW01_NOFE3': 'Vestergaard & Wilkes (2001), without Fe III UV47',
+        'T06': 'Tsuzuki et al. (2006)',
+        'S07': 'Salviander et al. (2007)',
+        'BG92': 'Boroson & Green (1992)',
+        'P22': 'Park et al. (2022)',
+    }
 
-    #norm = trapz(newflux, x=newwave)
-    norm = np.median(newflux)
-    if norm > 0.:
-        newflux /= norm
+    lo, hi = np.log(Templates.FE_PIXKMS_BOUNDS)
+    fewave = np.exp(np.arange(lo, hi, Templates.FE_PIXKMS / C_LIGHT))
 
-    if png:
-        _qa_fe_templates(newwave, newflux, f'Vestergaard & Wilkes (2001) - v{version}')
+    # Do not extrapolate, and remove the small negative values.
+    flux = {name: np.maximum(np.interp(fewave, *spec, left=0., right=0.), 0.) for name, spec in raw.items()}
 
-    return newwave, newflux
+    combined = np.select([fewave < uvsplit, fewave < optsplit], [flux['VW01'], flux['T06']], flux['BG92'])
+    gap = raw['T06'][0][-1], raw['BG92'][0][0]
+    edges = [np.mean(combined[(fewave > gap[0] - 50.) & (fewave < gap[0])]),
+             np.mean(combined[(fewave > gap[1]) & (fewave < gap[1] + 50.)])]
+    I = (fewave >= gap[0]) & (fewave <= gap[1])
+    combined[I] = np.interp(fewave[I], gap, edges)
+    flux['COMBINED'] = combined
 
+    def total(name, wavemin, wavemax):
+        I = (fewave > wavemin) & (fewave < wavemax)
+        return trapz(flux[name][I], x=fewave[I])
 
-def build_agn_templates(origdir, agntau=10., png=None):
-    """Build the AGN (Nenkova+08 torus) template.
+    for name in ('COMBINED', 'VW01', 'VW01_NOFE3', 'T06', 'S07'):
+        flux[name] /= total(name, 2250., 2650.)
+    for name in ('BG92', 'P22'):
+        flux[name] *= total('COMBINED', 4434., 4684.) / total(name, 4434., 4684.)
 
-    Parameters
-    ----------
-    origdir : :class:`str`
-        Directory containing the raw ``Nenkova08_y010_torusg_n10_q2.0.dat``
-        input file.
-    agntau : :class:`float`, optional
-        AGN optical depth. Default is 10.0.
-    png : :class:`str` or None, optional
-        If not ``None``, write a QA figure to this path.
-
-    Returns
-    -------
-    agnwave : :class:`numpy.ndarray`
-        Wavelength array in Angstroms.
-    agnflux : :class:`numpy.ndarray`
-        Normalized AGN flux spectrum.
-
-    """
-    def _qa_agn_templates(agnwave, agnflux, agntau, agngrid=None, taugrid=None):
-        plotwave = agnwave / 1e4
-        #xlim = (0.1, 100.)
-        xlim = (np.min(plotwave), 100.)
-        I = (plotwave > xlim[0]) * (plotwave < xlim[1])
-
-        fig, ax = plt.subplots()
-        ax.plot(plotwave[I], agnflux[I], label=f'tau={agntau:.1f}', lw=2)
-        if agngrid is not None:
-            for ii in range(agngrid.shape[0]):
-                ax.plot(plotwave[I], agngrid[ii, I] / trapz(agngrid[ii, :], x=agnwave),
-                        label=f'{taugrid[ii]:.1f}', lw=0.5)
-        ax.set_xlabel('Wavelength (micron)')
-        ax.set_ylabel('Flux (arbitrary units)')
-        ax.set_xscale('log')
-        ax.set_yscale('log')
-        ax.set_xlim(xlim)
-        ax.legend()
-        fig.tight_layout()
-        fig.savefig(png)
-
-    templatefile = os.path.join(origdir, 'Nenkova08_y010_torusg_n10_q2.0.dat')
-    data = np.loadtxt(templatefile, skiprows=4)
-    agnwave = data[:, 0]    # [nwave, Angstrom]
-    agngrid = data[:, 1:].T # [nagn, nwave]
-    agngrid /= agnwave[np.newaxis, :]**2 # [F_nu --> F_lam]
-    nwave = len(agnwave)
-
-    tau_grid = np.array([5, 10, 20, 30, 40, 60, 80, 100, 150]).astype('f4')
-    ntau = len(tau_grid)
-
-    agnflux = interpn((tau_grid, agnwave), agngrid, (agntau, agnwave))
-    #I = agnflux > 0.
-    #agnflux = agnflux[I]
-    #agnwave = agnwave[I]
-
-    norm = trapz(agnflux, x=agnwave)
-    if norm > 0.:
-        agnflux /= norm
+    limits = np.array([fewave[flux[name] > 0.][[0, -1]] for name in references])
+    info = {'NAME': list(references), 'WAVEMIN': limits[:, 0], 'WAVEMAX': limits[:, 1],
+            'REFERENCE': list(references.values())}
+    fe = np.array([flux[name] for name in references])
 
     if png:
-        _qa_agn_templates(agnwave, agnflux, agntau, agngrid=agngrid, taugrid=tau_grid)
+        fig, axes = plt.subplots(len(fe), 1, figsize=(10, 12), sharex=True, sharey=True)
+        for ax, name, fe1 in zip(axes, references, fe):
+            ax.plot(fewave, 1e3 * fe1, color='gray', lw=0.5)
+            ax.plot(fewave, 1e3 * gaussian_filter1d(fe1, 1000. / Templates.FE_PIXKMS), lw=1.5)
+            ax.text(0.98, 0.85, f'{name}: {references[name]}', ha='right', va='top', transform=ax.transAxes)
+        axes[-1].set_xlabel(r'Rest wavelength ($\AA$)')
+        fig.supylabel(r'$10^3\times$ flux ($\AA^{-1}$); blue is broadened by $\sigma=1000$ km/s')
+        fig.tight_layout()
+        fig.savefig(png)
+        plt.close(fig)
 
-    return agnwave, agnflux
+    return fewave, fe, info
+
+
+def _fe_hdus(origdir, png=None):
+    """HDUs with the iron templates; see :func:`build_fe_templates`."""
+    fewave, fe, info = build_fe_templates(origdir, png=png)
+    hdus = [fits.ImageHDU(fe, name='FE'), fits.ImageHDU(fewave, name='FEWAVE'),
+            fits.BinTableHDU(Table(info), name='FEINFO')]
+    hdus[0].header['BUNIT'] = '1/Angstrom'
+    hdus[1].header['BUNIT'] = 'Angstrom'
+    hdus[1].header['AIRORVAC'] = ('vac', 'vacuum wavelengths')
+    hdus[1].header['PIXKMS'] = (Templates.FE_PIXKMS, 'pixel size [km/s]')
+    return hdus
 
 
 def build_fsps_templates(models, logages, agebins=None, imf='chabrier',
@@ -829,6 +823,53 @@ def update_dust(infile, version, templatedir, origdir, qpah=3.5, umin=1.,
     return outfile
 
 
+def update_agn(infile, version, templatedir, origdir, tag=None, png=None):
+    """Replace the AGN templates of an existing template file.
+
+    Everything else is copied from ``infile``, including the software versions
+    in the header, so python-fsps is not needed. The ``BASEVER`` and ``BASEFILE``
+    keywords record where the other extensions came from.
+
+    Parameters
+    ----------
+    infile : :class:`str`
+        Existing template file with separate components, which is not modified.
+    version, templatedir, origdir, tag
+        See :func:`main`.
+    png : :class:`str` or None, optional
+        If not ``None``, write a QA figure of the iron templates to this path.
+
+    Returns
+    -------
+    outfile : :class:`str`
+        Name of the new template file.
+
+    """
+    old = ('AGNFLUX', 'AGNWAVE', 'FEFLUX', 'FE', 'FEWAVE', 'FEINFO')
+
+    with fits.open(infile, memmap=False) as hdus:
+        if 'STARS' not in hdus:
+            raise ValueError(f'{infile} does not have separate components.')
+
+        header = hdus[0].header
+        imf = header['IMF']
+        outfile = _get_outfile(templatedir, imf, version, tag=tag)
+        if os.path.exists(outfile):
+            raise IOError(f'Output file {outfile} exists; remove it first.')
+
+        header['BASEVER'] = (header.get('VERSION', 'unknown'), 'version all but the AGN was copied from')
+        header['BASEFILE'] = os.path.basename(infile)
+        header['VERSION'] = version
+
+        keep = [hdu for hdu in hdus if hdu.name not in old]
+        fits.HDUList(keep + _fe_hdus(origdir, png=png)).writeto(outfile)
+
+    print(f'Wrote {outfile}')
+    _write_checksum(outfile, imf)
+
+    return outfile
+
+
 def get_age_bins(agelims=None):
     """Lookback time bins of the star formation histories.
 
@@ -977,7 +1018,7 @@ def _build_metallicity(logmet, agelims, imf):
 
 
 def build_components(imf='chabrier', logmets=LOGMETS, agelims=None, umin=1., te_grid=TE_GRID,
-                     te=None, agntau=10., include_agn=True, version='4.0.0', tag=None,
+                     te=None, include_agn=True, version='4.1.0', tag=None,
                      templatedir=None, origdir=None, mp=1):
     """Build a template file with separate components (version 4.0.0 and later).
 
@@ -995,7 +1036,9 @@ def build_components(imf='chabrier', logmets=LOGMETS, agelims=None, umin=1., te_
         :func:`electron_temperature`, within the range of ``te_grid``.
     mp : :class:`int`, optional
         Number of metallicities to build at once. Each needs about 1.5 GB.
-    imf, agelims, agntau, include_agn, version, tag, templatedir, origdir
+    include_agn : :class:`bool`, optional
+        Include the iron templates, which are only used to fit quasars.
+    imf, agelims, version, tag, templatedir, origdir
         See :func:`main`.
 
     Returns
@@ -1024,9 +1067,7 @@ def build_components(imf='chabrier', logmets=LOGMETS, agelims=None, umin=1., te_
 
     # fail before the slow part if any of these files are missing
     qpah, dustwave, dust = build_dustem_basis(origdir, umin=umin)
-    if include_agn:
-        fewave, feflux = build_fe_templates(origdir, version='1.0')
-        agnwave, agnflux = build_agn_templates(origdir, agntau=agntau)
+    fe_hdus = _fe_hdus(origdir) if include_agn else []
 
     args = [(logmet, agelims, imf) for logmet in logmets]
     if mp > 1:
@@ -1085,11 +1126,7 @@ def build_components(imf='chabrier', logmets=LOGMETS, agelims=None, umin=1., te_
     add_image('DUST', dust, UMIN=(umin, 'minimum radiation field strength'))
     add_image('DUSTWAVE', dustwave, 'Angstrom')
     add_image('DUSTQPAH', qpah, 'percent')
-    if include_agn:
-        add_image('AGNFLUX', agnflux, '1/Angstrom', AGNTAU=(agntau, 'optical depth of the torus'))
-        add_image('AGNWAVE', agnwave, 'Angstrom', AIRORVAC=('vac', 'vacuum wavelengths'))
-        add_image('FEFLUX', feflux)
-        add_image('FEWAVE', fewave, 'Angstrom', AIRORVAC=('vac', 'vacuum wavelengths'))
+    hdus += fe_hdus
 
     outfile = _get_outfile(templatedir, imf, version, tag=tag)
     fits.HDUList(hdus).writeto(outfile, overwrite=True)
@@ -1100,15 +1137,14 @@ def build_components(imf='chabrier', logmets=LOGMETS, agelims=None, umin=1., te_
 
 
 def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0.01,
-         agntau=10., include_agn=True, test=False, version='1.0.0', tag=None,
+         test=False, version='1.0.0', tag=None,
          templatedir=None, origdir=None):
     """Build a template file with the layout from before version 4.0.0; see
     :func:`build_components` for the newer one.
 
     Orchestrates calls to :func:`build_fsps_templates` (twice — with and
-    without nebular emission), :func:`build_dustem_templates`, and
-    (unless ``include_agn`` is ``False``) :func:`build_agn_templates` and
-    :func:`build_fe_templates`, then assembles the results into a single
+    without nebular emission) and :func:`build_dustem_templates`, then
+    assembles the results into a single
     multi-extension FITS file. With no ``tag``, this is written to
     ``<templatedir>/<version>/ftemplates-{imf}-{version}.fits``; with a
     custom ``tag`` it is written flat to
@@ -1138,15 +1174,6 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
     gamma : :class:`float`, optional
         Draine & Li (2007) fraction of dust heated by PDRs (power-law
         radiation field component). Default is 0.01.
-    agntau : :class:`float`, optional
-        Nenkova et al. (2008) AGN torus optical depth. Default is 10.0.
-    include_agn : :class:`bool`, optional
-        If ``False``, skip building the AGN torus and Fe emission
-        templates and omit the ``AGNFLUX``, ``AGNWAVE``, ``FEFLUX``, and
-        ``FEWAVE`` extensions from the output file (and skip reading
-        their raw inputs from ``origdir``). These extensions are only
-        used by the still-in-development ``fastqso`` mode. Default is
-        ``True``.
     test : :class:`bool`, optional
         If ``True``, override ``logmets`` with ``[0.0]`` for a quick
         single-metallicity test run. Default is ``False``.
@@ -1163,7 +1190,7 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
         Root output directory (see above).
     origdir : :class:`str` or None, optional
         Directory containing the shared raw input files (DL07 dust
-        grids, Fe template, Nenkova+08 torus grid). Defaults to
+        grids). Defaults to
         ``$FTEMPLATES_DIR/original`` when ``None``.
 
     """
@@ -1172,11 +1199,6 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
         if not ftemplates_dir:
             raise IOError('origdir not specified and $FTEMPLATES_DIR is not set.')
         origdir = os.path.join(os.path.expandvars(ftemplates_dir), 'original')
-
-    # AGN + Fe template(s)
-    if include_agn:
-        fewave, feflux = build_fe_templates(origdir, version='1.0')#, png=os.path.join(origdir, 'qa-fe.png'))
-        agnwave, agnflux = build_agn_templates(origdir, agntau=agntau)#, png=os.path.join(origdir, 'qa-agn.png'))
 
     # dust emission template(s)
     dustwave, dustflux = build_dustem_templates(origdir, qpah=qpah, umin=umin, gamma=gamma)#,
@@ -1229,10 +1251,6 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
     # Interpolate the dust emission model(s) to the nominal wavelength array.
     dustflux = np.interp(wave, dustwave, dustflux, left=0.)
 
-    #agnflux = 10.**np.interp(np.log10(wave), np.log10(agnwave), np.log10(agnflux+1e-30))-1e-30
-    #I = wave <= agnwave[0] # do not extrapolate blueward
-    #agnflux[I] = 0.
-
     outfile = _get_outfile(templatedir, imf, version, tag=tag)
 
     #isplit = np.argmin(np.abs(wave-PIXKMS_WAVESPLIT)) + 1
@@ -1247,22 +1265,11 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
     hduflux2.header['EXTNAME'] = 'LINEFLUX'
     hduflux2.header['BUNIT'] = 'erg/(s cm2 Angstrom)'
 
-    # dust emission and AGN spectra
+    # dust emission spectrum
     hduflux3 = fits.ImageHDU(dustflux)
     hduflux3.header['EXTNAME'] = 'DUSTFLUX'
     _set_dust_header(hduflux3.header, qpah, umin, gamma)
     hduflux3.header['BUNIT'] = 'erg/(s cm2 Angstrom)'
-
-    if include_agn:
-        hduflux4 = fits.ImageHDU(agnflux)
-        hduflux4.header['EXTNAME'] = 'AGNFLUX'
-        hduflux4.header['AGNTAU'] = (agntau, 'AGN optical depth')
-        hduflux4.header['BUNIT'] = 'erg/(s cm2 Angstrom)'
-
-        hduflux5 = fits.ImageHDU(feflux)
-        hduflux5.header['EXTNAME'] = 'FEFLUX'
-        hduflux5.header['BUNIT'] = 'erg/(s cm2 Angstrom)'
-
 
     hduwave1 = fits.ImageHDU(wave)
     hduwave1.header['EXTNAME'] = 'WAVE'
@@ -1272,19 +1279,6 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
     hduwave1.header['PIXWAVHI'] = (Templates.PIXKMS_BOUNDS[1], 'max(wave) where pixel size is PIXKMS [Angstrom]')
     hduwave1.header['PIXKMS'] = (Templates.PIXKMS, 'pixel size within PIXWAVLO-PIXWAVHI [km/s]')
     hduwave1.header['SIGC3K'] = (Templates.SIGMA_C3K, 'C3K native Gaussian sigma [km/s]')
-
-    if include_agn:
-        hduwave2 = fits.ImageHDU(agnwave)
-        hduwave2.header['EXTNAME'] = 'AGNWAVE'
-        hduwave2.header['BUNIT'] = 'Angstrom'
-        hduwave2.header['AIRORVAC'] = ('vac', 'vacuum wavelengths')
-
-        hduwave3 = fits.ImageHDU(fewave)
-        hduwave3.header['EXTNAME'] = 'FEWAVE'
-        hduwave3.header['BUNIT'] = 'Angstrom'
-        hduwave3.header['AIRORVAC'] = ('vac', 'vacuum wavelengths')
-        hduwave3.header['PIXSZ'] = (Templates.AGN_PIXKMS, 'pixel size [km/s]')
-
 
     hdutable = fits.convenience.table_to_hdu(meta)
     hdutable.header['EXTNAME'] = 'METADATA'
@@ -1303,8 +1297,6 @@ def main(imf='chabrier', logmets=[0.0], agelims=None, qpah=1.0, umin=1., gamma=0
 
     # metadata table
     hdus = [hduflux1, hduflux2, hduflux3, hduwave1, hdutable]
-    if include_agn:
-        hdus += [hduflux4, hduwave2, hduflux5, hduwave3]
     hdus += [hduflux6, hduwave4]
     hx = fits.HDUList(hdus)
 
@@ -1322,7 +1314,7 @@ if __name__ == '__main__':
     parser.add_argument('--templatedir', required=True, help='Location of output templates')
     parser.add_argument('--origdir', type=str, default=None,
                         help='Location of shared raw input templates (DL07 dust grids, '
-                             'Fe template, Nenkova+08 torus grid). Defaults to '
+                             'iron templates). Defaults to '
                              '$FTEMPLATES_DIR/original.')
     parser.add_argument('--version', required=True, help='Version number (e.g., 3.0.0)')
     parser.add_argument('--tag', type=str, default=None,
@@ -1336,19 +1328,22 @@ if __name__ == '__main__':
                              'spectrum, using --qpah, --umin, and --gamma. Does not need '
                              'python-fsps, and ignores the options for the stellar and AGN '
                              'templates.')
+    parser.add_argument('--update-agn', type=str, default=None, metavar='FILE',
+                        help='Copy this existing template file (version 4.0.0 or later) but replace its '
+                             'AGN templates. Does not need python-fsps, and ignores the options for all '
+                             'the other templates.')
+    parser.add_argument('--fe-png', type=str, default=None,
+                        help='With --update-agn, write a figure of the iron templates to this file.')
     parser.add_argument('--no-agn', action='store_true',
-                        help='Skip building the AGN torus and Fe emission templates '
-                             '(AGNFLUX, AGNWAVE, FEFLUX, FEWAVE), which are only used '
-                             'by the still-in-development fastqso mode.')
+                        help='Skip the iron emission templates (FE, FEWAVE, FEINFO), which are '
+                             'only used by the still-in-development fastqso mode. They are never '
+                             'written with --combined.')
 
     # DL07 parameters
     # https://python-fsps.readthedocs.io/en/latest/stellarpop_api
     parser.add_argument('--qpah', type=float, default=3.5, help='DL07 parameter; only with --combined or --update-dust')
     parser.add_argument('--umin', type=float, default=1., help='DL07 parameter')
     parser.add_argument('--gamma', type=float, default=0.01, help='DL07 parameter; only with --combined or --update-dust')
-    # Nenkova+08 parameters
-    # https://python-fsps.readthedocs.io/en/latest/stellarpop_api
-    parser.add_argument('--agntau', type=float, default=10., help='Nenkova+08 parameter')
     # FSPS parameters
     parser.add_argument('--imf', type=str, default='chabrier', choices=['chabrier', 'salpeter', 'kroupa'],
                         help='Initial mass function')
@@ -1384,13 +1379,19 @@ if __name__ == '__main__':
     if not os.path.isdir(origdir):
         raise IOError(f'Missing directory containing original templates {origdir}')
 
-    if args.update_dust:
+    if args.update_dust and args.update_agn:
+        parser.error('Use either --update-dust or --update-agn.')
+
+    if args.update_agn:
+        update_agn(os.path.expandvars(args.update_agn), args.version, templatedir, origdir,
+                   tag=args.tag, png=args.fe_png)
+    elif args.update_dust:
         update_dust(os.path.expandvars(args.update_dust), args.version, templatedir, origdir,
                     qpah=args.qpah, umin=args.umin, gamma=args.gamma, tag=args.tag)
     else:
         floats = lambda arg: np.array(arg.split(',')).astype(float) if arg else None
-        kwargs = dict(imf=args.imf, agelims=floats(args.agelims), umin=args.umin, agntau=args.agntau,
-                      include_agn=not args.no_agn, version=args.version, tag=args.tag,
+        kwargs = dict(imf=args.imf, agelims=floats(args.agelims), umin=args.umin,
+                      version=args.version, tag=args.tag,
                       templatedir=templatedir, origdir=origdir)
         logmets = floats(args.logmets)
         if args.combined:
@@ -1400,4 +1401,4 @@ if __name__ == '__main__':
             if args.test:
                 logmets = [0.]
             build_components(logmets=LOGMETS if logmets is None else logmets, te_grid=floats(args.te_grid),
-                             te=floats(args.te), mp=args.mp, **kwargs)
+                             te=floats(args.te), mp=args.mp, include_agn=not args.no_agn, **kwargs)
