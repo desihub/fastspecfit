@@ -12,7 +12,7 @@ from astropy.table import Table
 
 from fastspecfit.logger import log
 from fastspecfit.modes import get_mode
-from fastspecfit.options import add_fitting_options, add_version_option, check_fitting_options, get_dust_slope_bounds
+from fastspecfit.options import add_fitting_options, add_version_option, check_fitting_options, get_dust_slope_bounds, get_tauv_bounds
 from fastspecfit.singlecopy import sc_data, _initialize_sc_data
 from fastspecfit.util import (
     BoxedScalar, MPPool, FLUXCAL_UNCERTAINTY, NMONTE_DEFAULT, SMOOTH_KNOT_SPACING, fsftime)
@@ -236,6 +236,7 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
      smooth_continuum_monte, specflux_monte) = \
         continuum_specfit(data, fastfit, specphot, templates, igm, phot, constrain_age=constrain_age,
                           no_smooth_continuum=no_smooth_continuum, fastphot=not mode.fit_spectra,
+                          components=mode.components,
                           fitstack=mode.stacked, debug_plots=debug_plots, nmonte=nmonte,
                           seed=seed, vdisp_nbin=vdisp_nbin, tauv_bounds=tauv_bounds,
                           smooth_knot_spacing=smooth_knot_spacing,
@@ -308,6 +309,8 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
         # The errors of the individual spectra average down in a stack, and
         # are at different rest-frame wavelengths.
         args.fluxcal_uncertainty = 0. if mode.stacked else FLUXCAL_UNCERTAINTY
+    args.tauv_bounds = get_tauv_bounds(args, mode)
+    dust_slope_bounds = get_dust_slope_bounds(args, mode)
 
     missing = [infile for infile in args.redrockfiles if not os.path.isfile(infile)]
     if missing:
@@ -361,6 +364,12 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
     t0 = time.time()
     sc_data.initialize(**init_sc_args)
     log.info(fsftime('sc_data_init', time.time()-t0))
+
+    if 'quasar' in mode.components and len(sc_data.templates.fe) == 0:
+        errmsg = f'The templates {sc_data.templates.file} do not have the iron emission needed by {mode.name}; ' + \
+            'use version 4.1.0 or later.'
+        log.critical(errmsg)
+        raise ValueError(errmsg)
 
     _own_pool = False
     if rank == 0:
@@ -459,7 +468,7 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             'seed':                seeds[iobj],
             'vdisp_nbin':          args.vdisp_nbin,
             'tauv_bounds':         tuple(args.tauv_bounds),
-            'dust_slope_bounds':   get_dust_slope_bounds(args),
+            'dust_slope_bounds':   dust_slope_bounds,
             'smooth_knot_spacing': args.smooth_knot_spacing,
             'fluxcal_uncertainty': args.fluxcal_uncertainty,
         } for iobj in range(nobj)]
@@ -533,7 +542,7 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             inputz=input_redshifts is not None,
             nmonte=args.nmonte, vdisp_nominal=args.vdisp_nominal,
             vdisp_bounds=args.vdisp_bounds, tauv_bounds=args.tauv_bounds,
-            dust_slope_bounds=get_dust_slope_bounds(args),
+            dust_slope_bounds=dust_slope_bounds,
             seed=args.seed, inputseeds=input_seeds is not None,
             uncertainty_floor=args.uncertainty_floor,
             ignore_photometry=args.ignore_photometry,
@@ -572,6 +581,26 @@ def fastphot(args=None, comm=None, verbose=False, mp_pool=None):
 
     """
     return fastspec(args=args, comm=comm, mode='fastphot', verbose=verbose, mp_pool=mp_pool)
+
+
+def fastqso(args=None, comm=None, verbose=False, mp_pool=None):
+    """Main fastqso entry point: fit the spectra and photometry of quasars.
+
+    All the objects in the input files are modeled as quasars, so select them
+    beforehand, e.g., using ``--targetids``.
+
+    Parameters
+    ----------
+    args, comm, verbose, mp_pool
+        See :func:`fastphot`.
+
+    Returns
+    -------
+    int
+        Exit code (0 on success).
+
+    """
+    return fastspec(args=args, comm=comm, mode='fastqso', verbose=verbose, mp_pool=mp_pool)
 
 
 def stackfit(args=None, comm=None, verbose=False):

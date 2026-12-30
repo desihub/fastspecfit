@@ -271,8 +271,11 @@ class QuasarContinuum(object):
     slope_break : tuple, optional
         Rest-frame wavelength of a break in the power law, and the change in the
         slope at longer wavelengths. Defaults to no break.
+    dust_slope : float, optional
+        Power-law slope of the dust attenuation curve.
 
     """
+    FE_TEMPLATE = 'COMBINED' # default iron template
     PL_WAVE = 3000.       # reference wavelength [Angstrom]
     FE_FWHM = 900.        # intrinsic width of the lines of I Zw 1 [km/s]
     FE_SIGMA = 2000.      # default width, including FE_FWHM [km/s]
@@ -286,13 +289,18 @@ class QuasarContinuum(object):
     WARM_TEMP = 400.      # [K]
     WARM_HOT_RATIO = 0.65 # typical ratio of the luminosities
 
+    # output columns with the coefficients
+    COLUMNS = {'PL': 'PL_FLUX', 'FE': 'FE_FLUX', 'BALMER': 'BALMERCONT_FLUX',
+               'HOT': 'HOTDUST_FLUX', 'WARM': 'WARMDUST_FLUX'}
+
     def __init__(self, wave, redshift, transmission, fewave, feflux,
-                 fe_edges=(), slope_break=(3880., 0.)):
+                 fe_edges=(), slope_break=(3880., 0.), dust_slope=DUST_SLOPE):
         self.wave = wave
         self.redshift = redshift
         self.transmission = transmission
         self.fewave = fewave
         self.slope_break = slope_break
+        self.dust_slope = dust_slope
 
         # Divide the template before it is broadened, so that the sum of the
         # segments does not depend on the edges.
@@ -337,7 +345,7 @@ class QuasarContinuum(object):
     def _attenuate(self, flux, tauv):
         """Attenuate one or more spectra by dust, in place."""
         if tauv > 0.:
-            flux *= transmission(tauv, self.klambda, self.DUST_SLOPE)
+            flux *= transmission(tauv, self.klambda, self.dust_slope)
         return flux
 
 

@@ -70,12 +70,25 @@ def _stellar_continuum(specphot, redshift, tools, fluxnorm):
         dust_slope=get_dust_slope(specphot))
 
 
+def _quasar_continuum(specphot, redshift, tools, fluxnorm):
+    from fastspecfit.continuum import build_quasar_component
+
+    templates = tools['templates']
+    component = build_quasar_component(templates, redshift, tools['igm'],
+                                       dust_slope=float(specphot['DUST_SLOPE']))
+    coeff = [specphot[component.COLUMNS[name]] for name in component.names]
+    model = component.model(np.array(coeff, dtype='f8'), float(specphot['PL_SLOPE']),
+                            float(specphot['TAUV']), float(specphot['FE_SIGMA']))
+    return templates.wave * (1. + redshift), model * (fluxnorm / FLUXNORM)
+
+
 # Functions which build each of the continuum components in FitMode.components
 # from the SPECPHOT columns of one object. They return the observed-frame
 # wavelengths (which can be different for each component) and flux, without the
 # aperture correction or the DESI resolution.
 CONTINUUM_MODELS = {
     'stellar': _stellar_continuum,
+    'quasar': _quasar_continuum,
 }
 
 

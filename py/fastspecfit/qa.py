@@ -2231,6 +2231,10 @@ def fastqa(args=None, comm=None):
     coadd_type, mode = catalog.coadd_type, catalog.mode
     fastphot = fastfit is None
 
+    if 'stellar' not in mode.components:
+        log.critical(f'QA figures of the {mode.name} mode are not supported yet.')
+        sys.exit(1)
+
     if coadd_type in ('custom', 'stacked') and args.redrockfiles is None:
         log.critical(f'--redrockfiles is required if coadd_type=={coadd_type}')
         sys.exit(1)

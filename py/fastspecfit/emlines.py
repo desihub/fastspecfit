@@ -3025,7 +3025,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                            spectra_out['SMOOTHCONTINUUM'].value[0])
 
     # measure DN(4000) without the emission lines
-    if specphot['DN4000_IVAR'] > 0.:
+    if 'DN4000_IVAR' in specphot.value.dtype.names and specphot['DN4000_IVAR'] > 0.:
         flux_out_nolines = data['coadd_flux'] - emlineflux_out
 
         # use the inverse variance to ignore masked pixels (and for consistency

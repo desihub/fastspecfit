@@ -224,6 +224,7 @@ class Templates(object):
 
         # Iron emission of quasars, for the still-in-development fastqso mode;
         # only in version 4.1.0 and later, unless built with --no-agn.
+        self.fe = {} # empty for the older templates
         if 'FE' in T:
             self.fewave = T['FEWAVE'].read()
             names = np.char.strip(T['FEINFO'].read()['NAME'].astype(str))

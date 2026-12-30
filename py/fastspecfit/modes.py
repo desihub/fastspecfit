@@ -37,6 +37,19 @@ MIN_SIGMA = {
         # only ~1-5% of objects are below this
         'DN4000_MODEL': 0.001,
     },
+    'quasar': {
+        'PL_SLOPE': 0.01,
+        'TAUV': 0.01,
+        'FE_SIGMA': 50., # [km/s]
+        # All the fluxes are relative to the power law: the flux densities to its
+        # flux density at 3000 A, FE_FLUX to its flux in 400 A (the width of the
+        # range where FE_FLUX is defined), and the dust to lambda*F_lambda at 3000 A.
+        'PL_FLUX': 1e-3,
+        'FE_FLUX': 1e-3,
+        'BALMERCONT_FLUX': 1e-3,
+        'HOTDUST_FLUX': 1e-3,
+        'WARMDUST_FLUX': 1e-3,
+    },
 }
 
 
@@ -122,6 +135,8 @@ FITMODES = {mode.name: mode for mode in (
     FitMode('fastspec', driver='fastspecfit.fastspecfit:fastspec', prefix='fastspec'),
     FitMode('fastphot', driver='fastspecfit.fastspecfit:fastphot', prefix='fastphot',
             hdu=None, fit_spectra=False, gzip=False),
+    FitMode('fastqso', driver='fastspecfit.fastspecfit:fastqso', prefix='fastqso',
+            components=('quasar',)),
     FitMode('stackfit', driver='fastspecfit.fastspecfit:stackfit', prefix='fastspec',
             stacked=True, production=False),
 )}

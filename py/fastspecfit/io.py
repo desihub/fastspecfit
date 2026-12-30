@@ -2431,6 +2431,23 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             add_field('DN4000_MODEL', dtype='f4')
             add_field('DN4000_MODEL_IVAR', dtype='f4')
 
+        # The best-fitting values are not rounded because they are used to rebuild
+        # the model.
+        if 'quasar' in mode.components:
+            fluxunit = 10**(-17)*u.erg/(u.second*u.cm**2)
+            for col, unit in (('PL_SLOPE', None),                # F_nu ~ nu**slope
+                              ('PL_FLUX', fluxunit/u.Angstrom),  # flux density at 3000 A (rest)
+                              ('FE_FLUX', fluxunit),             # flux at 2250-2650 A (rest)
+                              ('FE_SIGMA', u.kilometer/u.second),
+                              ('BALMERCONT_FLUX', fluxunit/u.Angstrom), # like PL_FLUX
+                              ('HOTDUST_FLUX', fluxunit),        # bolometric
+                              ('WARMDUST_FLUX', fluxunit),
+                              ('TAUV', None)):
+                add_field(col, dtype='f4', unit=unit, nbits=None)
+                add_field(f'{col}_IVAR', dtype='f4', unit=None if unit is None else unit**-2)
+            add_field('DUST_SLOPE', dtype='f4', nbits=None)
+            add_field('NPIX_ABSORBED', dtype=np.int32) # pixels rejected from the continuum fit
+
         if mode.fit_spectra:
             # observed-frame photometry synthesized from the spectra
             for band in phot.synth_bands:
