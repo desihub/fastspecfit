@@ -221,6 +221,9 @@ global:
 #                               they replace those of the role, and the width of the line mask
 #                               is measured separately for this group, from its best-detected
 #                               line (or is the starting width, if no line is detected)
+#   mask            [bool]    : whether to mask the lines when fitting the continuum (default
+#                               true). With false, the group does not change the continuum, so
+#                               use it for components which are within the mask of another line.
 #   test            [mapping] : makes the group optional, i.e., the object is fit with and
 #                               without it, and its lines are set to zero if it is not needed.
 #                               Only for groups in the global section. All the criteria must be
@@ -230,7 +233,10 @@ global:
 #                                 min_snr    - minimum S/N of the best-detected line (default 0,
 #                                              i.e., at least one line must be in emission)
 #                                 min_sigma  - minimum line width [km/s] (default 0)
-#                                 wider_than - name of a line which must be narrower
+#                                 wider_than - name of a line (the core) which must be narrower
+#                                 min_core_snr - minimum S/N of the wider_than line, both without
+#                                              this group (if not, it is not tried, which saves
+#                                              time) and with it (default: no minimum)
 #                               The results are in the DELTA_<NAME>CHI2, DELTA_<NAME>NDOF, and
 #                               <NAME>_SNR columns, where <NAME> is the name of the group.
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
