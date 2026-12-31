@@ -73,6 +73,9 @@ When using the results, note that:
   :ref:`fastqso absorption`.
 * **Attenuation.** There is none by default, i.e., TAUV is zero, because it is almost
   degenerate with the slope of the power law. Use ``--tauv-bounds`` to fit for it.
+* **Known error at 3500-3850 Angstroms.** The templates do not match the average quasar
+  here, so there are residuals of about 4% of the continuum, even with the smooth
+  continuum. Be careful with weak features at these wavelengths.
 * **Host galaxy.** There is no stellar component, so the continuum of low-redshift and
   low-luminosity quasars is not reliable.
 
