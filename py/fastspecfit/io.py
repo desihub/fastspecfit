@@ -2576,10 +2576,10 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             add_field('DELTA_KINECHI2', dtype='f4') # delta-reduced chi2 with and without final-pass optimization
             add_field('DELTA_KINENDOF', dtype=np.int32)
 
-            # tests of the optional kinematic groups
+            # tests of the optional kinematic groups and lines
             if constraints is None:
                 constraints = sc_data.constraints
-            for gname in constraints.group_tests:
+            for gname in [*constraints.group_tests, *constraints.droppable_tests]:
                 for col, dtype in zip(constraints.get_test_columns(gname), ('f4', np.int32, 'f4')):
                     add_field(col, dtype=dtype)
 

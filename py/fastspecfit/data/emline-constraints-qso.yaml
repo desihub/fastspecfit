@@ -3,6 +3,7 @@
 # This is the default line list of fastqso. It is the same as the default one
 # (emline-constraints.yaml), except that it adds OI 1304 and HeII 1640, has an
 # optional second component of CIV, and has narrower masks for the weaker UV lines.
+# Also, the broad Balmer lines are always fit, and the narrow ones are optional.
 #
 # This file sets which of the lines in emlines.ecsv are fit, and how. A line is
 # fit if (and only if) it is placed in this file. To make a new line list, copy
@@ -335,8 +336,13 @@ global:
 #                               have a test, but only with nsigma (default 4), min_snr (default
 #                               2.5), of either of the two reddest lines, and min_sigma (default
 #                               250). These lines must also be broader than the narrow ones.
+#                               To always fit them, use required (see below).
 #                               The results are in the DELTA_<NAME>CHI2, DELTA_<NAME>NDOF, and
 #                               <NAME>_SNR columns, where <NAME> is the name of the group.
+#   required        [bool]    : only for the broad_balmer group of the narrow_broad profile. If
+#                               true, always use this profile if there are any broad Balmer
+#                               lines in the spectrum, regardless of the test, which is still
+#                               done for the output columns; optional (default false)
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
 #   final_pass      [mapping] : per-group relaxation policy (see below)
 #
@@ -350,6 +356,13 @@ global:
 #                                   false) from its warm-start value in the final
 #                                   pass; null = no tightening
 #   delta_sigma_max  [float|null] : same, for sigma
+#
+# The narrow_broad profile can also have optional_lines, which are dropped (i.e., set to
+# zero) if they are not needed, like the narrow Balmer lines of quasars. Unlike an optional
+# group, they can be in the same kinematic group as other lines; if the anchor is dropped,
+# then another line of the group replaces it. Each entry is a name, a list of lines, and a
+# test, with nsigma (default 4) and min_snr (default 0), as above. The results are in
+# columns with the same names as for an optional group.
 #
 # Amplitude bounds (data-derived; see also allow_negative) are set in _initial_guesses_and_bounds
 # and are not specified here.
@@ -437,7 +450,7 @@ profiles:
   # ---------------------------------------------------------------------------
   narrow_broad:
   # ---------------------------------------------------------------------------
-  # Preferred when a significant broad Balmer component is detected.
+  # Always used for quasars (see required, above) if any Balmer lines are in range.
   # Three kinematic groups: all narrow lines (Balmer + HeI + forbidden) share
   # Halpha; [OIII] 4959,5007 have separate kinematics; broad Balmer lines
   # share Halpha_broad. The [OIII] doublet is kept separate because it
@@ -504,7 +517,7 @@ profiles:
         role: broad_balmer
         anchor: halpha_broad
         bounds:
-          sigma:  {min: 1.0,     max: 10000.0}
+          sigma:  {min: 425.0,   max: 10000.0} # i.e., FWHM > 1000 km/s
           vshift: {min: -2500.0, max: 2500.0}
         members:
           - hbeta_broad
@@ -515,8 +528,16 @@ profiles:
         # Keep broad Balmer lines fully tied: faint higher-order members need
         # the constraint provided by the bright halpha_broad anchor.
         prior: {vshift: 500.0, sigma: 1000.0}
-        test: {nsigma: 4.0, min_snr: 2.5, min_sigma: 250.0}
+        # All quasars have broad lines, so always fit them. The results of the test
+        # (relative to only narrow lines) are still in the output.
+        required: true
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    # Only keep the narrow Balmer lines if they are needed.
+    optional_lines:
+      narrow_balmer:
+        lines: [halpha, hbeta, hgamma, hdelta, hepsilon, h8]
+        test: {nsigma: 4.0, min_snr: 0.0}
 
     free_lines:  []
     fixed_lines: []
