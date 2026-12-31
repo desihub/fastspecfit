@@ -188,8 +188,10 @@ When using the results, note that:
   as CHI2 to find objects with unreliable results.
 * **Boxcar fluxes** of the emission lines (e.g., CIV_1549_BOXFLUX) use the best-fitting model in
   the masked pixels.
-* **Lyman-alpha** can be dropped, i.e., have a flux of zero, if most of it is absorbed. This is
-  common in broad-absorption-line quasars because of NV.
+* **Dropped lines.** A line is dropped, i.e., has a flux of zero, if less than 25% of its
+  best-fitting profile is on unmasked pixels. This is common for Lyman-alpha in
+  broad-absorption-line quasars because of NV. Any flux in the unmasked pixels is then not in the
+  model, which increases CHI2 but not CHI2_LINE.
 * **Low significance.** The first estimate of the model is used to find the absorption, so some of
   the intervals are not significant relative to the final model; use EW and EW_IVAR to
   select the ones which are.

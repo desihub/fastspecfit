@@ -1418,7 +1418,11 @@ class EMFitTools(object):
         falls on unmasked pixels; otherwise, the line is dropped.
 
         ``absorbed`` pixels are masked, but ``emlineflux`` has the best-fitting
-        model there, so the limit is 70% if the others are at most 30%.
+        model there, so the limit is 70% if the others are at most 30%. A line with
+        any ``absorbed`` pixels must also satisfy ``min_profile_frac``, no matter how
+        many pixels are masked or whether it is tied, because the absorption is
+        often in the core of the line. The lines of a doublet are dropped together,
+        and only if this is true of both.
 
         Equivalent widths are only reported if the continuum is positive and its
         signal-to-noise ratio is at least ``minsnr_cont_ew``, because they diverge
@@ -1542,6 +1546,27 @@ class EMFitTools(object):
                 line_stats[f'{groupname}_{stat}RMS'] = np.zeros(1, 'f4')
         narrow_stats, broad_stats, uv_stats = [], [], []
 
+        # Find the lines which are mostly absorbed. Do this before the loop below,
+        # which changes the parameters of the lines which are dropped.
+        mostly_absorbed = np.zeros(nline, bool)
+        if absorbed is not None and np.any(absorbed):
+            absorbedwave = emlinewave[absorbed]
+            affected, profile_frac = np.zeros(nline, bool), np.zeros(nline)
+            for iline in np.where(self.line_in_range)[0]:
+                restwave, role = self.line_table['restwave'][iline], self.line_table['role'][iline]
+                line_amp, line_vshift, line_sigma = self.line_table['params'][iline]
+                if np.abs(obsamps[line_amp]) <= TINY:
+                    continue
+                linezwave = restwave * (1. + redshift) * (1. + values[line_vshift] / C_LIGHT)
+                _, _, linesigma_ang_window = preprocess_linesigma(values[line_sigma], linezwave, role)
+                affected[iline] = np.any(np.abs(absorbedwave - linezwave) < nsigma * linesigma_ang_window)
+                profile_frac[iline] = get_profile_frac(linezwave, linesigma_ang_window)
+            mostly_absorbed = affected & (profile_frac < min_profile_frac)
+            for ref, partners in self.constraints.paired_lines.items():
+                doublet = [self.line_map[name] for name in (ref, *partners) if name in self.line_map]
+                if np.any(mostly_absorbed[doublet]):
+                    mostly_absorbed[doublet] = np.max(profile_frac[doublet]) < min_profile_frac
+
         # iterate on each line
         for iline, (name, restwave, role) in \
             enumerate(self.line_table.iterrows('name', 'restwave', 'role')):
@@ -1648,6 +1673,9 @@ class EMFitTools(object):
 
             (linez, linesigma, linesigma_ang, patchindx, clipflux) = extras
 
+            if mostly_absorbed[iline]:
+                patchindx = []
+
             npix = len(patchindx)
             goodindx = np.array(patchindx, dtype=int)
             goodindx = goodindx[emlineivar_s[goodindx] > 0.] # unmasked pixels
@@ -1663,7 +1691,9 @@ class EMFitTools(object):
                 all_tied = (linemodel['tiedtoparam'][line_amp]    != -1 and
                             linemodel['tiedtoparam'][line_vshift] != -1 and
                             linemodel['tiedtoparam'][line_sigma]  != -1)
-                if all_tied:
+                if mostly_absorbed[iline]:
+                    keep = False
+                elif all_tied:
                     keep = True
                 elif np.abs(obsamps[line_amp]) > TINY:
                     linezwave = restwave * (1. + linez)
