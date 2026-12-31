@@ -314,12 +314,12 @@ class TestPopulateEmtable:
 
     """
 
-    HALPHA_AMP, NII_AMP, SIGMA = 20., 9., 120.
+    HALPHA_AMP, NII_AMP, SII_AMP, SII_RATIO, SIGMA = 20., 9., 5., 0.8, 120.
 
     def _populate(self, maskline=None, masklimits=None, cont=1., conterr=0.05, sign=1.,
                   absorption=False):
-        """Populate the table for noiseless narrow H-alpha+[NII], masking pixels
-        within `masklimits` (in units of the line-width) of `maskline`. The lines
+        """Populate the table for noiseless narrow H-alpha+[NII] and [SII], masking
+        pixels within `masklimits` (in units of the line-width) of `maskline`. The lines
         are in absorption if `sign` is negative. If `absorption`, then the pixels
         are masked because of absorption, i.e., the flux there is from the model.
 
@@ -347,12 +347,16 @@ class TestPopulateEmtable:
             values = np.zeros(len(linemodel))
             for name, amp in (('halpha', self.HALPHA_AMP),
                               ('nii_6584', self.NII_AMP),
-                              ('nii_6548', self.NII_AMP * 0.32975)):
+                              ('nii_6548', self.NII_AMP * 0.32975),
+                              ('sii_6716', self.SII_AMP),
+                              ('sii_6731', self.SII_RATIO / scale)): # ratio, not amplitude
                 iamp, _, isigma = line_params[emfit.line_map[name]]
                 values[iamp] = amp * scale
                 values[isigma] = self.SIGMA
+            parameters = values.copy()
+            parameters[emfit.doublet_idx] *= parameters[emfit.doublet_src]
             obsamps, line_fluxes = EMLine_find_peak_amplitudes_and_fluxes(
-                values, wave, redshift, restwave, resolution_matrices, camerapix)
+                parameters, wave, redshift, restwave, resolution_matrices, camerapix)
             return values, obsamps, line_fluxes
 
         values, obsamps, line_fluxes = get_values(sign)
@@ -419,6 +423,18 @@ class TestPopulateEmtable:
         for col in ('AMP', 'MODELAMP', 'FLUX', 'FLUX_IVAR', 'SIGMA'):
             assert f'HALPHA_{col}' not in fastfit
         assert fastfit['NII_6584_FLUX'] > 0.
+
+    def test_dropped_doublet_line(self):
+        """The ratio is not written if only that line of the doublet is dropped;
+        otherwise, the model would have a line with zero width."""
+        reference = self._populate()
+        assert np.isclose(reference['SII_DOUBLET_RATIO'], self.SII_RATIO)
+        assert np.isclose(reference['SII_6731_MODELAMP'], self.SII_AMP * self.SII_RATIO)
+
+        fastfit = self._populate('sii_6731', (-1.8, 1.8))
+        assert np.isclose(fastfit['SII_6716_FLUX'], reference['SII_6716_FLUX'])
+        for col in ('SII_6731_SIGMA', 'SII_DOUBLET_RATIO', 'SII_DOUBLET_RATIO_IVAR'):
+            assert col not in fastfit
 
     def test_absorbed_lines(self):
         """A line whose core is absorbed is dropped, even if most of the pixels

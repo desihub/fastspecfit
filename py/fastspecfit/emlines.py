@@ -1699,14 +1699,18 @@ class EMFitTools(object):
                 values[line_sigma] = 0.
                 continue
 
-            # Special-case: populate the results table with the 'free' doublet
-            # ratio parameters.
-            if self.line_table['doublet_src'][iline] != -1:
-                fastfit[param_modelnames[line_amp]] = values[line_amp]
-                if results_monte is not None:
-                    doublet_ivar = values_ivar[line_amp]
-                    if doublet_ivar < F32MAX:
-                        fastfit[f'{param_modelnames[line_amp]}_IVAR'] = doublet_ivar
+            def write_doublet_ratio():
+                """Special-case: populate the results table with the 'free' doublet
+                ratio parameters, but only if the line is not dropped, because
+                emlinemodel_bestfit uses the ratio to get the amplitude.
+
+                """
+                if self.line_table['doublet_src'][iline] != -1:
+                    fastfit[param_modelnames[line_amp]] = values[line_amp]
+                    if results_monte is not None:
+                        doublet_ivar = values_ivar[line_amp]
+                        if doublet_ivar < F32MAX:
+                            fastfit[f'{param_modelnames[line_amp]}_IVAR'] = doublet_ivar
 
             # Store the fixed amplitude ratio for amplitude-constrained lines
             # (e.g. [OIII] 4959, [NII] 6548, [OII] 7330).  The column name
@@ -1760,6 +1764,7 @@ class EMFitTools(object):
                     fastfit[f'{linename}_SIGMA']    = values[line_sigma]
                     fastfit[f'{linename}_MODELAMP'] = parameters[line_amp]
                     fastfit[f'{linename}_FLUX']     = flux
+                    write_doublet_ratio()
                     if results_monte is not None:
                         amp_ivar = obsamps_ivar[line_amp]
                         vshift_ivar  = values_ivar[line_vshift]
@@ -1793,6 +1798,7 @@ class EMFitTools(object):
                 fastfit[f'{linename}_VSHIFT'] = values[line_vshift]
                 fastfit[f'{linename}_SIGMA'] = values[line_sigma]
                 fastfit[f'{linename}_MODELAMP'] = parameters[line_amp]
+                write_doublet_ratio()
 
                 fastfit[f'{linename}_BOXFLUX'] = boxflux
                 fastfit[f'{linename}_FLUX'] = flux
