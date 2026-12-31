@@ -91,6 +91,7 @@ hepsilon_broad HI      3971.198  NIST    k False H$\epsilon$                    
       hei_4471 HeI     4472.735  NIST    n False HeI-$\lambda$4471                hei_4471
     feiii_4658 [FeIII] 4659.4    NIST    o False [FeIII]-$\lambda$4658            heii_4686
      heii_4686 HeII    4687.02   VB01    o False HeII-$\lambda$4686               heii_4686
+heii_4686_broad HeII    4687.02   VB01    o False HeII-$\lambda$4686               heii_4686
     feiii_4702 [FeIII] 4702.873  NIST    o False [FeIII]-$\lambda$4702            ariv_4711
      ariv_4711 [ArIV]  4712.67   NIST    o False [ArIV]-$\lambda$4711             ariv_4711
       hei_4713 HeI     4714.4644 NIST    o False HeI-$\lambda$4713                ariv_4711

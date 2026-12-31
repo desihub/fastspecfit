@@ -240,8 +240,9 @@ class QuasarContinuum(object):
       at 2250-2650 A (rest). If ``fe_edges`` is given, there is one coefficient
       for each wavelength range (``FE1``, ``FE2``, etc.);
     * ``BALMER``, the Balmer continuum, which is optically thick with a uniform
-      temperature (Grandi 1982, Dietrich et al. 2002). The coefficient is the flux
-      density at 3000 A (rest); and
+      temperature (Grandi 1982, Dietrich et al. 2002), and the high-order Balmer
+      lines, which merge with it at the edge (e.g., Kovacevic et al. 2014). The
+      coefficient is the flux density at 3000 A (rest); and
     * ``HOT`` and ``WARM``, dust emission which is modeled as two blackbodies, with
       the median temperatures of luminous quasars (Hernan-Caballero et al.
       2016). The coefficients are the bolometric fluxes.
@@ -281,10 +282,16 @@ class QuasarContinuum(object):
     FE_SIGMA = 2000.      # default width, including FE_FWHM [km/s]
     TAUV = 0.             # default V-band optical depth
     DUST_SLOPE = -1.2     # slope of the attenuation curve, similar to the SMC bar
-    BALMER_EDGE = 3646.   # [Angstrom]
+    BALMER_EDGE = 3647.05 # vacuum [Angstrom]
     BALMER_TEMP = 15000.  # [K]
     BALMER_TAU = 1.       # optical depth at the edge
     BALMER_FWHM = 5000.   # [km/s]
+    # Mean flux density of the Balmer lines from n=9 (H8, n=8, is fit as an emission
+    # line), relative to the drop in the continuum at the edge; it is one for n>=20.
+    # From PyNeb (Storey & Hummer 1995, Case B) at 15,000 K and 1e10 cm^-3. At the
+    # density of the narrow-line region, the lines would not reach the continuum.
+    BALMER_NMIN, BALMER_NMAX = 9, 400
+    BALMER_LINES = (0.853, 0.909, 0.943, 0.963, 0.975, 0.983, 0.988, 0.991, 0.993, 0.994, 0.996)
     HOT_TEMP = 1200.      # [K]
     WARM_TEMP = 400.      # [K]
     WARM_HOT_RATIO = 0.65 # typical ratio of the luminosities
@@ -313,7 +320,8 @@ class QuasarContinuum(object):
         self.ncoeff = len(self.names)
 
         # rest-frame wavelengths where each component is not negligible
-        self.waverange = {'PL': (0., np.inf), 'BALMER': (2000., self.BALMER_EDGE),
+        balmer_max = self.BALMER_EDGE / (1. - 4. / self.BALMER_NMIN**2)
+        self.waverange = {'PL': (0., np.inf), 'BALMER': (2000., balmer_max),
                           'HOT': (5000., np.inf), 'WARM': (15000., np.inf)}
         for name, flux in zip(fenames, self.feflux):
             self.waverange[name] = tuple(fewave[flux > 0.][[0, -1]])
@@ -335,12 +343,22 @@ class QuasarContinuum(object):
 
 
     def _balmer(self):
-        """Balmer continuum with unit flux density at 3000 A."""
+        """Balmer continuum with unit flux density at 3000 A, and the high-order
+        Balmer lines."""
         def model(wave):
             tau = self.BALMER_TAU * (wave / self.BALMER_EDGE)**3
             return planck(wave, self.BALMER_TEMP) * -np.expm1(-tau)
 
         flux = model(self.fewave) * (self.fewave < self.BALMER_EDGE)
+
+        # The flux of each line is its mean flux density times the line spacing.
+        n = np.arange(self.BALMER_NMIN - 1, self.BALMER_NMAX + 2)
+        linewave = self.BALMER_EDGE / (1. - 4. / n**2)
+        lineflux = model(self.BALMER_EDGE) * 0.5 * (linewave[:-2] - linewave[2:])
+        lineflux[:len(self.BALMER_LINES)] *= self.BALMER_LINES
+        edges = np.sqrt(self.fewave[1:] * self.fewave[:-1])
+        flux[1:-1] += np.histogram(linewave[1:-1], bins=edges, weights=lineflux)[0] / np.diff(edges)
+
         return self._broaden(flux, self.BALMER_FWHM / np.sqrt(8. * np.log(2.))) / model(self.PL_WAVE)
 
 

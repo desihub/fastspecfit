@@ -28,7 +28,8 @@ HDU00  PRIMARY      IMAGE    Keywords only.
 HDU01  METADATA     BINTABLE Same as ``fastspec``.
 HDU02  SPECPHOT     BINTABLE Same as ``fastspec``, except for the last columns; see :ref:`fastqso specphot`.
 HDU03  FASTSPEC     BINTABLE Same as ``fastspec``, with additional lines; see :ref:`fastqso lines`.
-HDU04  MODELS       IMAGE    Same as ``fastspec`` (optional).
+HDU04  ABSORPTION   BINTABLE Absorption which was masked; see :ref:`fastqso absorption`.
+HDU05  MODELS       IMAGE    Same as ``fastspec`` (optional).
 ====== ============ ======== ======================
 
 The ``FITMODE`` header keyword is ``fastqso``.
@@ -45,12 +46,19 @@ The continuum is the sum of these components, none of which can be negative:
   Angstroms, Tsuzuki et al. (2006) at 2200-3500 Angstroms, and Boroson & Green (1992) at
   longer wavelengths; see :ref:`templates`. It is broadened by a Gaussian. The width is 2000
   km/s (sigma), unless there is enough data to measure it.
-* **Balmer continuum**, blueward of 3646 Angstroms, with a fixed temperature (15,000 K) and
-  optical depth. It is only fit if the spectrum extends redward of the edge
-  (z < 1.65, approximately), because otherwise it is degenerate with the power law.
+* **Balmer continuum**, blueward of 3647 Angstroms, with a fixed temperature (15,000 K) and
+  optical depth. It includes the high-order Balmer lines (H9 and higher), which merge with
+  it at the edge (see `Kovačević et al. 2014`_). Their strengths relative to the continuum
+  are fixed, and are from `PyNeb`_ at a density of 10\ :sup:`10` cm\ :sup:`-3`. It is only
+  fit if the spectrum extends redward of these lines (z < 1.5, approximately), because
+  otherwise it is degenerate with the power law.
 * **Hot and warm dust**, modeled as blackbodies with temperatures of 1200 K and 400 K.
 
-As in ``fastspec``, a smooth continuum is then fit to the residuals.
+As in ``fastspec``, a smooth continuum is then fit to the residuals, separately in each
+camera. If an emission line or a trough covers the end of a camera, then the smooth continuum
+is a straight line across the masked pixels of both cameras, plus the difference in their flux
+calibrations. This is measured where the cameras overlap, because there the lines and the
+absorption are the same in both. (In ``fastspec``, it is held constant instead.)
 
 When using the results, note that:
 
@@ -61,11 +69,13 @@ When using the results, note that:
 * **Lyman-alpha forest.** Pixels blueward of Lyman-alpha are not used to fit the
   continuum. The model there is the power law, multiplied by the mean transmission of the
   intergalactic medium. The smooth continuum is also added, but it is an extrapolation.
-* **Absorption lines** are rejected when fitting the continuum (NPIX_ABSORBED is the number of
-  pixels), but not when fitting the emission lines. Be careful with the results for
-  broad-absorption-line quasars.
+* **Absorption** is masked when fitting the continuum and the emission lines; see
+  :ref:`fastqso absorption`.
 * **Attenuation.** There is none by default, i.e., TAUV is zero, because it is almost
   degenerate with the slope of the power law. Use ``--tauv-bounds`` to fit for it.
+* **Known error at 3500-3850 Angstroms.** The templates do not match the average quasar
+  here, so there are residuals of about 4% of the continuum, even with the smooth
+  continuum. Be careful with weak features at these wavelengths.
 * **Host galaxy.** There is no stellar component, so the continuum of low-redshift and
   low-luminosity quasars is not reliable.
 
@@ -101,7 +111,7 @@ BALMERCONT_FLUX_IVAR float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of B
                 TAUV float32                               *V*-band dust optical depth.
            TAUV_IVAR float32                               Inverse variance of TAUV; zero if it is fixed (the default).
           DUST_SLOPE float32                               Power-law slope of the dust attenuation curve, which is always fixed.
-       NPIX_ABSORBED   int32                               Number of pixels with absorption lines, which were not used to fit the continuum.
+       NPIX_ABSORBED   int32                               Number of masked pixels with absorption; see :ref:`fastqso absorption`.
 ==================== ======= ============================= ============================================
 
 * **Components without data.** If a component is not fit, its flux and inverse variance are
@@ -117,7 +127,7 @@ Emission Lines
 ==============
 
 The lines are the same as :ref:`in fastspec<emission line notes>`, including the optional
-[OIII] wings, with these additions:
+[OIII] wings, with these differences:
 
 * **OI_1304** and **HEII_1640**. OI 1304 is weak and often affected by absorption, so inspect
   any detections.
@@ -126,6 +136,25 @@ The lines are the same as :ref:`in fastspec<emission line notes>`, including the
   wings<multiple components notes>`; the results are in ``DELTA_CIV_WINGCHI2``,
   ``DELTA_CIV_WINGNDOF``, and ``CIV_WING_SNR``. The wing can be on either side of the
   line, and be narrower or broader.
+* **HEII_4686** has the same velocity and width as the narrow Balmer lines, and
+  **HEII_4686_BROAD** is an optional broad component. It is only kept if it improves the fit at
+  5 sigma and has a signal-to-noise ratio per pixel of at least 1; the results are in ``DELTA_HEII_BROADCHI2``,
+  ``DELTA_HEII_BROADNDOF``, and ``HEII_BROAD_SNR``. It is next to strong iron emission, so inspect
+  any detections.
+* **Weak lines.** HeI 4471, 6678, and 7065, [NII] 5755, [SIII] 6312, 9069, and 9532, [ArIII] 7135
+  and 7751, and [OII] 7320 and 7330 are not fit, because they are rarely detected in quasars.
+* **Broad Balmer lines** are always fit, unlike in ``fastspec``, so use their signal-to-noise
+  ratios to find the ones which are detected. The minimum width is 425 km/s (sigma), i.e., a
+  FWHM of 1000 km/s. ``DELTA_LINECHI2``, ``DELTA_LINENDOF``, and ``BROAD_SNR`` are still
+  relative to a model with only narrow lines, but only at H-alpha, H-beta, and H-gamma, so
+  they are zero if none of these is in the spectrum.
+* **Narrow lines** (including [OIII], unless it has a wing) all have the same velocity and width.
+* **Narrow Balmer lines** cannot be negative, and are only kept if they improve the fit at 4 sigma.
+  Otherwise, their amplitudes and fluxes are zero, and the inverse variances of the fluxes (e.g.,
+  HBETA_FLUX_IVAR) are for a line with the same width as the other narrow lines, for upper
+  limits. These do not include the uncertainty of the broad lines. The decrease in chi-squared,
+  the number of additional parameters, and the signal-to-noise ratio per pixel are in
+  ``DELTA_NARROW_BALMERCHI2``, ``DELTA_NARROW_BALMERNDOF``, and ``NARROW_BALMER_SNR``.
 * **CIV_1549_TOTAL**, the sum of the two components, or just the main one if there is no
   wing: ``CIV_1549_TOTAL_FLUX``, ``CIV_1549_TOTAL_VSHIFT``, ``CIV_1549_TOTAL_FWHM``, and their
   inverse variances. Use these instead of the separate components, which are not well
@@ -135,4 +164,66 @@ The lines are set in ``emline-constraints-qso.yaml``; use ``--constraintsfile`` 
 :ref:`different list<custom line list>`. The weaker UV lines have a narrower mask than the
 strong ones, so that there are enough pixels left to fit the continuum.
 
+.. _fastqso absorption:
+
+Absorption
+==========
+
+Many quasars have narrow absorption lines or broad absorption troughs, often on top of the
+emission lines. These pixels are masked, not modeled:
+
+#. Fit the spectrum, and find the absorption relative to the continuum.
+#. Find any absorption relative to the continuum plus the emission lines, and fit the
+   spectrum again. Repeat this up to twice if there are many new pixels.
+#. Fit the spectrum with the final mask, including the Monte Carlo realizations.
+
+Narrow lines are masked anywhere between 1205 and 2900 Angstroms in the rest frame,
+and broad troughs within 25,000 km/s blueward of NV, SiIV, CIV, AlIII, and MgII. The
+absorption must be deeper than 25% and have a significance of at least 5 sigma.
+
+The ABSORPTION extension has the masked wavelengths. Unlike the other tables, there is one
+row for each **interval** of wavelength, so an object can have any number of rows, including
+none.
+
+.. rst-class:: columns
+
+======== ======= ============= ============================================
+Name     Type    Units         Description
+======== ======= ============= ============================================
+TARGETID   int64               Unique target ID.
+ WAVEMIN float32      Angstrom First masked wavelength in the observed frame.
+ WAVEMAX float32      Angstrom Last masked wavelength in the observed frame.
+TYPEBITS   int16               How it was found (sum of): 1=narrow line, 2=broad trough, 4=only after fitting the emission lines.
+      EW float32      Angstrom Equivalent width in the rest frame, relative to the best-fitting continuum and emission lines; positive for absorption.
+ EW_IVAR float32 1 / Angstrom2 Inverse variance of EW, not including the uncertainty of the model.
+======== ======= ============= ============================================
+
+The table starts with the same columns which identify the object as in the other extensions
+(e.g., SURVEY, PROGRAM, and HEALPIX, in addition to TARGETID). The wavelengths are rounded to
+single precision, so allow for a small difference (e.g., 0.1 Angstroms) when comparing them
+with the wavelengths of the spectrum. To read the table, use::
+
+   from fastspecfit.io import read_fastspecfit, select_absorption
+
+   cat = read_fastspecfit('fastqso.fits', read_absorption=True)
+   absorption = select_absorption(cat.absorption, cat.meta[0]) # one object
+
+When using the results, note that:
+
+* **Goodness of fit.** Masked pixels are not included in any chi2, so use NPIX_ABSORBED as well
+  as CHI2 to find objects with unreliable results.
+* **Boxcar fluxes** of the emission lines (e.g., CIV_1549_BOXFLUX) use the best-fitting model in
+  the masked pixels.
+* **Dropped lines.** A line is dropped, i.e., has a flux of zero, if less than 25% of its
+  best-fitting profile is on unmasked pixels. This is common for Lyman-alpha in
+  broad-absorption-line quasars because of NV. Any flux in the unmasked pixels is then not in the
+  model, which increases CHI2 but not CHI2_LINE.
+* **Low significance.** The first estimate of the model is used to find the absorption, so some of
+  the intervals are not significant relative to the final model; use EW and EW_IVAR to
+  select the ones which are.
+* **Forest.** The emission lines are only fit redward of 1205 Angstroms in the rest frame. The
+  Lyman-alpha forest is not in this table.
+
+.. _`Kovačević et al. 2014`: https://scixplorer.org/abs/2014AdSpR..54.1347K/abstract
+.. _`PyNeb`: https://github.com/Morisset/PyNeb_devel
 .. _`issue #360`: https://github.com/desihub/fastspecfit/issues/360

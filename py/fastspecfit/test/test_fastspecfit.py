@@ -183,14 +183,25 @@ def test_fastqso(fastqso_output):
     """fastqso uses its own line list and fits every component with data."""
     import fitsio
     from desiutil.depend import getdep
+    from fastspecfit.io import read_fastspecfit
     header = fitsio.read_header(fastqso_output)
     assert header['FITMODE'] == 'fastqso'
     assert getdep(header, 'CONSTRAINTS_FILE').endswith('emline-constraints-qso.yaml')
     specphot, lines = [fitsio.read(fastqso_output, ext) for ext in ('SPECPHOT', 'FASTSPEC')]
     assert 'VDISP' not in specphot.dtype.names
-    assert {'HEII_1640_FLUX', 'CIV_1549_WING_FLUX', 'CIV_1549_TOTAL_FWHM'} <= set(lines.dtype.names)
+    assert {'NARROW_BALMER_SNR', 'HEII_1640_FLUX', 'CIV_1549_WING_FLUX', 'CIV_1549_TOTAL_FWHM'} <= set(lines.dtype.names)
     for col in ('PL_SLOPE', 'PL_FLUX', 'FE_FLUX', 'BALMERCONT_FLUX', 'HOTDUST_FLUX', 'WARMDUST_FLUX'):
         assert np.all(specphot[f'{col}_IVAR'] > 0.), col
+
+    # the artificial trough is masked, and is the only significant absorption (the
+    # ends are not exact because the spectrum is noisy)
+    absorption = read_fastspecfit(fastqso_output, read_absorption=True).absorption
+    strong = absorption[absorption['EW'] * np.sqrt(absorption['EW_IVAR']) > 20.]
+    assert len(strong) == 1
+    assert np.isclose(strong['WAVEMIN'][0], 5830., atol=30.)
+    assert np.isclose(strong['WAVEMAX'][0], 5940., atol=30.)
+    assert np.isclose(strong['EW'][0], 110. / 2.2, rtol=0.2) # rest frame
+    assert specphot['NPIX_ABSORBED'][0] > 120
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")

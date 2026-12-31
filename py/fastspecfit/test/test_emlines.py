@@ -316,10 +316,12 @@ class TestPopulateEmtable:
 
     HALPHA_AMP, NII_AMP, SIGMA = 20., 9., 120.
 
-    def _populate(self, maskline=None, masklimits=None, cont=1., conterr=0.05, sign=1.):
+    def _populate(self, maskline=None, masklimits=None, cont=1., conterr=0.05, sign=1.,
+                  absorption=False):
         """Populate the table for noiseless narrow H-alpha+[NII], masking pixels
         within `masklimits` (in units of the line-width) of `maskline`. The lines
-        are in absorption if `sign` is negative.
+        are in absorption if `sign` is negative. If `absorption`, then the pixels
+        are masked because of absorption, i.e., the flux there is from the model.
 
         """
         from fastspecfit.emlines import ParamType
@@ -362,12 +364,16 @@ class TestPopulateEmtable:
         # corrupt the flux in masked pixels, which should not affect chi2
         flux = model.copy()
         ivar = np.ones(npix)
+        absorbed = np.zeros(npix, bool)
         if maskline is not None:
             linewave = restwave[emfit.line_map[maskline]]
             nsig = (wave - linewave) / (linewave * self.SIGMA / C_LIGHT)
             masked = (nsig > masklimits[0]) & (nsig < masklimits[1])
             ivar[masked] = 0.
-            flux[masked] += 10.
+            if absorption:
+                absorbed = masked
+            else:
+                flux[masked] += 10.
 
         # Monte Carlo realizations with a 5% scatter in the amplitudes
         signs = np.array([-1., 1., -1., 1.])
@@ -380,7 +386,8 @@ class TestPopulateEmtable:
         fastfit = {}
         emfit.populate_emtable(
             fastfit, linemodel, model, wave, flux, ivar, np.full(npix, cont),
-            redshift, resolution_matrices, camerapix, results_monte=results_monte)
+            redshift, resolution_matrices, camerapix, results_monte=results_monte,
+            absorbed=absorbed)
 
         return fastfit
 
@@ -412,6 +419,19 @@ class TestPopulateEmtable:
         for col in ('AMP', 'MODELAMP', 'FLUX', 'FLUX_IVAR', 'SIGMA'):
             assert f'HALPHA_{col}' not in fastfit
         assert fastfit['NII_6584_FLUX'] > 0.
+
+    def test_absorbed_lines(self):
+        """A line whose core is absorbed is dropped, even if most of the pixels
+        within 3 sigma are good, but not if the other line of its doublet is good."""
+        fastfit = self._populate('halpha', (-1.6, 1.6), absorption=True)
+        assert fastfit['HALPHA_NPIX'] == 0 and 'HALPHA_FLUX' not in fastfit
+        assert fastfit['NII_6584_FLUX'] > 0.
+
+        reference = self._populate()
+        for line, limits in (('halpha', (-1.6, 0.)), ('nii_6548', (-1.6, 1.6))):
+            fastfit = self._populate(line, limits, absorption=True)
+            assert fastfit[f'{line.upper()}_NPIX'] > 0
+            assert np.isclose(fastfit[f'{line.upper()}_FLUX'], reference[f'{line.upper()}_FLUX'])
 
     def test_fully_tied_line_is_kept(self):
         """A fully tied line is kept (with FLUX_IVAR) even if it is entirely masked."""
@@ -692,6 +712,30 @@ def test_select_broad_model(wing_constraints, tmp_path, test, adopt):
     assert BROAD_MODEL in tests
     assert adopted == ({BROAD_MODEL} if adopt else set())
     assert np.isclose(values('halpha_broad')[2], 800. if adopt else 0., rtol=0.1)
+
+
+@pytest.mark.parametrize('narrow_amp', [10., 0., -1.])
+def test_required_broad_lines(wing_constraints, tmp_path, narrow_amp):
+    """The broad Balmer lines of quasars are always fit, and the narrow ones are
+    only kept if they are needed, and cannot be negative."""
+    import copy
+    from fastspecfit.emlines import BROAD_MODEL
+    raw = copy.deepcopy(wing_constraints)
+    profile = raw['profiles']['narrow_broad']
+    group, = [g for g in profile['kinematic_groups'] if g['name'] == 'broad_balmer']
+    group.update(required=True, test={'min_snr': 50.}) # the test fails
+    profile['optional_lines'] = {'narrow_balmer': {'lines': ['halpha'], 'nonnegative': True}}
+
+    lines = [('halpha', narrow_amp, 0., 80.), ('halpha_broad', 3., 0., 1500.),
+             ('nii_6584', 5., 0., 80.), ('nii_6548', 5. * 0.32975, 0., 80.)]
+    values, adopted, tests = _select_linemodel(raw, tmp_path, np.arange(6300., 6900., 0.8), lines, broadlinefit=True)
+    name = 'narrow_broad.narrow_balmer'
+    assert adopted == ({BROAD_MODEL, name} if narrow_amp > 0. else {BROAD_MODEL})
+    assert name in tests
+    assert np.isclose(values('halpha_broad')[2], 1500., rtol=0.1)
+    assert np.isclose(values('halpha')[0], max(narrow_amp, 0.), rtol=0.1)
+    # H-alpha is the anchor of these lines, but they do not depend on it
+    assert np.allclose(values('nii_6584')[[0, 2]], (5., 80.), rtol=0.1)
 
 
 def test_combine_components():

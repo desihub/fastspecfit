@@ -19,6 +19,11 @@ from fastspecfit.util import (
 from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
 from fastspecfit.cosmo import build_cosmology
 
+# Maximum number of times to look for absorption on top of the emission lines, and
+# how many new pixels are needed to look again.
+MAXITER_ABSORPTION, MINPIX_ABSORPTION = 3, 50
+
+
 def make_init_sc_args(args, mode='fastspec'):
     """Build the sc_data.initialize() kwargs from a parsed args Namespace.
 
@@ -115,6 +120,70 @@ def parse(options=None, rank=0):
     return args
 
 
+def _mask_line_absorption(data):
+    """Find absorption on top of the emission lines of a quasar, using the models
+    from the previous fit, and add it to ``data['absorbed']``.
+
+    Returns
+    -------
+    int
+        Number of additional pixels.
+
+    """
+    from fastspecfit.continuum import ABSORPTION_BITS, combine_absorption, find_absorption
+
+    wave, ivar, absorbed = np.hstack(data['wave']), np.hstack(data['ivar']), data['absorbed']
+    good = ivar > 0.
+    new = find_absorption(wave / (1. + data['redshift']), np.hstack(data['flux']),
+                          data['continuummodel'] + data['emlinemodel'],
+                          np.sqrt(ivar) * ((absorbed == 0) & ~data['forest']), data['camerapix'])
+    new[new > 0] |= ABSORPTION_BITS['LINES']
+    data['absorbed'] = combine_absorption(wave, absorbed | new, good, data['camerapix'])
+
+    return np.count_nonzero((data['absorbed'] > 0) & (absorbed == 0) & good)
+
+
+def _measure_absorption(data, emmodel):
+    """Wavelengths and equivalent widths of the absorption in one spectrum.
+
+    Parameters
+    ----------
+    data : dict
+        Data, including the final mask, ``absorbed``.
+    emmodel : :class:`astropy.table.Table`
+        Best-fitting model of the coadded spectrum.
+
+    Returns
+    -------
+    :class:`numpy.ndarray` [ninterval]
+        Structured array; see :data:`fastspecfit.io.ABSORPTION_COLUMNS`.
+
+    """
+    from fastspecfit.continuum import get_absorption_intervals
+    from fastspecfit.io import ABSORPTION_COLUMNS
+
+    fullwave = np.hstack(data['wave'])
+    intervals = get_absorption_intervals(fullwave, data['absorbed'],
+                                         np.hstack(data['ivar']) > 0., data['camerapix'])
+    out = np.zeros(len(intervals), dtype=[(name, dtype) for name, (dtype, _) in ABSORPTION_COLUMNS.items()])
+
+    wave, flux, ivar = data['coadd_wave'], data['coadd_flux'], data['coadd_ivar']
+    # Use the line model which was fit, not the one in emmodel, which does not have
+    # any lines which were dropped because they are mostly absorbed.
+    srt = np.argsort(fullwave) # the cameras overlap
+    model = emmodel['CONTINUUM'].value[0] + emmodel['SMOOTHCONTINUUM'].value[0] + \
+        np.interp(wave, fullwave[srt], data['emlinemodel'][srt])
+    dwave = np.gradient(wave) / (1. + data['redshift']) # rest frame
+    for row, (lo, hi, bits) in zip(out, intervals):
+        row['WAVEMIN'], row['WAVEMAX'], row['TYPEBITS'] = lo, hi, bits
+        # the wavelengths of the coadd can be slightly different
+        I = (wave > lo - 0.1) & (wave < hi + 0.1) & (ivar > 0.) & (model > 0.)
+        if np.any(I):
+            row['EW'] = np.sum(dwave[I] * (1. - flux[I] / model[I]))
+            row['EW_IVAR'] = 1. / np.sum((dwave[I] / model[I])**2 / ivar[I])
+    return out
+
+
 def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=True,
                  mode='fastspec', constrain_age=False,
                  no_smooth_continuum=False, debug_plots=False, uncertainty_floor=0.01,
@@ -185,6 +254,8 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
     emmodel : :class:`astropy.table.Table` or None
         Coadded model spectra table, or ``None`` if ``mode`` does not fit
         spectra.
+    absorption : :class:`numpy.ndarray` or None
+        Absorption which was masked, or ``None`` if ``mode`` does not fit quasars.
 
     """
     from fastspecfit.io import one_spectrum, one_stacked_spectrum
@@ -228,36 +299,53 @@ def fastspec_one(iobj, data, meta, fastfit_dtype, specphot_dtype, broadlinefit=T
                 meta[f'FIBERFLUX_{band.upper()}'] = fiberflux[iband]
                 meta[f'FIBERTOTFLUX_{band.upper()}'] = fibertotflux[iband]
 
-    # output structures
-    fastfit = BoxedScalar(fastfit_dtype)
-    specphot = BoxedScalar(specphot_dtype)
+    def fit(nmonte=nmonte, debug_plots=debug_plots, nonnegative=False):
+        # output structures
+        fastfit = BoxedScalar(fastfit_dtype)
+        specphot = BoxedScalar(specphot_dtype)
 
-    (continuummodel, smooth_continuum, continuummodel_monte,
-     smooth_continuum_monte, specflux_monte) = \
-        continuum_specfit(data, fastfit, specphot, templates, igm, phot, constrain_age=constrain_age,
-                          no_smooth_continuum=no_smooth_continuum, fastphot=not mode.fit_spectra,
-                          components=mode.components,
-                          fitstack=mode.stacked, debug_plots=debug_plots, nmonte=nmonte,
-                          seed=seed, vdisp_nbin=vdisp_nbin, tauv_bounds=tauv_bounds,
-                          smooth_knot_spacing=smooth_knot_spacing,
-                          fluxcal_uncertainty=fluxcal_uncertainty,
-                          dust_slope_bounds=dust_slope_bounds)
+        (continuummodel, smooth_continuum, continuummodel_monte,
+         smooth_continuum_monte, specflux_monte) = \
+            continuum_specfit(data, fastfit, specphot, templates, igm, phot, constrain_age=constrain_age,
+                              no_smooth_continuum=no_smooth_continuum, fastphot=not mode.fit_spectra,
+                              components=mode.components,
+                              fitstack=mode.stacked, debug_plots=debug_plots, nmonte=nmonte,
+                              seed=seed, vdisp_nbin=vdisp_nbin, tauv_bounds=tauv_bounds,
+                              smooth_knot_spacing=smooth_knot_spacing,
+                              fluxcal_uncertainty=fluxcal_uncertainty,
+                              dust_slope_bounds=dust_slope_bounds)
 
-    # Optionally fit the emission-line spectrum.
-    if mode.fit_spectra:
+        # Optionally fit the emission-line spectrum.
+        if not mode.fit_spectra:
+            return specphot, fastfit, None
+
+        data['continuummodel'] = continuummodel + smooth_continuum
         emmodel = emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                                  phot, emline_table, sc_data.constraints,
-                                 broadlinefit=broadlinefit,
+                                 broadlinefit=broadlinefit, nonnegative=nonnegative,
                                  debug_plots=debug_plots, specflux_monte=specflux_monte,
                                  continuummodel_monte=continuummodel_monte,
                                  smooth_continuum_monte=smooth_continuum_monte)
-    else:
-        emmodel = None
+        return specphot, fastfit, emmodel
+
+    # The absorption on top of the emission lines of quasars can only be found
+    # after fitting the lines. The uncertainties are not needed for this, so only
+    # generate the Monte Carlo realizations once the mask is final.
+    if 'quasar' in mode.components:
+        for _ in range(MAXITER_ABSORPTION):
+            fit(nmonte=0, debug_plots=False, nonnegative=True)
+            npix = _mask_line_absorption(data)
+            log.info(f'Found {npix:,d} additional pixels with absorption after fitting the emission lines.')
+            if npix < MINPIX_ABSORPTION:
+                break
+
+    specphot, fastfit, emmodel = fit()
+    absorption = _measure_absorption(data, emmodel) if 'quasar' in mode.components else None
 
     log.info(fsftime('fastspec_one', time.time()-t0,
                      context=f'{phot.uniqueid_col.lower()}={data["uniqueid"]}'))
 
-    return meta, specphot.value, fastfit.value, emmodel
+    return meta, specphot.value, fastfit.value, emmodel, absorption
 
 
 def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None):
@@ -289,8 +377,8 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
     """
     from astropy.table import vstack
     from fastspecfit.continuum import n_smooth_knots
-    from fastspecfit.io import (DESISpectra, get_output_dtype, create_output_meta,
-                                create_output_table, write_fastspecfit)
+    from fastspecfit.io import (DESISpectra, get_output_dtype, create_output_absorption,
+                                create_output_meta, create_output_table, write_fastspecfit)
 
     mode = get_mode(mode)
 
@@ -517,6 +605,10 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
         meta = create_output_meta(vstack(out[0]), phot=sc_data.photometry, mode=mode)
         specphot = create_output_table(out[1], meta, specphot_units, specphot_nbits, mode=mode)
 
+        absorption = None
+        if 'quasar' in mode.components:
+            absorption = create_output_absorption(out[4], meta)
+
         fastfit, modelspectra = None, None
         if mode.fit_spectra:
             fastfit = create_output_table(out[2], meta, fastfit_units, fastfit_nbits, mode=mode)
@@ -533,7 +625,7 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
                          context=f'nobj={ntargets},{_per_obj:.2f}s/obj/core'))
 
         write_fastspecfit(
-            meta, specphot, fastfit, modelspectra=modelspectra,
+            meta, specphot, fastfit, modelspectra=modelspectra, absorption=absorption,
             outfile=args.outfile, specprod=Spec.specprod, coadd_type=Spec.coadd_type,
             fphotofile=sc_data.photometry.fphotofile,
             template_file=sc_data.templates.file,

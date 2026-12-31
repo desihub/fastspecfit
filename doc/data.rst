@@ -36,8 +36,11 @@ The attributes of the returned object are:
 - ``cat.mode`` — fitting mode; e.g., ``cat.mode.name`` is ``fastspec``.
 - ``cat.models`` — model spectra (the optional ``MODELS`` extension), or ``None``
   if they were not requested; see :ref:`below<model spectra>`.
+- ``cat.absorption`` — masked absorption in the spectra of quasars (the ``ABSORPTION``
+  extension of ``fastqso`` catalogs), or ``None``. Only read with
+  ``read_absorption=True``; see :ref:`fastqso absorption`.
 
-The tables are row-matched. Use the ``metadata_columns``, ``specphot_columns``,
+The tables (except ``cat.absorption``) are row-matched. Use the ``metadata_columns``, ``specphot_columns``,
 and ``fastspec_columns`` arguments to only read some of the columns, and
 ``rows``, ``survey``, or ``program`` to only read some of the objects.
 
@@ -73,7 +76,8 @@ File                       Contents
                            ``CONT``, doublet ratios, and the smooth continuum).
 ========================== =====================================================================
 
-The ``fastphot`` catalogs only have the first file. The columns are the same as
+The ``fastphot`` catalogs only have the first file, which in ``fastqso`` catalogs also
+has the ``ABSORPTION`` table. The columns are the same as
 in the :ref:`fastspec<fastspec datamodel>` and :ref:`fastphot<fastphot
 datamodel>` data models.
 

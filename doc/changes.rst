@@ -10,6 +10,10 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.2.0 (not released yet)
 ------------------------
 
+* Improve ``fastqso``: mask absorption when fitting the emission lines, and write it to
+  a new ``ABSORPTION`` extension; add the high-order Balmer lines to the continuum;
+  always fit the broad Balmer lines; and fit fewer weak lines [`PR #363`_].
+
 * Add an experimental mode for quasars, ``fastqso``; see :ref:`fastqso datamodel`.
   Use version 4.1.0 of the templates by default, which has new iron templates but
   does not change the other results. Also, move the columns for the stars,
@@ -31,6 +35,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #356`: https://github.com/desihub/fastspecfit/pull/356
 .. _`PR #359`: https://github.com/desihub/fastspecfit/pull/359
 .. _`PR #361`: https://github.com/desihub/fastspecfit/pull/361
+.. _`PR #363`: https://github.com/desihub/fastspecfit/pull/363
 
 4.1.0 (2026-12-29)
 ------------------

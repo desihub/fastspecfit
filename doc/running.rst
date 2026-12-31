@@ -290,6 +290,10 @@ they are broader than both ``min_sigma`` (in km/s) and the narrow lines. The val
 above are used if there is no ``test``. To not fit these lines at all, use
 ``--no-broadlinefit``.
 
+To always fit them, add ``required: true`` to this group. You can then drop the narrow Balmer
+lines if they are not needed, by adding ``optional_lines`` to the ``narrow_broad`` profile. The
+line list of ``fastqso``, ``emline-constraints-qso.yaml``, uses both of these settings.
+
 **Additional components.** Each line is one Gaussian, but you can add any number of
 components. The default file has one, for the wings of [OIII] 4959,5007 in galaxies
 with outflows. For example, to also fit the wings of [SII] 6716,31, add them to the

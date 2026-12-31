@@ -205,6 +205,8 @@ def format_niceline(line):
             return r'HeI $\lambda4471$'
         case 'heii_4686':
             return r'HeII $\lambda4686$'
+        case 'heii_4686_broad':
+            return r'HeII $\lambda4686_{b}$'
         case 'hbeta':
             return r'H$\beta$'
         case 'hbeta_broad':
@@ -443,14 +445,14 @@ COMPONENT_LEGENDS = {
     'quasar': _quasar_legend,
 }
 
-# Label, color, and spectra to add together, for each part of a continuum component
-# which is plotted separately. There are none for the stellar continuum.
+# Label, color, line style, and spectra to add together, for each part of a continuum
+# component which is plotted separately. There are none for the stellar continuum.
 COMPONENT_PARTS = {
-    'quasar': (('Power law', '#7b2cbf', ('PL', )),
-               ('Iron', '#d62828', ('FE', )),
-               ('Balmer continuum', '#0077b6', ('BALMER', )),
-               ('Hot dust', '#e85d04', ('HOT', )),
-               ('Warm dust', '#9c6644', ('WARM', ))),
+    'quasar': (('Power law', '#7b2cbf', '--', ('PL', )),
+               ('Iron', '#d6006c', '-', ('FE', )), # not smooth, so gaps are confusing
+               ('Balmer continuum', '#0077b6', ':', ('BALMER', )),
+               ('Hot dust', '#e85d04', '-.', ('HOT', )),
+               ('Warm dust', '#7f5539', (0, (7, 1.5, 1, 1.5, 1, 1.5)), ('WARM', ))),
 }
 
 
@@ -474,7 +476,7 @@ def _build_continuum(CTools, specphot, mode, lines=False):
     contmodel : :class:`numpy.ndarray` [npix]
         Full-wavelength, observed-frame continuum model.
     parts : :class:`list` of :class:`tuple`
-        Label, color, and full-wavelength spectrum of each part of the model
+        Label, color, line style, and full-wavelength spectrum of each part of the model
         which should be plotted separately.
 
     """
@@ -489,10 +491,10 @@ def _build_continuum(CTools, specphot, mode, lines=False):
         contmodel += CONTINUUM_MODELS[name](specphot, redshift, tools, CTools.fluxnorm, lines=lines)[1]
         if name in COMPONENT_PARTS:
             _, spectra = _quasar_spectra(specphot, redshift, tools, CTools.fluxnorm)
-            for label, color, keys in COMPONENT_PARTS[name]:
+            for label, color, ls, keys in COMPONENT_PARTS[name]:
                 flux = sum(spectra[key] for key in keys)
                 if np.any(flux > 0.):
-                    parts.append((label, color, flux))
+                    parts.append((label, color, ls, flux))
 
     return contmodel, parts
 
@@ -756,8 +758,8 @@ def _build_sed_model(CTools, specphot, metadata, phot, mode,
     phot_tbl : :class:`astropy.table.Table`
         Observed photometry with AB magnitudes and errors.
     parts : :class:`list` of :class:`tuple`
-        Label, color, wavelength, and flux of each part of the model which should
-        be plotted separately.
+        Label, color, line style, wavelength, and flux of each part of the model
+        which should be plotted separately.
 
     """
     from fastspecfit.photometry import Photometry
@@ -782,7 +784,7 @@ def _build_sed_model(CTools, specphot, metadata, phot, mode,
                         (sedwave/1e4 < phot_wavelims[1]))[0]
         return sedwave[indx], flux[indx]
 
-    parts = [(label, color, *trim(flux)) for label, color, flux in parts]
+    parts = [(label, color, ls, *trim(flux)) for label, color, ls, flux in parts]
     return *trim(sedmodel), sedphot, phot_tbl, parts
 
 
@@ -927,8 +929,8 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, mode,
     :class:`dict`
         Keys: ``fullwave``, ``apercorr``, ``desicontinuum``,
         ``fullcontinuum``, ``desiresiduals``, ``fullsmoothcontinuum``,
-        ``desismoothcontinuum``, ``desiemlines``, ``parts`` (label, color, and
-        spectrum of each part of the continuum which is plotted separately).
+        ``desismoothcontinuum``, ``desiemlines``, ``parts`` (label, color, line
+        style, and spectrum of each part of the continuum which is plotted separately).
 
     """
     from fastspecfit.continuum import eval_smooth_continuum
@@ -938,8 +940,8 @@ def _build_spectral_models(CTools, EMFit, data, fastspec, specphot, mode,
     fullwave = np.hstack(data['wave'])
 
     contmodel, parts = _build_continuum(CTools, specphot, mode)
-    parts = [(label, color, CTools.continuum_to_spectroscopy(flux, interp=True) / apercorr)
-             for label, color, flux in parts]
+    parts = [(label, color, ls, CTools.continuum_to_spectroscopy(flux, interp=True) / apercorr)
+             for label, color, ls, flux in parts]
     _desicontinuum = CTools.continuum_to_spectroscopy(contmodel, interp=True)
     desicontinuum = [_desicontinuum[campix[0]:campix[1]] / apercorr
                      for campix in data['camerapix']]
@@ -1218,7 +1220,8 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
                mode='fastspec', inputz=False, no_smooth_continuum=False,
                smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                smooth_legacy=None, outdir=None, outprefix=None,
-               cutout_width=30., cutout_layer=None, cutout_pixscale=None):
+               cutout_width=30., cutout_layer=None, cutout_pixscale=None,
+               absorption=None):
     """Generate a QA figure for a single object.
 
     Prepares the spectrum data and then calls :func:`qa_fastspec` to produce
@@ -1287,6 +1290,8 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
     cutout_pixscale : :class:`float` or None, optional
         Cutout pixel scale in arcsec per pixel; ``None`` uses the pixel scale
         from the photometric information file.
+    absorption : :class:`astropy.table.Table` or None, optional
+        Absorption of this object which was masked when fitting it.
 
     """
     from fastspecfit.io import one_spectrum, one_stacked_spectrum
@@ -1326,7 +1331,7 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
                 emline_snrmin=emline_snrmin, nsmoothspec=nsmoothspec,
                 mode=mode, outprefix=outprefix, outdir=outdir, inputz=inputz,
                 cutout_width=cutout_width, cutout_layer=cutout_layer,
-                cutout_pixscale=cutout_pixscale)
+                cutout_pixscale=cutout_pixscale, absorption=absorption)
 
 
 def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
@@ -1335,7 +1340,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 outprefix=None, no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                 smooth_legacy=None, emline_snrmin=0.0,
                 nsmoothspec=1, outdir=None, inputz=None, cutout_width=30.,
-                cutout_layer=None, cutout_pixscale=None):
+                cutout_layer=None, cutout_pixscale=None, absorption=None):
     """Generate and write a QA figure for one fitted object.
 
     Produces a multi-panel PNG showing the observed spectrum, best-fit
@@ -1393,6 +1398,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     cutout_pixscale : :class:`float` or None, optional
         Cutout pixel scale in arcsec per pixel; ``None`` uses the pixel scale
         from the photometric information file.
+    absorption : :class:`astropy.table.Table` or None, optional
+        Absorption of this object which was masked when fitting it, which is
+        shaded in the figure.
 
     """
     from scipy.ndimage import median_filter
@@ -1434,6 +1442,10 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             return f'{x:.1f}'
         else:
             return f'{x:.0f}'
+
+    def shade_absorption(ax):
+        for lo, hi in [] if absorption is None else absorption.iterrows('WAVEMIN', 'WAVEMAX'):
+            ax.axvspan(lo/1e4, hi/1e4, color='gray', alpha=0.25, lw=0, zorder=0)
 
     phot = sc_data.photometry
     igm = sc_data.igm
@@ -1547,11 +1559,11 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
         specax.plot(fullwave/1e4, specmodels['fullsmoothcontinuum'], color='gray', alpha=0.4)
         specax.plot(fullwave/1e4, specmodels['fullcontinuum'], color='k', alpha=0.6)
         for icam, (ss, ee) in enumerate(data['camerapix']):
-            for label, color, flux in specmodels['parts']:
+            for label, color, ls, flux in specmodels['parts']:
                 # skip the ones which are negligible, e.g., dust at most redshifts
                 if np.max(flux) < 0.01 * np.max(specmodels['fullcontinuum']):
                     continue
-                specax.plot(fullwave[ss:ee]/1e4, flux[ss:ee], color=color, lw=2, ls='--', alpha=0.8, zorder=3)
+                specax.plot(fullwave[ss:ee]/1e4, flux[ss:ee], color=color, lw=2, ls=ls, alpha=0.8, zorder=3)
 
         spec_ymin, spec_ymax = 1e6, -1e6
         desimodelspec = []
@@ -1596,6 +1608,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 specax.plot(wave/1e4, flux, color=col1[icam], lw=1, alpha=0.7, drawstyle='steps-mid')
                 specax.plot(wave/1e4, modelflux, color=col2[icam], lw=2, alpha=0.9)
 
+        shade_absorption(specax)
         fullmodelspec = np.hstack(desimodelspec)
 
         if fitstack:
@@ -1634,9 +1647,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 return -2.5*np.log10(flam * 10**(0.4 * 48.6) * wave**2 / (C_LIGHT * 1e13) / FLUXNORM)
 
             sedmodel_abmag = flam2abmag(sedwave, sedmodel)
-            for label, color, partwave, partflux in sedparts:
+            for label, color, ls, partwave, partflux in sedparts:
                 sedax.plot(partwave / 1e4, flam2abmag(partwave, partflux), color=color,
-                           lw=2, ls='--', alpha=0.8, zorder=1, label=label)
+                           lw=2, ls=ls, alpha=0.8, zorder=1, label=label)
             sedax.plot(sedwave / 1e4, sedmodel_abmag, color='grey', # ='~tan'
                        alpha=0.9, zorder=1)
 
@@ -1792,8 +1805,8 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                     transform=sedax.transAxes, fontsize=legfntsz1, bbox=bbox)
 
         if sedparts:
-            handles = [Line2D([0], [0], color=color, lw=2, ls='--', label=label)
-                       for label, color, _, _ in sedparts]
+            handles = [Line2D([0], [0], color=color, lw=2, ls=ls, label=label)
+                       for label, color, ls, _, _ in sedparts]
             sedax.legend(handles=handles, loc='upper center', ncol=2, fontsize=legfntsz1, framealpha=0.5)
 
         if not fastphot:
@@ -1987,6 +2000,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         xx.set_xlim(wmin/1e4, wmax/1e4)
 
                     if icam == 0: # only label once
+                        shade_absorption(xx)
                         xx.text(0.03, 0.94, title, ha='left', va='top',
                                 transform=xx.transAxes, fontsize=11)
                         # mark the position of each line
@@ -2323,7 +2337,7 @@ def fastqa(args=None, comm=None):
     """
     from astropy.table import Table
     from fastspecfit.io import (DESISpectra, get_qa_filename,
-                                read_fastspecfit, select)
+                                read_fastspecfit, select, select_absorption)
 
     if isinstance(args, (list, tuple, type(None))):
         args = parse(args)
@@ -2346,7 +2360,7 @@ def fastqa(args=None, comm=None):
 
     # NB: read_fastspecfit does not use any of the single-copy structures
     # allocated below.
-    catalog = read_fastspecfit(args.fastfitfile[0])
+    catalog = read_fastspecfit(args.fastfitfile[0], read_absorption=True)
     metadata, specphot, fastfit = catalog.meta, catalog.specphot, catalog.fastfit
     coadd_type, mode = catalog.coadd_type, catalog.mode
     fastphot = fastfit is None
@@ -2568,6 +2582,8 @@ def fastqa(args=None, comm=None):
                 'cutout_layer':        args.cutout_layer,
                 'cutout_pixscale':     args.cutout_pixscale,
             }
+            if catalog.absorption is not None:
+                qaargs1['absorption'] = select_absorption(catalog.absorption, metadata[indx[igal]])
             if not fastphot:
                 qaargs1.update({'fastfit': fastfit[indx[igal]]})
                 if 'INIT_SIGMA_UV' in fastfit.columns:

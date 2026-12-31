@@ -102,7 +102,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | `fastspecfit.py` | CLI parsing, top-level `fastspec`/`fastphot` drivers, per-object dispatch |
 | `modes.py` | `FitMode` registry of the fitting modes (`fastspec`, `fastphot`, `fastqso`, `stackfit`): driver, default line list, output HDU and file prefix, the companion file of each column in merged catalogs, and continuum components (which define the `SPECPHOT` columns) |
 | `options.py` | Command-line options shared by all the drivers and `mpi-fastspecfit`, which forwards them automatically; add new fitting options here. `infer_model_options` gets the model options from a catalog header for `fastqa` and `build_models` |
-| `continuum.py` | `ContinuumTools` class — stellar SED fitting against SPS templates with dust attenuation and velocity dispersion; `QuasarSolver`, `find_absorption`, and `continuum_fastqso` for quasars |
+| `continuum.py` | `ContinuumTools` class — stellar SED fitting against SPS templates with dust attenuation and velocity dispersion; `QuasarSolver`, `find_absorption`, and `continuum_fastqso` for quasars. `fastspec_one` in `fastspecfit.py` fits quasars more than once, to also find the absorption on top of the emission lines; the mask is `data['absorbed']` (bits in `ABSORPTION_BITS`) |
 | `components.py` | Continuum components, i.e., linear combinations of templates which depend on a few nonlinear parameters (`StellarContinuum`, `QuasarContinuum`) |
 | `varpro.py` | `VarProSolver` class — general variable-projection solver for the nonlinear parameters (up to about three) and non-negative coefficients of all the continuum fits, shared by all Monte Carlo realizations of an object; used by `ContinuumSolver` in `continuum.py` and `VdispSolver` |
 | `vdisp.py` | `VdispSolver` class — solver for the stellar velocity dispersion and tau(V) |
@@ -139,7 +139,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 
 - `emlines.ecsv` — table of all known emission lines (wavelengths, references, labels); shared by all the line lists
 - `emline-constraints.yaml` — default line list, including an optional [OIII] wing: a line is fit only if it is placed in this file. Also sets the role (narrow, broad, or broad_balmer) and priors of each line, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters. Optional sections and settings (`components`, `combined`, and `initial` and `test` of a kinematic group) add components to a line and test whether they are needed (`select_linemodel` in `emlines.py`). Existing files must keep working with the same results
-- `emline-constraints-qso.yaml` — default line list of `fastqso`; a copy of the default one with O I 1304, He II 1640, an optional C IV wing, and narrower masks for the weaker UV lines, so make any other changes in both files
+- `emline-constraints-qso.yaml` — default line list of `fastqso`; a copy of the default one with O I 1304, He II 1640, an optional C IV wing, an optional broad He II 4686, and narrower masks for the weaker UV lines, without the weakest optical lines, and with broad Balmer lines which are always fit (`required`) and narrow ones which are dropped if not needed (`optional_lines`), so make any other changes in both files
 - `emline-constraints-hii.yaml` — line list for HII-region fitting; select with `--constraintsfile`
 - `emline-constraints-v3.yaml` — line list of the catalogs from before version 4.0.0, for `fastqa` and `build_models`; do not use it for new fits
 - `legacysurvey-dr9.yaml` (default) / `legacysurvey-dr10.yaml` / `legacysurvey-dr11.yaml` — photometric filter/band configuration
@@ -160,6 +160,7 @@ Numba `@jit` decorators are used heavily in `emline_fit/`, `continuum.py`, `vdis
 - `METADATA` — targeting metadata, redshifts, photometry from input catalogs
 - `SPECPHOT` — stellar continuum and photometric measurements (e.g., stellar mass, velocity dispersion, synthesized photometry)
 - `FASTSPEC` — emission-line and other spectroscopic measurements
+- `ABSORPTION` — masked absorption, only for modes which fit quasars (`fastqso`). It has one row for each interval of wavelength, so it is not row-matched to the other tables; use `read_fastspecfit(..., read_absorption=True)` and `io.select_absorption`
 - `MODELS` — best-fit model spectra arrays; only written with `--write-models` (use `models.build_models` instead)
 
 `fastphot` output lacks `FASTSPEC` and `MODELS` (photometry-only mode).

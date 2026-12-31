@@ -484,15 +484,15 @@ def _read_to_merge_one(args):
 
 
 def read_to_merge_one(filename, mode='fastspec'):
-    """Read metadata, specphot, and fastfit tables from one output file."""
-    from fastspecfit.io import read_fastspec_table
+    """Read metadata, specphot, fastfit, and absorption tables from one output file."""
+    from fastspecfit.io import read_absorption_table, read_fastspec_table
 
     info = fitsio.FITS(filename)
     meta = Table(info['METADATA'].read())
     specphot = Table(info['SPECPHOT'].read())
     # NB: read_fastspec_table only supports the FASTSPEC HDU
     fastfit = None if get_mode(mode).hdu is None else read_fastspec_table(info)
-    return meta, specphot, fastfit
+    return meta, specphot, fastfit, read_absorption_table(info)
 
 
 def _read_header_options(filename):
@@ -566,7 +566,7 @@ def _read_to_merge_batch(filenames, mode):
 
     tables = zip(*[read_to_merge_one(filename, mode) for filename in filenames])
     return [None if tables1[0] is None else concatenate_tables(tables1, name)
-            for name, tables1 in zip(('METADATA', 'SPECPHOT', mode.hdu), tables)]
+            for name, tables1 in zip(('METADATA', 'SPECPHOT', mode.hdu, 'ABSORPTION'), tables)]
 
 
 def _map_in_order(func, args, mp):
@@ -631,7 +631,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
     mode = get_mode(mode)
 
     t0 = time.time()
-    meta, specphot, fastfit = [], [], None
+    fastfit, absorption = None, None
 
     nfiles = len(outfiles)
     nlog = max(nfiles // 10, 100) # report every 10% (but no more often than every 100 files)
@@ -664,6 +664,8 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
     specphot = vstack(out[1])
     if mode.hdu is not None:
         fastfit = vstack(out[2])
+    if out[3][0] is not None:
+        absorption = vstack(out[3], metadata_conflicts='silent')
     del out
 
     log.info(f'Stacked {len(meta):,d} objects in {(time.time()-t1)/60.:.1f} min.')
@@ -675,7 +677,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
 
     write_fastspecfit(meta, specphot, fastfit, outfile=mergefile, specprod=specprod,
                       coadd_type=coadd_type, mode=mode, nside=nside,
-                      **_read_header_options(outfiles[0]))
+                      absorption=absorption, **_read_header_options(outfiles[0]))
 
 
 def merge_groups(surveys, programs, merge_format='hdf5'):

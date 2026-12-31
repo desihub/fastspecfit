@@ -142,10 +142,26 @@ def fastspec_output(filenames, templates):
 @pytest.fixture(scope='session')
 def fastqso_output(filenames, templates, outdir):
     """fastqso at a redshift (not the real one of this galaxy) where it fits all
-    the components of the continuum."""
-    from fastspecfit.fastspecfit import fastqso, parse
+    the components of the continuum, with an artificial absorption trough at 5830-5940
+    Angstroms (2650-2700 Angstroms in the rest frame)."""
+    import fitsio
+    from fastspecfit.fastspecfit import fastqso
     outfile = os.path.join(outdir, 'fastqso.fits')
-    cmd = (f'fastqso {filenames["redrockfile"]} -o {outfile} --input-redshifts 1.2 '
+
+    # the spectra are read from the directory of the Redrock file
+    qsodir = outdir / 'fastqso-input'
+    qsodir.mkdir()
+    redrockfile = pathlib.Path(filenames['redrockfile'])
+    specfile = redrockfile.with_name(redrockfile.name.replace('redrock', 'coadd'))
+    for infile in (redrockfile, specfile):
+        shutil.copyfile(infile, qsodir / infile.name)
+    with fitsio.FITS(str(qsodir / specfile.name), 'rw') as F:
+        wave, flux = F['R_WAVELENGTH'].read(), F['R_FLUX'].read()
+        # not zero, which means that there is no data
+        flux[:, (wave > 5830.) & (wave < 5940.)] *= 0.02
+        F['R_FLUX'].write(flux)
+
+    cmd = (f'fastqso {qsodir / redrockfile.name} -o {outfile} --input-redshifts 1.2 '
            f'--targetids 39633345008634465 --redux_dir {filenames["redux_dir"]} '
            f'--mapdir {filenames["mapdir"]} --fphotodir {filenames["fphotodir"]} '
            f'--specprod {filenames["specprod"]} --templates {templates} --write-models --nmonte 5')

@@ -26,6 +26,9 @@ from fastspecfit.varpro import Parameter, VarProSolver, exponential_nodes, solve
 # wavelengths [Angstrom] where the tilt of the flux calibration is +/-1 sigma
 FLUXCAL_WAVE = (3600., 9800.)
 
+# typical (fractional) difference between the flux calibrations of adjacent cameras
+CAMERA_OFFSET = 0.05
+
 
 def n_smooth_knots(minwave, maxwave, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
     """Number of (unpruned) knots of the smooth-continuum spline of one camera.
@@ -46,6 +49,58 @@ def n_smooth_knots(minwave, maxwave, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
 
     """
     return max(int(np.round((maxwave - minwave) / smooth_knot_spacing)), 1) + 1
+
+
+def camera_offset(wave, flux, ivar, sigma, camerapix, icam, nminpix=15, clip_sigma=4.):
+    """Measure the difference in flux between two adjacent cameras where they overlap.
+
+    Emission lines and absorption are the same in both cameras, so they do not
+    affect this difference, i.e., it is only due to the flux calibration.
+
+    Parameters
+    ----------
+    wave, flux, ivar : :class:`numpy.ndarray` [npix]
+        Wavelengths, fluxes, and inverse variances of all the cameras. Do not mask
+        any emission lines.
+    sigma : :class:`numpy.ndarray` [npix]
+        Typical size of a real difference, in the units of ``flux``. The measured one
+        is reduced by an amount which depends on how much noisier it is than this.
+    camerapix : array-like [ncamera, 2]
+        First and last (exclusive) pixel of each camera.
+    icam : int
+        First of the two cameras.
+    nminpix : int, optional
+        Minimum number of good pixels which the cameras must have in common.
+    clip_sigma : float, optional
+        Threshold for rejecting outliers.
+
+    Returns
+    -------
+    pix1, pix2 : :class:`numpy.ndarray` of int
+        Pixels with the same wavelengths in the first and second camera.
+    weights : :class:`numpy.ndarray` or None
+        The difference in flux is ``weights.dot(flux[pix1] - flux[pix2])``. It is
+        ``None`` if there are not enough pixels.
+
+    """
+    (s1, e1), (s2, e2) = camerapix[icam], camerapix[icam+1]
+    pix1 = s1 + np.flatnonzero(wave[s1:e1] > wave[s2] - 0.1)
+    pix2 = s2 + np.searchsorted(wave[s2:e2], wave[pix1] - 0.1)
+    I = pix2 < e2
+    pix1, pix2 = pix1[I], pix2[I]
+    I = (np.abs(wave[pix1] - wave[pix2]) < 0.1) & (ivar[pix1] > 0.) & (ivar[pix2] > 0.)
+    pix1, pix2 = pix1[I], pix2[I]
+    if len(pix1) < nminpix:
+        return pix1, pix2, None
+
+    diff = flux[pix1] - flux[pix2]
+    diffivar = 1. / (1. / ivar[pix1] + 1. / ivar[pix2])
+    chi = (diff - np.median(diff)) * np.sqrt(diffivar)
+    scatter = max(np.ptp(quantile(chi, (0.25, 0.75))) / 1.349, 1.) # robust sigma
+    diffivar = diffivar * (np.abs(chi) < clip_sigma * scatter)
+
+    prior = 1. / max(np.median(sigma[pix1])**2, 1e-30)
+    return pix1, pix2, diffivar / (np.sum(diffivar) + prior)
 
 
 def eval_smooth_continuum(wave, knots, coeff):
@@ -297,7 +352,8 @@ class ContinuumTools(object):
     def smooth_continuum(wave, flux, ivar, linemask, camerapix,
                          uniqueid=0, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                          clip_sigma=3., maxiter=5, nminpix=15, nmaskpix=9,
-                         flux_monte=None, debug_plots=False, return_stats=False):
+                         flux_monte=None, debug_plots=False, return_stats=False,
+                         overlap_ivar=None, overlap_sigma=None):
         """Build a smooth, nonparametric continuum spectrum.
 
         Fit an inverse-variance weighted cubic B-spline with (approximately)
@@ -310,6 +366,13 @@ class ContinuumTools(object):
         is shorter than the masked region which separates it from the rest of
         the spectrum; the model is held constant beyond the first and last
         pixel which is used.
+
+        However, if ``overlap_ivar`` is given, then wherever the end of one camera
+        or the start of the next is not used, the model is instead a straight line
+        across this gap, plus the difference between the cameras in the wavelengths
+        which they have in common (see :func:`camera_offset`). So, the only jumps
+        between cameras are from the flux calibration. This is done by fitting each
+        spline a second time, to the unmasked pixels and the straight lines.
 
         The Monte Carlo realizations of the spectrum (``flux_monte``), if any,
         are fit using the pixels and knots of the final fit to ``flux``, i.e.,
@@ -350,6 +413,12 @@ class ContinuumTools(object):
         return_stats : bool, optional
             If ``True``, also return per-camera statistics of the fit.
             Defaults to ``False``.
+        overlap_ivar : :class:`numpy.ndarray` or None, optional
+            Inverse variance spectrum which includes the pixels with emission
+            lines or absorption. If given, connect adjacent cameras.
+        overlap_sigma : :class:`numpy.ndarray` or None, optional
+            Typical size of a calibration difference between cameras; needed
+            with ``overlap_ivar``.
 
         Returns
         -------
@@ -384,6 +453,7 @@ class ContinuumTools(object):
             raise ValueError(errmsg)
 
         degree = 3 # cubic
+        nodata = (flux == 0.) & (ivar == 0.)
 
 
         def _trim_ends(good):
@@ -409,7 +479,9 @@ class ContinuumTools(object):
             return good
 
 
-        def _smooth_percamera(camwave, camflux, camivar, camlinemask, camflux_monte=None):
+        def _smooth_percamera(camwave, camflux, camivar, camlinemask, camnodata, camflux_monte=None, bridge=None):
+            # The pixels in bridge, if any, are not data, so do not use them to
+            # reject outliers or for the statistics.
 
             smoothflux = np.zeros_like(camflux)
             if camflux_monte is None:
@@ -427,8 +499,13 @@ class ContinuumTools(object):
             cammask[-nmaskpix:] = True
             good = _trim_ends(np.logical_not(cammask))
 
+            data = good
+            if bridge is not None:
+                data = good & ~bridge
+                good = good | bridge
+
             # corner case for very wacky spectra
-            if np.sum(good) < nminpix:
+            if np.sum(data) < nminpix:
                 return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
 
             # The knots depend on the mask but not on the flux, so they are
@@ -472,7 +549,7 @@ class ContinuumTools(object):
                 # template mismatch rather than noise.
                 chi = np.zeros_like(camflux)
                 chi[good] = (camflux[good] - spl(camwave[good])) * camistd[good]
-                clo, chi_hi = quantile(chi[good], (0.25, 0.75))
+                clo, chi_hi = quantile(chi[data], (0.25, 0.75))
                 sig = (chi_hi - clo) / 1.349 # robust sigma
                 if sig <= 0.:
                     break
@@ -489,8 +566,8 @@ class ContinuumTools(object):
                 log.warning(f'Smooth-continuum spline is not finite [{uniqueid}].')
                 return knotwave, knotflux, splcoeff, np.zeros_like(camflux), smoothflux_monte, rejected, dchi2, ndof
 
-            # very important!
-            camgaps = (camflux == 0.) & (camivar == 0.)
+            # very important! (gaps in the data, even if they are bridged)
+            camgaps = camnodata
             smoothflux[camgaps] = 0.
 
             # Fit all the realizations at once, using the pixels and knots of
@@ -513,7 +590,8 @@ class ContinuumTools(object):
             splcoeff = spl.c
 
             # outliers rejected from the final fit (for the QA)
-            rejected = good & ~usedmask
+            rejected = data & ~usedmask
+            usedmask = usedmask & data
 
             # Decrease in chi2 due to the smooth continuum over the pixels
             # of the final fit, and the number of spline coefficients. The
@@ -530,6 +608,60 @@ class ContinuumTools(object):
 
             return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
 
+        def _connect_cameras():
+            """Fluxes, inverse variances, and realizations with a straight line in
+            the gaps between cameras, and the pixels where these are."""
+            newflux, newivar = flux.copy(), ivar.copy()
+            newflux_monte = None if flux_monte is None else flux_monte.copy()
+            bridge = np.zeros(npix, bool)
+
+            fits = [_smooth_percamera(wave[ss:ee], flux[ss:ee], ivar[ss:ee], linemask[ss:ee],
+                                      nodata[ss:ee], None if flux_monte is None else flux_monte[:, ss:ee])
+                    for ss, ee in camerapix]
+
+            for icam in range(len(camerapix) - 1):
+                (knots1, _, coeff1, _, monte1, *_), (knots2, _, coeff2, _, monte2, *_) = fits[icam:icam+2]
+                if len(knots1) == 0 or len(knots2) == 0:
+                    continue # no smooth continuum
+                # last pixel used in this camera and first one in the next
+                lo, hi = knots1[-1], knots2[0]
+                if lo >= hi:
+                    continue
+                pix1, pix2, weights = camera_offset(wave, flux, overlap_ivar, overlap_sigma, camerapix, icam)
+                if weights is None:
+                    continue
+
+                (s1, e1), (s2, e2) = camerapix[icam], camerapix[icam+1]
+                gap1 = s1 + np.flatnonzero(wave[s1:e1] > lo)
+                gap2 = s2 + np.flatnonzero(wave[s2:e2] < hi)
+
+                def _bridge(outflux, influx, start, end):
+                    # start and end are the values of the splines at each end
+                    offset = influx[..., pix1] @ weights - influx[..., pix2] @ weights
+                    for pix, shift in ((gap1, 0.), (gap2, offset)):
+                        x = np.clip((wave[pix] - lo) / (hi - lo), 0., 1.)
+                        outflux[..., pix] = (np.multiply.outer(start, 1. - x) + np.multiply.outer(end + offset, x) -
+                                             np.multiply.outer(shift, np.ones(len(x))))
+
+                _bridge(newflux, flux, coeff1[-1], coeff2[0])
+                if flux_monte is not None:
+                    ilo = np.searchsorted(wave[s1:e1], lo)
+                    ihi = np.searchsorted(wave[s2:e2], hi)
+                    _bridge(newflux_monte, flux_monte, monte1[:, ilo], monte2[:, ihi])
+
+                for pix, (ss, ee) in ((gap1, (s1, e1)), (gap2, (s2, e2))):
+                    bridge[pix] = True
+                    newivar[pix] = np.median(ivar[ss:ee][ivar[ss:ee] > 0.]) # same weight as the data
+            return newflux, newivar, newflux_monte, bridge
+
+
+        bridge = None
+        if overlap_ivar is not None and len(camerapix) > 1:
+            fitflux, fitivar, fitflux_monte, bridge = _connect_cameras()
+        if bridge is None or not np.any(bridge):
+            fitflux, fitivar, fitflux_monte = flux, ivar, flux_monte
+            bridge = np.zeros(npix, bool)
+
         ncam = len(camerapix)
         stats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'knots': [], 'coeff': []}
 
@@ -537,8 +669,8 @@ class ContinuumTools(object):
         for icam, (ss, ee) in enumerate(camerapix):
             (smooth_wave1, smooth_flux1, smooth_coeff1, smoothcontinuum1, smoothcontinuum_monte1, rejected1,
              stats['dchi2'][icam], stats['ndof'][icam]) = _smooth_percamera(
-                 wave[ss:ee], flux[ss:ee], ivar[ss:ee], linemask[ss:ee],
-                 None if flux_monte is None else flux_monte[:, ss:ee])
+                 wave[ss:ee], fitflux[ss:ee], fitivar[ss:ee], linemask[ss:ee],
+                 nodata[ss:ee], None if flux_monte is None else fitflux_monte[:, ss:ee], bridge=bridge[ss:ee])
             stats['knots'].append(smooth_wave1)
             stats['coeff'].append(smooth_coeff1)
             smooth_wave.append(smooth_wave1)
@@ -1315,7 +1447,7 @@ class ContinuumTools(object):
 
     def residual_continuum(self, continuummodel, apercorr, specflux_monte=None,
                            continuummodel_monte=None, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
-                           absorbed=None, debug_plots=False):
+                           absorbed=None, connect_cameras=False, debug_plots=False):
         """Fit the smooth continuum to the residuals of the continuum model.
 
         Parameters
@@ -1333,6 +1465,9 @@ class ContinuumTools(object):
             Approximate knot spacing in Angstroms.
         absorbed : :class:`numpy.ndarray` [nspec] of bool or None, optional
             Additional pixels to mask; see :func:`find_absorption`.
+        connect_cameras : bool, optional
+            If ``True``, only allow jumps between cameras which are from the flux
+            calibration; see :meth:`smooth_continuum`.
         debug_plots : bool, optional
             If ``True``, write a QA plot to the current directory.
 
@@ -1371,11 +1506,16 @@ class ContinuumTools(object):
         else:
             residuals_monte = None
 
+        overlap = {}
+        if connect_cameras:
+            overlap = {'overlap_ivar': specivar_nolinemask / apercorr**2,
+                       'overlap_sigma': CAMERA_OFFSET * np.abs(continuummodel)}
+
         out = self.smooth_continuum(
             specwave, residuals, specivar / apercorr**2,
             linemask, uniqueid=data['uniqueid'],
             camerapix=data['camerapix'], smooth_knot_spacing=smooth_knot_spacing,
-            flux_monte=residuals_monte, debug_plots=debug_plots, return_stats=True)
+            flux_monte=residuals_monte, debug_plots=debug_plots, return_stats=True, **overlap)
 
         if residuals_monte is not None:
             smoothcontinuum, smoothcontinuum_monte, stats = out
@@ -1550,8 +1690,8 @@ class QuasarSolver(ContinuumSolver):
     Gaussian prior, which is centered on the typical value and only matters if
     there is no significant W3 or W4. The components without any data are not
     fit, and have coefficients of zero. Neither is the Balmer continuum unless the
-    spectrum extends redward of the Balmer edge, because otherwise it is degenerate
-    with the power law, and biases its slope.
+    spectrum extends redward of the high-order Balmer lines, because otherwise it is
+    degenerate with the power law, and biases its slope.
 
     Parameters
     ----------
@@ -1612,8 +1752,8 @@ class QuasarSolver(ContinuumSolver):
                 lo, hi = component.waverange[name]
                 self.keep[i] = np.count_nonzero((specwave > lo) & (specwave < hi)) >= self.MINPIX
                 if name == 'BALMER':
-                    edge = hi * (1. + component.BALMER_FWHM / C_LIGHT) # include the broadening
-                    self.keep[i] &= np.count_nonzero(specwave > edge) >= self.MINPIX
+                    hi *= 1. + component.BALMER_FWHM / C_LIGHT # include the broadening
+                    self.keep[i] &= np.count_nonzero(specwave > hi) >= self.MINPIX
 
         self.penalty = np.zeros((component.ncoeff, 1))
         if self.fit_dust:
@@ -1726,6 +1866,15 @@ def build_quasar_component(templates, redshift, igm, dust_slope=QuasarContinuum.
         templates.fewave, templates.fe[QuasarContinuum.FE_TEMPLATE], dust_slope=dust_slope)
 
 
+# Do not fit the emission lines blueward of this rest-frame wavelength. The pixels
+# just blueward of Lyman-alpha are needed to constrain it, and any strong absorption
+# there is masked.
+FOREST_MAXWAVE = 1205. # [Angstrom]
+
+# How the absorption in the spectrum of a quasar was found (bit values).
+ABSORPTION_BITS = {'NARROW': 1, 'BROAD': 2, 'LINES': 4}
+
+
 def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., mindepth=0.25):
     """Find absorption lines in the spectrum of a quasar.
 
@@ -1749,8 +1898,9 @@ def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., m
 
     Returns
     -------
-    :class:`numpy.ndarray` [nspec]
-        ``True`` for the pixels with absorption.
+    :class:`numpy.ndarray` [nspec] of int
+        ``NARROW`` and ``BROAD`` bits of :data:`ABSORPTION_BITS`; zero for the
+        pixels without absorption.
 
     """
     from scipy.ndimage import median_filter
@@ -1759,12 +1909,13 @@ def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., m
     maxvel, maxwave = 25000., 2900.
     widths = {'narrow': (5, 11), 'broad': (15, 45)} # [pixels]
     nmedian, nskip = 201, 5 # width of the running median, which is subsampled for speed
+    nedge = 2 # number of pixels to average on either side when trimming the ends
 
     trough = np.any((restwave < lines[:, np.newaxis]) &
                     (restwave > lines[:, np.newaxis] * (1. - maxvel / C_LIGHT)), axis=0)
     blue = restwave < maxwave
 
-    absorbed = np.zeros(len(specflux), bool)
+    absorbed = np.zeros(len(specflux), np.uint8)
     for s, e in camerapix:
         if not np.any(blue[s:e]):
             continue
@@ -1789,12 +1940,71 @@ def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., m
                 count = np.zeros(e - s + 1, int)
                 count[:-width] += bad
                 count[width:] -= bad
-                absorbed[s:e] |= (np.cumsum(count)[:-1] > 0) & (weight > 0.)
+                bad = np.cumsum(count)[:-1] > 0
+                # but a window can extend beyond the absorption, so trim the ends
+                # to where the average of a few pixels is at least half as deep
+                lo = np.maximum(np.arange(e - s) - nedge, 0)
+                hi = np.minimum(np.arange(e - s) + nedge + 1, e - s)
+                low = sums[0, hi] - sums[0, lo] < -0.5 * mindepth * (sums[1, hi] - sums[1, lo])
+                for start, stop in np.flatnonzero(np.diff(np.pad(bad, 1).astype(int))).reshape(-1, 2):
+                    inside = start + np.flatnonzero(low[start:stop])
+                    if len(inside) > 0:
+                        bad[start:inside[0]] = bad[inside[-1]+1:stop] = False
+                bad &= weight > 0.
+                absorbed[s:e][bad] |= ABSORPTION_BITS[kind.upper()]
+    return absorbed
+
+
+def get_absorption_intervals(wave, absorbed, good, camerapix):
+    """Convert a mask of the absorption into a list of wavelength intervals.
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray` [nspec]
+        Wavelengths.
+    absorbed : :class:`numpy.ndarray` [nspec] of int
+        Bits of :data:`ABSORPTION_BITS`, or zero for no absorption.
+    good : :class:`numpy.ndarray` [nspec] of bool
+        Pixels with data. The others do not divide an interval.
+    camerapix : array-like [ncamera, 2]
+        First and last (exclusive) pixel of each camera.
+
+    Returns
+    -------
+    :class:`list` of :class:`tuple`
+        First and last (inclusive) wavelengths and the bits of each interval, in
+        order of wavelength. Overlapping intervals, i.e., in different cameras, are
+        combined.
+
+    """
+    intervals = []
+    for s, e in camerapix:
+        pix = s + np.flatnonzero(good[s:e] | (absorbed[s:e] > 0))
+        edges = np.flatnonzero(np.diff(np.pad(absorbed[pix] > 0, 1).astype(int)))
+        for lo, hi in edges.reshape(-1, 2):
+            pix1 = pix[lo:hi]
+            intervals.append((wave[pix1[0]], wave[pix1[-1]], np.bitwise_or.reduce(absorbed[pix1])))
+
+    combined = []
+    for lo, hi, bits in sorted(intervals):
+        if combined and lo <= combined[-1][1]:
+            combined[-1] = (combined[-1][0], max(hi, combined[-1][1]), combined[-1][2] | bits)
+        else:
+            combined.append((lo, hi, bits))
+    return combined
+
+
+def combine_absorption(wave, absorbed, good, camerapix):
+    """Mask the same wavelengths in every camera, so that the mask is exactly the
+    intervals from :func:`get_absorption_intervals`, which are written out."""
+    absorbed = absorbed.copy()
+    for lo, hi, bits in get_absorption_intervals(wave, absorbed, good, camerapix):
+        absorbed[(wave >= lo) & (wave <= hi)] |= bits
     return absorbed
 
 
 def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltachi2min=25.,
-                        tauv_bounds=None):
+                        tauv_bounds=None, absorbed=None):
     """Preliminary fit of the spectrum of a quasar, without the photometry.
 
     This rejects absorption lines and measures the width of the iron lines, neither
@@ -1817,6 +2027,8 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
         Minimum improvement in chi2 needed to measure the iron width.
     tauv_bounds : tuple or None, optional
         See :class:`QuasarSolver`.
+    absorbed : :class:`numpy.ndarray` [nspec] of int or None, optional
+        Absorption which is already known, e.g., from fitting the emission lines.
 
     Returns
     -------
@@ -1825,26 +2037,33 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
         that it can be used for the Monte Carlo realizations.
     fit : tuple
         Output of :meth:`QuasarSolver.solve`.
-    absorbed : :class:`numpy.ndarray` [nspec]
-        ``True`` for the rejected pixels.
+    absorbed : :class:`numpy.ndarray` [nspec] of int
+        Rejected pixels, including the input ones; see :data:`ABSORPTION_BITS`.
 
     """
     # rest-frame wavelengths with strong iron emission, and minimum number of pixels
     fe_windows, fe_minpix = ((2200., 3100.), (4434., 4684.), (5100., 5400.)), 500
 
-    restwave = np.hstack(CTools.data['wave']) / (1. + component.redshift)
-    absorbed = np.zeros(len(specflux), bool)
+    wave = np.hstack(CTools.data['wave'])
+    restwave = wave / (1. + component.redshift)
+    good = np.hstack(CTools.data['ivar']) > 0.
+    camerapix = CTools.data['camerapix']
+    if absorbed is None:
+        absorbed = np.zeros(len(specflux), np.uint8)
     for niter in range(maxiter + 1):
-        solver = QuasarSolver(CTools, component, specistd * ~absorbed, tauv_bounds=tauv_bounds)
+        solver = QuasarSolver(CTools, component, specistd * (absorbed == 0), tauv_bounds=tauv_bounds)
         fit = solver.solve(specflux=specflux)
         if niter == maxiter:
             break # always fit without all the rejected pixels
         model = CTools.continuum_to_spectroscopy(fit[4])
-        new = find_absorption(restwave, specflux, model, solver.specistd, CTools.data['camerapix'])
-        # do not reject most of the spectrum if the model is wrong
-        if not np.any(new) or np.count_nonzero(absorbed | new) > 0.5 * np.count_nonzero(specistd > 0.):
+        new = find_absorption(restwave, specflux, model, solver.specistd, camerapix)
+        if not np.any(new):
             break
-        absorbed |= new
+        new = combine_absorption(wave, absorbed | new, good, camerapix)
+        # do not reject most of the spectrum if the model is wrong
+        if np.count_nonzero(specistd[new > 0]) > 0.5 * np.count_nonzero(specistd):
+            break
+        absorbed = new
 
     npix = sum(np.count_nonzero((restwave > lo) & (restwave < hi) & (solver.specistd > 0.))
                for lo, hi in fe_windows)
@@ -2732,6 +2951,13 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
         Fitted parameters, model spectra, and uncertainties. The coefficients are
         the ones of :class:`fastspecfit.components.QuasarContinuum`.
 
+    Notes
+    -----
+    This sets two items of ``CTools.data``, which are also used to fit the emission
+    lines: ``forest``, the pixels blueward of ``FOREST_MAXWAVE``; and ``absorbed``, the
+    pixels with absorption (see :data:`ABSORPTION_BITS`). If ``absorbed`` is already
+    defined, then those pixels are masked from the start.
+
     """
     data = CTools.data
     zp1 = 1. + redshift
@@ -2746,6 +2972,8 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     # Do not fit the Lyman-alpha forest, where the model is the power law multiplied
     # by the mean transmission of the intergalactic medium.
     forest = specwave <= 1216. * zp1
+    data['forest'] = specwave < FOREST_MAXWAVE * zp1
+    data.setdefault('absorbed', np.zeros(len(specwave), np.uint8))
     specivar = specivar_nolinemask * np.logical_not(np.hstack(data['linemask']) | forest)
     specistd = np.sqrt(specivar)
 
@@ -2779,11 +3007,13 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     t0 = time.time()
     tauv_bounds = CTools.tauv_bounds
     specsolver, specfit, absorbed = fit_quasar_spectrum(
-        CTools, component, specflux, specistd, tauv_bounds=tauv_bounds)
+        CTools, component, specflux, specistd, tauv_bounds=tauv_bounds, absorbed=data['absorbed'])
+    data['absorbed'] = absorbed
+    nabsorbed = np.count_nonzero((absorbed > 0) & (specivar_nolinemask > 0.))
     fe_sigma, contmodel = specfit[2], specfit[4]
     specistd = specsolver.specistd
 
-    log.info(f'Rejected {np.count_nonzero(absorbed):,d} pixels with absorption [{_uid(data)}].')
+    log.info(f'Rejected {nabsorbed:,d} pixels with absorption [{_uid(data)}].')
     log.debug(fsftime('fit_quasar_spectrum', time.time()-t0))
 
     fe_sigma_ivar = 0.
@@ -2841,7 +3071,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     # A flux of zero can be a measurement, but not without any data.
     fitted = dict(zip(names, solver.keep))
     columns = {'PL_SLOPE': slope, 'TAUV': tauv, 'FE_SIGMA': fe_sigma, 'FE_SIGMA_IVAR': fe_sigma_ivar,
-               'DUST_SLOPE': component.dust_slope, 'NPIX_ABSORBED': np.count_nonzero(absorbed)}
+               'DUST_SLOPE': component.dust_slope, 'NPIX_ABSORBED': nabsorbed}
     columns.update({component.COLUMNS[name]: val for name, val in zip(names, coeff)})
 
     if specflux_monte is not None:
@@ -2875,7 +3105,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     else:
         smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.residual_continuum(
             desimodel, median_apercorr, specflux_monte=specflux_monte,
-            continuummodel_monte=continuummodel_monte, absorbed=absorbed | forest,
+            continuummodel_monte=continuummodel_monte, absorbed=(absorbed > 0) | forest, connect_cameras=True,
             smooth_knot_spacing=smooth_knot_spacing, debug_plots=debug_plots)
     log.debug(fsftime('smooth_continuum', time.time()-t0))
 

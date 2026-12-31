@@ -2,7 +2,11 @@
 # ===========================================
 # This is the default line list of fastqso. It is the same as the default one
 # (emline-constraints.yaml), except that it adds OI 1304 and HeII 1640, has an
-# optional second component of CIV, and has narrower masks for the weaker UV lines.
+# optional second component of CIV and an optional broad HeII 4686, and has narrower
+# masks for the weaker UV lines. Also, the broad Balmer lines are always fit, the
+# narrow ones are optional, and it does not have the weakest optical lines, which are
+# rarely detected in quasars: HeI 4471,6678,7065, [NII] 5755, [SIII] 6312,9069,9532,
+# [ArIII] 7135,7751, and [OII] 7320,7330.
 #
 # This file sets which of the lines in emlines.ecsv are fit, and how. A line is
 # fit if (and only if) it is placed in this file. To make a new line list, copy
@@ -88,10 +92,6 @@ amplitude_constraints:
       ref:  oiii_5007
       factor: 0.33735    # 1/2.9643  ([OIII] flux ratio 2.993, lambda-corrected)
       param_name: OIII_DOUBLET_RATIO
-    - line: oii_7330
-      ref:  oii_7320
-      factor: 0.81633    # 1/1.225
-      param_name: OIIRED_DOUBLET_RATIO
     # The ratio is not constrained when the lines are broad, so use the mean of
     # the star-forming galaxies in Table 2 of Guseva et al. (2013).
     - line: mgii_2796
@@ -111,10 +111,6 @@ amplitude_constraints:
       ref:  oi_6300
       factor: 0.3158     # [OI] flux ratio 0.319, lambda-corrected
       param_name: OI_DOUBLET_RATIO
-    - line: ariii_7751
-      ref:  ariii_7135
-      factor: 0.2182     # [ArIII] flux ratio 0.237, lambda-corrected
-      param_name: ARIII_DOUBLET_RATIO
 
   # Doublet ratios: amplitude ratio is a free fitted parameter.
   # The ratio is defined as line / ref, bounded as below.
@@ -159,17 +155,6 @@ global:
 
   # Small groups which are free from all profile-level groups.
   kinematic_groups:
-
-    - name: heii_4686
-      role: narrow
-      # Not tied to the other narrow lines, since its width can be different.
-      anchor: heii_4686
-      bounds:
-        sigma:  {min: 1.0,    max: 750.0}
-        vshift: {min: -500.0, max: 500.0}
-      members: []
-      prior: {vshift: 100.0, sigma: 100.0}
-      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
     - name: lya_nv
       role: broad
@@ -282,6 +267,20 @@ global:
       test: {nsigma: 4.0, min_snr: 2.5, min_core_snr: 2.5, min_sigma: 0.0}
       final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: null, delta_sigma_max: null}
 
+    - name: heii_broad
+      role: broad
+      # Optional broad HeII 4686, in addition to the narrow line. The iron emission just
+      # blueward of it is not perfectly modeled, so the limits are fairly strict.
+      anchor: heii_4686_broad
+      bounds:
+        sigma:  {min: 425.0,   max: 5000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members: []
+      initial: {vshift: 0.0, sigma: 1500.0}
+      prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
+      test: {nsigma: 5.0, min_snr: 1.0}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: null, delta_sigma_max: null}
+
 
 # =============================================================================
 # SECTION 3: Named kinematic profiles
@@ -335,8 +334,13 @@ global:
 #                               have a test, but only with nsigma (default 4), min_snr (default
 #                               2.5), of either of the two reddest lines, and min_sigma (default
 #                               250). These lines must also be broader than the narrow ones.
+#                               To always fit them, use required (see below).
 #                               The results are in the DELTA_<NAME>CHI2, DELTA_<NAME>NDOF, and
 #                               <NAME>_SNR columns, where <NAME> is the name of the group.
+#   required        [bool]    : only for the broad_balmer group of the narrow_broad profile. If
+#                               true, always use this profile if there are any broad Balmer
+#                               lines in the spectrum, regardless of the test, which is still
+#                               done for the output columns; optional (default false)
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
 #   final_pass      [mapping] : per-group relaxation policy (see below)
 #
@@ -350,6 +354,15 @@ global:
 #                                   false) from its warm-start value in the final
 #                                   pass; null = no tightening
 #   delta_sigma_max  [float|null] : same, for sigma
+#
+# The narrow_broad profile can also have optional_lines, which are dropped (i.e., set to
+# zero) if they are not needed, like the narrow Balmer lines of quasars. Unlike an optional
+# group, they can be in the same kinematic group as other lines; if the anchor is dropped,
+# then another line of the group replaces it. Each entry is a name, a list of lines, and a
+# test, with nsigma (default 4) and min_snr (default 0), as above. The results are in
+# columns with the same names as for an optional group. They are tested last, with any
+# optional groups in the model. With nonnegative: true (default false), their amplitudes
+# cannot be negative, whether or not allow_negative is set.
 #
 # Amplitude bounds (data-derived; see also allow_negative) are set in _initial_guesses_and_bounds
 # and are not specified here.
@@ -380,20 +393,12 @@ profiles:
           - neiii_3968    # amplitude also constrained via amplitude_constraints.fixed
           - oiii_4363
           - oiii_4959     # amplitude also constrained via amplitude_constraints.fixed
-          - nii_5755
           - oi_6300
           - oi_6364       # amplitude also constrained via amplitude_constraints.fixed
-          - siii_6312
           - nii_6548      # amplitude also constrained via amplitude_constraints.fixed
           - nii_6584
           - sii_6716
           - sii_6731      # amplitude also constrained via doublet_ratios
-          - ariii_7135
-          - ariii_7751    # amplitude also constrained via amplitude_constraints.fixed
-          - oii_7320
-          - oii_7330      # amplitude also constrained via amplitude_constraints.fixed
-          - siii_9069
-          - siii_9532
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: true, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
@@ -408,11 +413,9 @@ profiles:
           - hepsilon
           - hdelta
           - hgamma
+          - heii_4686
           - hbeta
-          - hei_4471
           - hei_5876
-          - hei_6678
-          - hei_7065
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: true, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
@@ -437,18 +440,17 @@ profiles:
   # ---------------------------------------------------------------------------
   narrow_broad:
   # ---------------------------------------------------------------------------
-  # Preferred when a significant broad Balmer component is detected.
-  # Three kinematic groups: all narrow lines (Balmer + HeI + forbidden) share
-  # Halpha; [OIII] 4959,5007 have separate kinematics; broad Balmer lines
-  # share Halpha_broad. The [OIII] doublet is kept separate because it
-  # frequently shows an outflow component distinct from the other forbidden lines.
+  # Always used for quasars (see required, above) if any Balmer lines are in range.
+  # Two kinematic groups: all narrow lines (Balmer + He + forbidden) share Halpha;
+  # broad Balmer lines share Halpha_broad. Unlike in the default line list, [OIII]
+  # 4959,5007 are not separate, because otherwise the narrow Balmer lines can fit the
+  # profile of the broad ones; but they are if they have a wing (see above).
 
     kinematic_groups:
 
       - name: narrow_all
         role: narrow
-        # All narrow lines — Balmer, HeI, and forbidden — share one kinematic
-        # anchor. [OIII] 4959,5007 are excluded (handled in oiii_doublet below).
+        # All narrow lines — Balmer, He, and forbidden — share one kinematic anchor.
         anchor: halpha
         bounds:
           sigma:  {min: 1.0,    max: 750.0}
@@ -460,43 +462,23 @@ profiles:
           - oii_3729
           - neiii_3869
           - neiii_3968    # amplitude also constrained via amplitude_constraints.fixed
+          - oiii_4959    # amplitude also constrained via amplitude_constraints.fixed
+          - oiii_5007
           - oiii_4363
-          - nii_5755
           - oi_6300
           - oi_6364       # amplitude also constrained via amplitude_constraints.fixed
-          - siii_6312
           - nii_6548
           - nii_6584
           - sii_6716
           - sii_6731
-          - ariii_7135
-          - ariii_7751    # amplitude also constrained via amplitude_constraints.fixed
-          - oii_7320
-          - oii_7330
-          - siii_9069
-          - siii_9532
           - h8
           - hepsilon
           - hdelta
           - hgamma
+          - heii_4686
           - hbeta
-          - hei_4471
           - hei_5876
-          - hei_6678
-          - hei_7065
         # Keep all narrow lines fully tied in the final pass.
-        prior: {vshift: 100.0, sigma: 100.0}
-        final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
-
-      - name: oiii_doublet
-        role: narrow
-        anchor: oiii_5007
-        bounds:
-          sigma:  {min: 1.0,    max: 750.0}
-          vshift: {min: -500.0, max: 500.0}
-        members:
-          - oiii_4959   # amplitude also constrained via amplitude_constraints.fixed
-        # Keep the doublet fully tied at all times.
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
@@ -504,7 +486,7 @@ profiles:
         role: broad_balmer
         anchor: halpha_broad
         bounds:
-          sigma:  {min: 1.0,     max: 10000.0}
+          sigma:  {min: 425.0,   max: 10000.0} # i.e., FWHM > 1000 km/s
           vshift: {min: -2500.0, max: 2500.0}
         members:
           - hbeta_broad
@@ -515,8 +497,17 @@ profiles:
         # Keep broad Balmer lines fully tied: faint higher-order members need
         # the constraint provided by the bright halpha_broad anchor.
         prior: {vshift: 500.0, sigma: 1000.0}
-        test: {nsigma: 4.0, min_snr: 2.5, min_sigma: 250.0}
+        # All quasars have broad lines, so always fit them. The results of the test
+        # (relative to only narrow lines) are still in the output.
+        required: true
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    # Only keep the narrow Balmer lines if they are needed.
+    optional_lines:
+      narrow_balmer:
+        lines: [halpha, hbeta, hgamma, hdelta, hepsilon, h8]
+        nonnegative: true
+        test: {nsigma: 4.0, min_snr: 0.0}
 
     free_lines:  []
     fixed_lines: []
