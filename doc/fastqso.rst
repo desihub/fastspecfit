@@ -28,7 +28,8 @@ HDU00  PRIMARY      IMAGE    Keywords only.
 HDU01  METADATA     BINTABLE Same as ``fastspec``.
 HDU02  SPECPHOT     BINTABLE Same as ``fastspec``, except for the last columns; see :ref:`fastqso specphot`.
 HDU03  FASTSPEC     BINTABLE Same as ``fastspec``, with additional lines; see :ref:`fastqso lines`.
-HDU04  MODELS       IMAGE    Same as ``fastspec`` (optional).
+HDU04  ABSORPTION   BINTABLE Absorption which was masked; see :ref:`fastqso absorption`.
+HDU05  MODELS       IMAGE    Same as ``fastspec`` (optional).
 ====== ============ ======== ======================
 
 The ``FITMODE`` header keyword is ``fastqso``.
@@ -48,9 +49,9 @@ The continuum is the sum of these components, none of which can be negative:
 * **Balmer continuum**, blueward of 3647 Angstroms, with a fixed temperature (15,000 K) and
   optical depth. It includes the high-order Balmer lines (H9 and higher), which merge with
   it at the edge (see `Kovačević et al. 2014`_). Their strengths relative to the continuum
-  are fixed, and are from `PyNeb`_ at a density of 10\ :sup:`10` cm\ :sup:`-3`. It is only fit if the spectrum
-  extends redward of these lines (z < 1.5, approximately), because otherwise it is
-  degenerate with the power law.
+  are fixed, and are from `PyNeb`_ at a density of 10\ :sup:`10` cm\ :sup:`-3`. It is only
+  fit if the spectrum extends redward of these lines (z < 1.5, approximately), because
+  otherwise it is degenerate with the power law.
 * **Hot and warm dust**, modeled as blackbodies with temperatures of 1200 K and 400 K.
 
 As in ``fastspec``, a smooth continuum is then fit to the residuals.
@@ -64,9 +65,8 @@ When using the results, note that:
 * **Lyman-alpha forest.** Pixels blueward of Lyman-alpha are not used to fit the
   continuum. The model there is the power law, multiplied by the mean transmission of the
   intergalactic medium. The smooth continuum is also added, but it is an extrapolation.
-* **Absorption lines** are rejected when fitting the continuum (NPIX_ABSORBED is the number of
-  pixels), but not when fitting the emission lines. Be careful with the results for
-  broad-absorption-line quasars.
+* **Absorption** is masked when fitting the continuum and the emission lines; see
+  :ref:`fastqso absorption`.
 * **Attenuation.** There is none by default, i.e., TAUV is zero, because it is almost
   degenerate with the slope of the power law. Use ``--tauv-bounds`` to fit for it.
 * **Host galaxy.** There is no stellar component, so the continuum of low-redshift and
@@ -104,7 +104,7 @@ BALMERCONT_FLUX_IVAR float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of B
                 TAUV float32                               *V*-band dust optical depth.
            TAUV_IVAR float32                               Inverse variance of TAUV; zero if it is fixed (the default).
           DUST_SLOPE float32                               Power-law slope of the dust attenuation curve, which is always fixed.
-       NPIX_ABSORBED   int32                               Number of pixels with absorption lines, which were not used to fit the continuum.
+       NPIX_ABSORBED   int32                               Number of masked pixels with absorption; see :ref:`fastqso absorption`.
 ==================== ======= ============================= ============================================
 
 * **Components without data.** If a component is not fit, its flux and inverse variance are
@@ -137,6 +137,64 @@ The lines are the same as :ref:`in fastspec<emission line notes>`, including the
 The lines are set in ``emline-constraints-qso.yaml``; use ``--constraintsfile`` to choose a
 :ref:`different list<custom line list>`. The weaker UV lines have a narrower mask than the
 strong ones, so that there are enough pixels left to fit the continuum.
+
+.. _fastqso absorption:
+
+Absorption
+==========
+
+Many quasars have narrow absorption lines or broad absorption troughs, often on top of the
+emission lines. These pixels are masked, not modeled:
+
+#. Fit the spectrum, and find the absorption relative to the continuum.
+#. Find any absorption relative to the continuum plus the emission lines, and fit the
+   spectrum again. Repeat this up to twice if there are many new pixels.
+#. Fit the spectrum with the final mask, including the Monte Carlo realizations.
+
+Narrow lines are masked anywhere between 1205 and 2900 Angstroms in the rest frame,
+and broad troughs within 25,000 km/s blueward of NV, SiIV, CIV, AlIII, and MgII. The
+absorption must be deeper than 25% and have a significance of at least 5 sigma.
+
+The ABSORPTION extension has the masked wavelengths. Unlike the other tables, there is one
+row for each **interval** of wavelength, so an object can have any number of rows, including
+none.
+
+.. rst-class:: columns
+
+======== ======= ============= ============================================
+Name     Type    Units         Description
+======== ======= ============= ============================================
+TARGETID   int64               Unique target ID.
+ WAVEMIN float64      Angstrom First masked wavelength in the observed frame.
+ WAVEMAX float64      Angstrom Last masked wavelength in the observed frame.
+TYPEBITS   int16               How it was found (sum of): 1=narrow line, 2=broad trough, 4=only after fitting the emission lines.
+      EW float32      Angstrom Equivalent width in the rest frame, relative to the best-fitting continuum and emission lines; positive for absorption.
+ EW_IVAR float32 1 / Angstrom2 Inverse variance of EW, not including the uncertainty of the model.
+======== ======= ============= ============================================
+
+The columns which identify the object in METADATA (e.g., SURVEY, PROGRAM, and HEALPIX) are
+in the header of this extension if they are the same for every object in the file.
+Otherwise, and always in merged catalogs, they are columns of this table. To read it, with
+all of these columns, use::
+
+   from fastspecfit.io import read_fastspecfit, select_absorption
+
+   cat = read_fastspecfit('fastqso.fits', read_absorption=True)
+   absorption = select_absorption(cat.absorption, cat.meta[0]) # one object
+
+When using the results, note that:
+
+* **Goodness of fit.** Masked pixels are not included in any chi2, so use NPIX_ABSORBED as well
+  as CHI2 to find objects with unreliable results.
+* **Boxcar fluxes** of the emission lines (e.g., CIV_1549_BOXFLUX) use the best-fitting model in
+  the masked pixels.
+* **Lyman-alpha** can be dropped, i.e., have a flux of zero, if most of it is absorbed. This is
+  common in broad-absorption-line quasars because of NV.
+* **Low significance.** The first estimate of the model is used to find the absorption, so some of
+  the intervals are not significant relative to the final model; use EW and EW_IVAR to
+  select the ones which are.
+* **Forest.** The emission lines are only fit redward of 1205 Angstroms in the rest frame. The
+  Lyman-alpha forest is not in this table.
 
 .. _`Kovačević et al. 2014`: https://scixplorer.org/abs/2014AdSpR..54.1347K/abstract
 .. _`PyNeb`: https://github.com/Morisset/PyNeb_devel
