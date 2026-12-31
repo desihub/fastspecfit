@@ -26,6 +26,9 @@ from fastspecfit.varpro import Parameter, VarProSolver, exponential_nodes, solve
 # wavelengths [Angstrom] where the tilt of the flux calibration is +/-1 sigma
 FLUXCAL_WAVE = (3600., 9800.)
 
+# typical (fractional) difference between the flux calibrations of adjacent cameras
+CAMERA_OFFSET = 0.05
+
 
 def n_smooth_knots(minwave, maxwave, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
     """Number of (unpruned) knots of the smooth-continuum spline of one camera.
@@ -46,6 +49,58 @@ def n_smooth_knots(minwave, maxwave, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
 
     """
     return max(int(np.round((maxwave - minwave) / smooth_knot_spacing)), 1) + 1
+
+
+def camera_offset(wave, flux, ivar, sigma, camerapix, icam, nminpix=15, clip_sigma=4.):
+    """Measure the difference in flux between two adjacent cameras where they overlap.
+
+    Emission lines and absorption are the same in both cameras, so they do not
+    affect this difference, i.e., it is only due to the flux calibration.
+
+    Parameters
+    ----------
+    wave, flux, ivar : :class:`numpy.ndarray` [npix]
+        Wavelengths, fluxes, and inverse variances of all the cameras. Do not mask
+        any emission lines.
+    sigma : :class:`numpy.ndarray` [npix]
+        Typical size of a real difference, in the units of ``flux``. The measured one
+        is reduced by an amount which depends on how much noisier it is than this.
+    camerapix : array-like [ncamera, 2]
+        First and last (exclusive) pixel of each camera.
+    icam : int
+        First of the two cameras.
+    nminpix : int, optional
+        Minimum number of good pixels which the cameras must have in common.
+    clip_sigma : float, optional
+        Threshold for rejecting outliers.
+
+    Returns
+    -------
+    pix1, pix2 : :class:`numpy.ndarray` of int
+        Pixels with the same wavelengths in the first and second camera.
+    weights : :class:`numpy.ndarray` or None
+        The difference in flux is ``weights.dot(flux[pix1] - flux[pix2])``. It is
+        ``None`` if there are not enough pixels.
+
+    """
+    (s1, e1), (s2, e2) = camerapix[icam], camerapix[icam+1]
+    pix1 = s1 + np.flatnonzero(wave[s1:e1] > wave[s2] - 0.1)
+    pix2 = s2 + np.searchsorted(wave[s2:e2], wave[pix1] - 0.1)
+    I = pix2 < e2
+    pix1, pix2 = pix1[I], pix2[I]
+    I = (np.abs(wave[pix1] - wave[pix2]) < 0.1) & (ivar[pix1] > 0.) & (ivar[pix2] > 0.)
+    pix1, pix2 = pix1[I], pix2[I]
+    if len(pix1) < nminpix:
+        return pix1, pix2, None
+
+    diff = flux[pix1] - flux[pix2]
+    diffivar = 1. / (1. / ivar[pix1] + 1. / ivar[pix2])
+    chi = (diff - np.median(diff)) * np.sqrt(diffivar)
+    scatter = max(np.ptp(quantile(chi, (0.25, 0.75))) / 1.349, 1.) # robust sigma
+    diffivar = diffivar * (np.abs(chi) < clip_sigma * scatter)
+
+    prior = 1. / max(np.median(sigma[pix1])**2, 1e-30)
+    return pix1, pix2, diffivar / (np.sum(diffivar) + prior)
 
 
 def eval_smooth_continuum(wave, knots, coeff):
@@ -297,7 +352,8 @@ class ContinuumTools(object):
     def smooth_continuum(wave, flux, ivar, linemask, camerapix,
                          uniqueid=0, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                          clip_sigma=3., maxiter=5, nminpix=15, nmaskpix=9,
-                         flux_monte=None, debug_plots=False, return_stats=False):
+                         flux_monte=None, debug_plots=False, return_stats=False,
+                         overlap_ivar=None, overlap_sigma=None):
         """Build a smooth, nonparametric continuum spectrum.
 
         Fit an inverse-variance weighted cubic B-spline with (approximately)
@@ -310,6 +366,13 @@ class ContinuumTools(object):
         is shorter than the masked region which separates it from the rest of
         the spectrum; the model is held constant beyond the first and last
         pixel which is used.
+
+        However, if ``overlap_ivar`` is given, then wherever the end of one camera
+        or the start of the next is not used, the model is instead a straight line
+        across this gap, plus the difference between the cameras in the wavelengths
+        which they have in common (see :func:`camera_offset`). So, the only jumps
+        between cameras are from the flux calibration. This is done by fitting each
+        spline a second time, to the unmasked pixels and the straight lines.
 
         The Monte Carlo realizations of the spectrum (``flux_monte``), if any,
         are fit using the pixels and knots of the final fit to ``flux``, i.e.,
@@ -350,6 +413,12 @@ class ContinuumTools(object):
         return_stats : bool, optional
             If ``True``, also return per-camera statistics of the fit.
             Defaults to ``False``.
+        overlap_ivar : :class:`numpy.ndarray` or None, optional
+            Inverse variance spectrum which includes the pixels with emission
+            lines or absorption. If given, connect adjacent cameras.
+        overlap_sigma : :class:`numpy.ndarray` or None, optional
+            Typical size of a calibration difference between cameras; needed
+            with ``overlap_ivar``.
 
         Returns
         -------
@@ -384,6 +453,7 @@ class ContinuumTools(object):
             raise ValueError(errmsg)
 
         degree = 3 # cubic
+        nodata = (flux == 0.) & (ivar == 0.)
 
 
         def _trim_ends(good):
@@ -409,7 +479,9 @@ class ContinuumTools(object):
             return good
 
 
-        def _smooth_percamera(camwave, camflux, camivar, camlinemask, camflux_monte=None):
+        def _smooth_percamera(camwave, camflux, camivar, camlinemask, camnodata, camflux_monte=None, bridge=None):
+            # The pixels in bridge, if any, are not data, so do not use them to
+            # reject outliers or for the statistics.
 
             smoothflux = np.zeros_like(camflux)
             if camflux_monte is None:
@@ -427,8 +499,13 @@ class ContinuumTools(object):
             cammask[-nmaskpix:] = True
             good = _trim_ends(np.logical_not(cammask))
 
+            data = good
+            if bridge is not None:
+                data = good & ~bridge
+                good = good | bridge
+
             # corner case for very wacky spectra
-            if np.sum(good) < nminpix:
+            if np.sum(data) < nminpix:
                 return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
 
             # The knots depend on the mask but not on the flux, so they are
@@ -472,7 +549,7 @@ class ContinuumTools(object):
                 # template mismatch rather than noise.
                 chi = np.zeros_like(camflux)
                 chi[good] = (camflux[good] - spl(camwave[good])) * camistd[good]
-                clo, chi_hi = quantile(chi[good], (0.25, 0.75))
+                clo, chi_hi = quantile(chi[data], (0.25, 0.75))
                 sig = (chi_hi - clo) / 1.349 # robust sigma
                 if sig <= 0.:
                     break
@@ -489,8 +566,8 @@ class ContinuumTools(object):
                 log.warning(f'Smooth-continuum spline is not finite [{uniqueid}].')
                 return knotwave, knotflux, splcoeff, np.zeros_like(camflux), smoothflux_monte, rejected, dchi2, ndof
 
-            # very important!
-            camgaps = (camflux == 0.) & (camivar == 0.)
+            # very important! (gaps in the data, even if they are bridged)
+            camgaps = camnodata
             smoothflux[camgaps] = 0.
 
             # Fit all the realizations at once, using the pixels and knots of
@@ -513,7 +590,8 @@ class ContinuumTools(object):
             splcoeff = spl.c
 
             # outliers rejected from the final fit (for the QA)
-            rejected = good & ~usedmask
+            rejected = data & ~usedmask
+            usedmask = usedmask & data
 
             # Decrease in chi2 due to the smooth continuum over the pixels
             # of the final fit, and the number of spline coefficients. The
@@ -530,6 +608,60 @@ class ContinuumTools(object):
 
             return knotwave, knotflux, splcoeff, smoothflux, smoothflux_monte, rejected, dchi2, ndof
 
+        def _connect_cameras():
+            """Fluxes, inverse variances, and realizations with a straight line in
+            the gaps between cameras, and the pixels where these are."""
+            newflux, newivar = flux.copy(), ivar.copy()
+            newflux_monte = None if flux_monte is None else flux_monte.copy()
+            bridge = np.zeros(npix, bool)
+
+            fits = [_smooth_percamera(wave[ss:ee], flux[ss:ee], ivar[ss:ee], linemask[ss:ee],
+                                      nodata[ss:ee], None if flux_monte is None else flux_monte[:, ss:ee])
+                    for ss, ee in camerapix]
+
+            for icam in range(len(camerapix) - 1):
+                (knots1, _, coeff1, _, monte1, *_), (knots2, _, coeff2, _, monte2, *_) = fits[icam:icam+2]
+                if len(knots1) == 0 or len(knots2) == 0:
+                    continue # no smooth continuum
+                # last pixel used in this camera and first one in the next
+                lo, hi = knots1[-1], knots2[0]
+                if lo >= hi:
+                    continue
+                pix1, pix2, weights = camera_offset(wave, flux, overlap_ivar, overlap_sigma, camerapix, icam)
+                if weights is None:
+                    continue
+
+                (s1, e1), (s2, e2) = camerapix[icam], camerapix[icam+1]
+                gap1 = s1 + np.flatnonzero(wave[s1:e1] > lo)
+                gap2 = s2 + np.flatnonzero(wave[s2:e2] < hi)
+
+                def _bridge(outflux, influx, start, end):
+                    # start and end are the values of the splines at each end
+                    offset = influx[..., pix1] @ weights - influx[..., pix2] @ weights
+                    for pix, shift in ((gap1, 0.), (gap2, offset)):
+                        x = np.clip((wave[pix] - lo) / (hi - lo), 0., 1.)
+                        outflux[..., pix] = (np.multiply.outer(start, 1. - x) + np.multiply.outer(end + offset, x) -
+                                             np.multiply.outer(shift, np.ones(len(x))))
+
+                _bridge(newflux, flux, coeff1[-1], coeff2[0])
+                if flux_monte is not None:
+                    ilo = np.searchsorted(wave[s1:e1], lo)
+                    ihi = np.searchsorted(wave[s2:e2], hi)
+                    _bridge(newflux_monte, flux_monte, monte1[:, ilo], monte2[:, ihi])
+
+                for pix, (ss, ee) in ((gap1, (s1, e1)), (gap2, (s2, e2))):
+                    bridge[pix] = True
+                    newivar[pix] = np.median(ivar[ss:ee][ivar[ss:ee] > 0.]) # same weight as the data
+            return newflux, newivar, newflux_monte, bridge
+
+
+        bridge = None
+        if overlap_ivar is not None and len(camerapix) > 1:
+            fitflux, fitivar, fitflux_monte, bridge = _connect_cameras()
+        if bridge is None or not np.any(bridge):
+            fitflux, fitivar, fitflux_monte = flux, ivar, flux_monte
+            bridge = np.zeros(npix, bool)
+
         ncam = len(camerapix)
         stats = {'dchi2': np.zeros(ncam), 'ndof': np.zeros(ncam, int), 'knots': [], 'coeff': []}
 
@@ -537,8 +669,8 @@ class ContinuumTools(object):
         for icam, (ss, ee) in enumerate(camerapix):
             (smooth_wave1, smooth_flux1, smooth_coeff1, smoothcontinuum1, smoothcontinuum_monte1, rejected1,
              stats['dchi2'][icam], stats['ndof'][icam]) = _smooth_percamera(
-                 wave[ss:ee], flux[ss:ee], ivar[ss:ee], linemask[ss:ee],
-                 None if flux_monte is None else flux_monte[:, ss:ee])
+                 wave[ss:ee], fitflux[ss:ee], fitivar[ss:ee], linemask[ss:ee],
+                 nodata[ss:ee], None if flux_monte is None else fitflux_monte[:, ss:ee], bridge=bridge[ss:ee])
             stats['knots'].append(smooth_wave1)
             stats['coeff'].append(smooth_coeff1)
             smooth_wave.append(smooth_wave1)
@@ -1315,7 +1447,7 @@ class ContinuumTools(object):
 
     def residual_continuum(self, continuummodel, apercorr, specflux_monte=None,
                            continuummodel_monte=None, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
-                           absorbed=None, debug_plots=False):
+                           absorbed=None, connect_cameras=False, debug_plots=False):
         """Fit the smooth continuum to the residuals of the continuum model.
 
         Parameters
@@ -1333,6 +1465,9 @@ class ContinuumTools(object):
             Approximate knot spacing in Angstroms.
         absorbed : :class:`numpy.ndarray` [nspec] of bool or None, optional
             Additional pixels to mask; see :func:`find_absorption`.
+        connect_cameras : bool, optional
+            If ``True``, only allow jumps between cameras which are from the flux
+            calibration; see :meth:`smooth_continuum`.
         debug_plots : bool, optional
             If ``True``, write a QA plot to the current directory.
 
@@ -1371,11 +1506,16 @@ class ContinuumTools(object):
         else:
             residuals_monte = None
 
+        overlap = {}
+        if connect_cameras:
+            overlap = {'overlap_ivar': specivar_nolinemask / apercorr**2,
+                       'overlap_sigma': CAMERA_OFFSET * np.abs(continuummodel)}
+
         out = self.smooth_continuum(
             specwave, residuals, specivar / apercorr**2,
             linemask, uniqueid=data['uniqueid'],
             camerapix=data['camerapix'], smooth_knot_spacing=smooth_knot_spacing,
-            flux_monte=residuals_monte, debug_plots=debug_plots, return_stats=True)
+            flux_monte=residuals_monte, debug_plots=debug_plots, return_stats=True, **overlap)
 
         if residuals_monte is not None:
             smoothcontinuum, smoothcontinuum_monte, stats = out
@@ -2965,7 +3105,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     else:
         smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.residual_continuum(
             desimodel, median_apercorr, specflux_monte=specflux_monte,
-            continuummodel_monte=continuummodel_monte, absorbed=(absorbed > 0) | forest,
+            continuummodel_monte=continuummodel_monte, absorbed=(absorbed > 0) | forest, connect_cameras=True,
             smooth_knot_spacing=smooth_knot_spacing, debug_plots=debug_plots)
     log.debug(fsftime('smooth_continuum', time.time()-t0))
 
