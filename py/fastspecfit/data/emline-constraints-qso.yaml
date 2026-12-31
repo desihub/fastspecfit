@@ -2,8 +2,11 @@
 # ===========================================
 # This is the default line list of fastqso. It is the same as the default one
 # (emline-constraints.yaml), except that it adds OI 1304 and HeII 1640, has an
-# optional second component of CIV, and has narrower masks for the weaker UV lines.
-# Also, the broad Balmer lines are always fit, and the narrow ones are optional.
+# optional second component of CIV and an optional broad HeII 4686, and has narrower
+# masks for the weaker UV lines. Also, the broad Balmer lines are always fit, the
+# narrow ones are optional, and it does not have the weakest optical lines, which are
+# rarely detected in quasars: HeI 4471,6678,7065, [NII] 5755, [SIII] 6312,9069,9532,
+# [ArIII] 7135,7751, and [OII] 7320,7330.
 #
 # This file sets which of the lines in emlines.ecsv are fit, and how. A line is
 # fit if (and only if) it is placed in this file. To make a new line list, copy
@@ -89,10 +92,6 @@ amplitude_constraints:
       ref:  oiii_5007
       factor: 0.33735    # 1/2.9643  ([OIII] flux ratio 2.993, lambda-corrected)
       param_name: OIII_DOUBLET_RATIO
-    - line: oii_7330
-      ref:  oii_7320
-      factor: 0.81633    # 1/1.225
-      param_name: OIIRED_DOUBLET_RATIO
     # The ratio is not constrained when the lines are broad, so use the mean of
     # the star-forming galaxies in Table 2 of Guseva et al. (2013).
     - line: mgii_2796
@@ -112,10 +111,6 @@ amplitude_constraints:
       ref:  oi_6300
       factor: 0.3158     # [OI] flux ratio 0.319, lambda-corrected
       param_name: OI_DOUBLET_RATIO
-    - line: ariii_7751
-      ref:  ariii_7135
-      factor: 0.2182     # [ArIII] flux ratio 0.237, lambda-corrected
-      param_name: ARIII_DOUBLET_RATIO
 
   # Doublet ratios: amplitude ratio is a free fitted parameter.
   # The ratio is defined as line / ref, bounded as below.
@@ -160,17 +155,6 @@ global:
 
   # Small groups which are free from all profile-level groups.
   kinematic_groups:
-
-    - name: heii_4686
-      role: narrow
-      # Not tied to the other narrow lines, since its width can be different.
-      anchor: heii_4686
-      bounds:
-        sigma:  {min: 1.0,    max: 750.0}
-        vshift: {min: -500.0, max: 500.0}
-      members: []
-      prior: {vshift: 100.0, sigma: 100.0}
-      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
     - name: lya_nv
       role: broad
@@ -283,6 +267,20 @@ global:
       test: {nsigma: 4.0, min_snr: 2.5, min_core_snr: 2.5, min_sigma: 0.0}
       final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: null, delta_sigma_max: null}
 
+    - name: heii_broad
+      role: broad
+      # Optional broad HeII 4686, in addition to the narrow line. The iron emission just
+      # blueward of it is not perfectly modeled, so the limits are fairly strict.
+      anchor: heii_4686_broad
+      bounds:
+        sigma:  {min: 425.0,   max: 5000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members: []
+      initial: {vshift: 0.0, sigma: 1500.0}
+      prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
+      test: {nsigma: 5.0, min_snr: 1.0}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: null, delta_sigma_max: null}
+
 
 # =============================================================================
 # SECTION 3: Named kinematic profiles
@@ -393,20 +391,12 @@ profiles:
           - neiii_3968    # amplitude also constrained via amplitude_constraints.fixed
           - oiii_4363
           - oiii_4959     # amplitude also constrained via amplitude_constraints.fixed
-          - nii_5755
           - oi_6300
           - oi_6364       # amplitude also constrained via amplitude_constraints.fixed
-          - siii_6312
           - nii_6548      # amplitude also constrained via amplitude_constraints.fixed
           - nii_6584
           - sii_6716
           - sii_6731      # amplitude also constrained via doublet_ratios
-          - ariii_7135
-          - ariii_7751    # amplitude also constrained via amplitude_constraints.fixed
-          - oii_7320
-          - oii_7330      # amplitude also constrained via amplitude_constraints.fixed
-          - siii_9069
-          - siii_9532
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: true, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
@@ -421,11 +411,9 @@ profiles:
           - hepsilon
           - hdelta
           - hgamma
+          - heii_4686
           - hbeta
-          - hei_4471
           - hei_5876
-          - hei_6678
-          - hei_7065
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: true, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
@@ -474,29 +462,19 @@ profiles:
           - neiii_3869
           - neiii_3968    # amplitude also constrained via amplitude_constraints.fixed
           - oiii_4363
-          - nii_5755
           - oi_6300
           - oi_6364       # amplitude also constrained via amplitude_constraints.fixed
-          - siii_6312
           - nii_6548
           - nii_6584
           - sii_6716
           - sii_6731
-          - ariii_7135
-          - ariii_7751    # amplitude also constrained via amplitude_constraints.fixed
-          - oii_7320
-          - oii_7330
-          - siii_9069
-          - siii_9532
           - h8
           - hepsilon
           - hdelta
           - hgamma
+          - heii_4686
           - hbeta
-          - hei_4471
           - hei_5876
-          - hei_6678
-          - hei_7065
         # Keep all narrow lines fully tied in the final pass.
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}

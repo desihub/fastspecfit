@@ -1583,6 +1583,9 @@ class EMFitTools(object):
                 line_stats[f'{groupname}_{stat}'] = np.zeros(1, 'f4')
                 line_stats[f'{groupname}_{stat}RMS'] = np.zeros(1, 'f4')
         narrow_stats, broad_stats, uv_stats = [], [], []
+        # additional components and optional groups are not included in the averages
+        optional_lines = set(self.constraints.components).union(
+            *(self.constraints.group_lines[gname] for gname in self.constraints.group_tests))
 
         # Find the lines which are mostly absorbed. Do this before the loop below,
         # which changes the parameters of the lines which are dropped.
@@ -1822,7 +1825,7 @@ class EMFitTools(object):
 
                     # keep track of sigma and z but only using XX-sigma lines
                     linesnr = obsamps[line_amp] * np.sqrt(amp_ivar)
-                    if linesnr > 1.5 and name not in self.constraints.components:
+                    if linesnr > 1.5 and name not in optional_lines:
                         stats = {'narrow': narrow_stats, 'broad': uv_stats, 'broad_balmer': broad_stats}[role]
                         stats.append((linesigma, linez))
 

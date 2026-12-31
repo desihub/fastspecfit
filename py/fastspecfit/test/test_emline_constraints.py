@@ -380,9 +380,9 @@ def test_hii_lines(ec):
     assert len(table) > len(ec.line_roles)
     assert 'pa9' in table['name'] and 'civ_1549' not in table['name']
     # every known line is used by at least one of the lists, except the
-    # individual lines of the blends and the poorly constrained UV lines
+    # individual lines of the blends and the ones which are only for quasars
     assert set(master['name']) - set(ec.line_roles) - set(hii.line_roles) == {
-        'siliv_1396', 'siliii_1892', 'ciii_1908', 'oi_1304', 'heii_1640'}
+        'siliv_1396', 'siliii_1892', 'ciii_1908', 'oi_1304', 'heii_1640', 'heii_4686_broad'}
     # broad Balmer lines are not fit in HII regions
     assert 'broad_balmer' not in hii.line_roles.values()
 

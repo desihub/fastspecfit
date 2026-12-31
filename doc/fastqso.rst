@@ -133,6 +133,13 @@ The lines are the same as :ref:`in fastspec<emission line notes>`, including the
   wings<multiple components notes>`; the results are in ``DELTA_CIV_WINGCHI2``,
   ``DELTA_CIV_WINGNDOF``, and ``CIV_WING_SNR``. The wing can be on either side of the
   line, and be narrower or broader.
+* **HEII_4686** has the same velocity and width as the narrow Balmer lines, and
+  **HEII_4686_BROAD** is an optional broad component. It is only kept if it improves the fit at
+  5 sigma and has a signal-to-noise ratio per pixel of at least 1; the results are in ``DELTA_HEII_BROADCHI2``,
+  ``DELTA_HEII_BROADNDOF``, and ``HEII_BROAD_SNR``. It is next to strong iron emission, so inspect
+  any detections.
+* **Weak lines.** HeI 4471, 6678, and 7065, [NII] 5755, [SIII] 6312, 9069, and 9532, [ArIII] 7135
+  and 7751, and [OII] 7320 and 7330 are not fit, because they are rarely detected in quasars.
 * **Broad Balmer lines** are always fit, unlike in ``fastspec``, so use their signal-to-noise
   ratios to find the ones which are detected. The minimum width is 425 km/s (sigma), i.e., a
   FWHM of 1000 km/s. ``DELTA_LINECHI2``, ``DELTA_LINENDOF``, and ``BROAD_SNR`` are still

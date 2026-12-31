@@ -205,6 +205,8 @@ def format_niceline(line):
             return r'HeI $\lambda4471$'
         case 'heii_4686':
             return r'HeII $\lambda4686$'
+        case 'heii_4686_broad':
+            return r'HeII $\lambda4686_{b}$'
         case 'hbeta':
             return r'H$\beta$'
         case 'hbeta_broad':
