@@ -677,7 +677,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
 
     write_fastspecfit(meta, specphot, fastfit, outfile=mergefile, specprod=specprod,
                       coadd_type=coadd_type, mode=mode, nside=nside,
-                      absorption=absorption, merged=True, **_read_header_options(outfiles[0]))
+                      absorption=absorption, **_read_header_options(outfiles[0]))
 
 
 def merge_groups(surveys, programs, merge_format='hdf5'):

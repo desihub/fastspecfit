@@ -129,8 +129,8 @@ def _check_tables(meta, specphot, fastfit, meta0, specphot0, fastfit0):
 def test_domerge(mode, ext, request, tmp_path):
     """Merge two catalogs and check the primary header and tables."""
     import fitsio
-    from fastspecfit.hdf5 import check_file
-    from fastspecfit.io import read_fastspecfit
+    from fastspecfit.hdf5 import ID_COLUMNS, check_file
+    from fastspecfit.io import ABSORPTION_COLUMNS, read_fastspecfit
     from fastspecfit.mpi import _domerge, read_to_merge_one
 
     infile = request.getfixturevalue(f'{mode}_output')
@@ -148,12 +148,11 @@ def test_domerge(mode, ext, request, tmp_path):
     # any number of rows for each object
     absorption = read_fastspecfit(mergefile, read_absorption=True).absorption
     if mode == 'fastqso':
-        # constant columns are in the header, except in merged catalogs
-        header = fitsio.read_header(outfiles[0], ext='ABSORPTION')
-        assert header['TILEID'] == meta0['TILEID'][0]
         assert len(absorption0) > 0
         assert absorption.colnames == absorption0.colnames
-        assert 'TILEID' in absorption.colnames
+        # the same identifying columns as in the other tables
+        idcols = [col for col in specphot0.colnames if col in ID_COLUMNS]
+        assert absorption.colnames == idcols + list(ABSORPTION_COLUMNS)
         for col in absorption.colnames:
             assert np.array_equal(absorption[col], absorption0[col]), col
         for row, nrow in enumerate((len(absorption0), 0)):

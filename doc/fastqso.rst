@@ -177,17 +177,17 @@ none.
 Name     Type    Units         Description
 ======== ======= ============= ============================================
 TARGETID   int64               Unique target ID.
- WAVEMIN float64      Angstrom First masked wavelength in the observed frame.
- WAVEMAX float64      Angstrom Last masked wavelength in the observed frame.
+ WAVEMIN float32      Angstrom First masked wavelength in the observed frame.
+ WAVEMAX float32      Angstrom Last masked wavelength in the observed frame.
 TYPEBITS   int16               How it was found (sum of): 1=narrow line, 2=broad trough, 4=only after fitting the emission lines.
       EW float32      Angstrom Equivalent width in the rest frame, relative to the best-fitting continuum and emission lines; positive for absorption.
  EW_IVAR float32 1 / Angstrom2 Inverse variance of EW, not including the uncertainty of the model.
 ======== ======= ============= ============================================
 
-The columns which identify the object in METADATA (e.g., SURVEY, PROGRAM, and HEALPIX) are
-in the header of this extension if they are the same for every object in the file.
-Otherwise, and always in merged catalogs, they are columns of this table. To read it, with
-all of these columns, use::
+The table starts with the same columns which identify the object as in the other extensions
+(e.g., SURVEY, PROGRAM, and HEALPIX, in addition to TARGETID). The wavelengths are rounded to
+single precision, so allow for a small difference (e.g., 0.1 Angstroms) when comparing them
+with the wavelengths of the spectrum. To read the table, use::
 
    from fastspecfit.io import read_fastspecfit, select_absorption
 

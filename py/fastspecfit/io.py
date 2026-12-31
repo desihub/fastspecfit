@@ -77,13 +77,11 @@ LINE_COLUMN_SUFFIXES = ('_MODELAMP', '_AMP', '_AMP_IVAR', '_FLUX', '_FLUX_IVAR',
 MORELINES_IDCOLS = ('TARGETID', 'STACKID', 'SURVEY', 'PROGRAM', 'TILEID',
                     'NIGHT', 'FIBER', 'EXPID')
 
-# Columns which identify an object in the ABSORPTION table, and its other columns
-# (type and units). TYPEBITS is fastspecfit.continuum.ABSORPTION_BITS.
-ABSORPTION_IDCOLS = ('TARGETID', 'SURVEY', 'PROGRAM', 'HEALPIX', 'UNIQPIX', 'TILEID',
-                     'NIGHT', 'EXPID')
+# Columns of the ABSORPTION table (type and units), after the ones which identify the
+# object (ID_COLUMNS). TYPEBITS is fastspecfit.continuum.ABSORPTION_BITS.
 ABSORPTION_COLUMNS = {
-    'WAVEMIN': ('f8', u.Angstrom),
-    'WAVEMAX': ('f8', u.Angstrom),
+    'WAVEMIN': ('f4', u.Angstrom),
+    'WAVEMAX': ('f4', u.Angstrom),
     'TYPEBITS': ('i2', None),
     'EW': ('f4', u.Angstrom),
     'EW_IVAR': ('f4', u.Angstrom**(-2)),
@@ -1944,7 +1942,7 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
 
 def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
                       emlinesfile=None, mode='fastspec', nside=None, absorption=None,
-                      merged=False, **kwargs):
+                      **kwargs):
     """Write fastspecfit results to a multi-extension FITS file or, if the
     name of the output file ends in ``.h5``, a set of HDF5 files.
 
@@ -1966,10 +1964,6 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
         If set, write one FITS file for each healpixel of this size.
     absorption : :class:`astropy.table.Table` or None, optional
         Absorption which was masked; see :func:`create_output_absorption`.
-    merged : :class:`bool`, optional
-        ``True`` if this is a merged catalog. Otherwise, the columns of the
-        ABSORPTION table which are the same for every object, e.g., SURVEY, are
-        written to its header instead.
     **kwargs
         Additional arguments of :func:`create_output_header`.
 
@@ -2065,11 +2059,9 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
 
     hdu_primary = fits.PrimaryHDU(None, primhdr)
 
-    def absorption_to_hdu(absorption, meta):
-        table, header = (absorption, {}) if merged else _split_absorption_ids(absorption, meta)
-        hdu = fits.convenience.table_to_hdu(table)
+    def absorption_to_hdu(absorption):
+        hdu = fits.convenience.table_to_hdu(absorption)
         hdu.name = 'ABSORPTION'
-        hdu.header.update(header)
         return hdu
 
     # special case when nside is used so we don't duplicate the data unnecessarily
@@ -2131,7 +2123,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
                 hdu_morelines = fits.convenience.table_to_hdu(morelines[I])
                 hdus.append(hdu_morelines)
             if absorption is not None:
-                hdus.append(absorption_to_hdu(select_absorption(absorption, meta[I]), meta[I]))
+                hdus.append(absorption_to_hdu(select_absorption(absorption, meta[I])))
             if outfile.endswith('.gz'):
                 outfile_pixel = outfile.replace('.fits.gz', f'-nside{nside}-hp{upixel:02}.fits.gz')
             else:
@@ -2148,7 +2140,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
         if morelines is not None:
             hdus.append(hdu_morelines)
         if absorption is not None:
-            hdus.append(absorption_to_hdu(absorption, meta))
+            hdus.append(absorption_to_hdu(absorption))
         if modelspectra is not None:
             hdus.append(hdu_data)
         write(hdus, tmpfile, outfile)
@@ -2822,34 +2814,19 @@ def create_output_absorption(records, meta):
     Returns
     -------
     :class:`astropy.table.Table`
-        Table with the columns which identify the object (see ``ABSORPTION_IDCOLS``)
-        and :data:`ABSORPTION_COLUMNS`.
+        Table with the columns which identify the object, as in the other tables
+        (see :data:`fastspecfit.hdf5.ID_COLUMNS`), and :data:`ABSORPTION_COLUMNS`.
 
     """
     index = np.repeat(np.arange(len(meta)), [len(record) for record in records])
     records = np.hstack(records)
     absorption = Table()
-    for col in ABSORPTION_IDCOLS:
+    for col in ID_COLUMNS:
         if col in meta.colnames:
-            values = np.asarray(meta[col])[index]
-            if col != 'TARGETID' and values.dtype.kind in 'iu':
-                values = values.astype(np.int32) # always the same type, for merging
-            absorption[col] = values
+            absorption[col] = np.asarray(meta[col])[index]
     for col, (dtype, unit) in ABSORPTION_COLUMNS.items():
         absorption[col] = Column(records[col], unit=unit)
     return absorption
-
-
-def _split_absorption_ids(absorption, meta):
-    """Separate the columns which are the same for every object in a file (e.g.,
-    SURVEY), which are written to the header; see :func:`read_absorption_table`."""
-    header = {}
-    for col in ABSORPTION_IDCOLS[1:]:
-        if col in meta.colnames and len(np.unique(meta[col])) == 1:
-            value = np.asarray(meta[col])[0]
-            header[col] = str(value) if value.dtype.kind in 'SU' else int(value)
-    absorption = absorption[[col for col in absorption.colnames if col not in header]]
-    return absorption, header
 
 
 def read_absorption_table(F):
@@ -2868,21 +2845,7 @@ def read_absorption_table(F):
     """
     if 'ABSORPTION' not in F:
         return None
-    data = Table(F['ABSORPTION'].read())
-    header = F['ABSORPTION'].read_header()
-
-    # undo _split_absorption_ids
-    absorption = Table()
-    for col in ABSORPTION_IDCOLS:
-        if col in data.colnames:
-            absorption[col] = data[col]
-        elif col in header:
-            value = header[col]
-            value = value.strip() if isinstance(value, str) else np.int32(value)
-            absorption[col] = np.full(len(data), value)
-    for col in ABSORPTION_COLUMNS:
-        absorption[col] = data[col]
-    return absorption
+    return Table(F['ABSORPTION'].read())
 
 
 def select_absorption(absorption, meta):
@@ -2901,7 +2864,7 @@ def select_absorption(absorption, meta):
         Rows of ``absorption`` with these objects, in the original order.
 
     """
-    keys = [col for col in ABSORPTION_IDCOLS if col in absorption.colnames]
+    keys = [col for col in ID_COLUMNS if col in absorption.colnames]
     missing = [col for col in keys if col not in meta.colnames]
     if missing:
         errmsg = f"The {', '.join(missing)} column(s) of the metadata are needed to select the absorption."
