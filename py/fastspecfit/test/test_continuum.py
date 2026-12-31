@@ -360,6 +360,28 @@ class TestSmoothContinuum:
         assert stats['ndof'][0] >= 4 # cubic
         assert stats['dchi2'][0] > stats['ndof'][0]
 
+    def test_connect_cameras(self):
+        """With an emission line where two cameras overlap, the only difference
+        between them is from the flux calibration."""
+        from fastspecfit.continuum import ContinuumTools
+        rng = np.random.default_rng(7)
+        waves = np.arange(3600., 5800., 0.8), np.arange(5760., 7620., 0.8)
+        wave, n = np.hstack(waves), len(waves[0])
+        camerapix = np.array([[0, n], [n, len(wave)]])
+        model = 0.002 * (wave - 5000.)
+        model[n:] += 0.5 # calibration
+        line = 20. * np.exp(-0.5 * ((wave - 5700.) / 100.)**2)
+        flux = model + line + rng.normal(scale=0.2, size=len(wave))
+        ivar, linemask = np.full(len(wave), 25.), np.abs(wave - 5700.) < 500.
+
+        args = wave, flux, ivar * ~linemask, linemask, camerapix
+        default = ContinuumTools.smooth_continuum(*args)
+        result, result_monte = ContinuumTools.smooth_continuum(
+            *args, flux_monte=np.array([flux, 2. * flux]), overlap_ivar=ivar, overlap_sigma=np.ones(len(wave)))
+        assert np.max(np.abs(default - model)) > 0.5
+        assert np.allclose(result, model, atol=0.15)
+        assert np.allclose(result_monte, [result, 2. * result], atol=0.05)
+
     def test_knots_and_coefficients(self, flat_spectrum):
         """The knots and coefficients of each camera reproduce the model."""
         from fastspecfit.continuum import ContinuumTools, eval_smooth_continuum

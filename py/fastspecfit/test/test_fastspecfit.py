@@ -189,7 +189,7 @@ def test_fastqso(fastqso_output):
     assert getdep(header, 'CONSTRAINTS_FILE').endswith('emline-constraints-qso.yaml')
     specphot, lines = [fitsio.read(fastqso_output, ext) for ext in ('SPECPHOT', 'FASTSPEC')]
     assert 'VDISP' not in specphot.dtype.names
-    assert {'HEII_1640_FLUX', 'CIV_1549_WING_FLUX', 'CIV_1549_TOTAL_FWHM'} <= set(lines.dtype.names)
+    assert {'NARROW_BALMER_SNR', 'HEII_1640_FLUX', 'CIV_1549_WING_FLUX', 'CIV_1549_TOTAL_FWHM'} <= set(lines.dtype.names)
     for col in ('PL_SLOPE', 'PL_FLUX', 'FE_FLUX', 'BALMERCONT_FLUX', 'HOTDUST_FLUX', 'WARMDUST_FLUX'):
         assert np.all(specphot[f'{col}_IVAR'] > 0.), col
 

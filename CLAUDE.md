@@ -139,7 +139,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 
 - `emlines.ecsv` — table of all known emission lines (wavelengths, references, labels); shared by all the line lists
 - `emline-constraints.yaml` — default line list, including an optional [OIII] wing: a line is fit only if it is placed in this file. Also sets the role (narrow, broad, or broad_balmer) and priors of each line, doublet bounds, amplitude constraints, and per-group fitting-strategy parameters. Optional sections and settings (`components`, `combined`, and `initial` and `test` of a kinematic group) add components to a line and test whether they are needed (`select_linemodel` in `emlines.py`). Existing files must keep working with the same results
-- `emline-constraints-qso.yaml` — default line list of `fastqso`; a copy of the default one with O I 1304, He II 1640, an optional C IV wing, and narrower masks for the weaker UV lines, so make any other changes in both files
+- `emline-constraints-qso.yaml` — default line list of `fastqso`; a copy of the default one with O I 1304, He II 1640, an optional C IV wing, and narrower masks for the weaker UV lines, and with broad Balmer lines which are always fit (`required`) and narrow ones which are dropped if not needed (`optional_lines`), so make any other changes in both files
 - `emline-constraints-hii.yaml` — line list for HII-region fitting; select with `--constraintsfile`
 - `emline-constraints-v3.yaml` — line list of the catalogs from before version 4.0.0, for `fastqa` and `build_models`; do not use it for new fits
 - `legacysurvey-dr9.yaml` (default) / `legacysurvey-dr10.yaml` / `legacysurvey-dr11.yaml` — photometric filter/band configuration

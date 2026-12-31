@@ -54,7 +54,11 @@ The continuum is the sum of these components, none of which can be negative:
   otherwise it is degenerate with the power law.
 * **Hot and warm dust**, modeled as blackbodies with temperatures of 1200 K and 400 K.
 
-As in ``fastspec``, a smooth continuum is then fit to the residuals.
+As in ``fastspec``, a smooth continuum is then fit to the residuals, separately in each
+camera. If an emission line or a trough covers the end of a camera, then the smooth continuum
+is a straight line across the masked pixels of both cameras, plus the difference in their flux
+calibrations. This is measured where the cameras overlap, because there the lines and the
+absorption are the same in both. (In ``fastspec``, it is held constant instead.)
 
 When using the results, note that:
 
@@ -120,7 +124,7 @@ Emission Lines
 ==============
 
 The lines are the same as :ref:`in fastspec<emission line notes>`, including the optional
-[OIII] wings, with these additions:
+[OIII] wings, with these differences:
 
 * **OI_1304** and **HEII_1640**. OI 1304 is weak and often affected by absorption, so inspect
   any detections.
@@ -129,6 +133,14 @@ The lines are the same as :ref:`in fastspec<emission line notes>`, including the
   wings<multiple components notes>`; the results are in ``DELTA_CIV_WINGCHI2``,
   ``DELTA_CIV_WINGNDOF``, and ``CIV_WING_SNR``. The wing can be on either side of the
   line, and be narrower or broader.
+* **Broad Balmer lines** are always fit, unlike in ``fastspec``, so use their signal-to-noise
+  ratios to find the ones which are detected. The minimum width is 425 km/s (sigma), i.e., a
+  FWHM of 1000 km/s. ``DELTA_LINECHI2``, ``DELTA_LINENDOF``, and ``BROAD_SNR`` are still
+  relative to a model with only narrow lines.
+* **Narrow Balmer lines** are only kept if they improve the fit at 4 sigma and at least one is
+  in emission. Otherwise, their amplitudes and fluxes are zero. The decrease in chi-squared,
+  the number of additional parameters, and the signal-to-noise ratio per pixel are in
+  ``DELTA_NARROW_BALMERCHI2``, ``DELTA_NARROW_BALMERNDOF``, and ``NARROW_BALMER_SNR``.
 * **CIV_1549_TOTAL**, the sum of the two components, or just the main one if there is no
   wing: ``CIV_1549_TOTAL_FLUX``, ``CIV_1549_TOTAL_VSHIFT``, ``CIV_1549_TOTAL_FWHM``, and their
   inverse variances. Use these instead of the separate components, which are not well
