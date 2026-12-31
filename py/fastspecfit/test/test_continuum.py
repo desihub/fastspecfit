@@ -587,3 +587,60 @@ def test_quasar_solver(templates, maxwave):
     assert np.allclose(params, truth, rtol=0.01, atol=0.01)
     assert np.allclose(fitcoeff, coeff, rtol=0.02, atol=0.01)
     assert np.max(np.abs(resid)) < 0.5
+
+
+def test_absorption():
+    """Find narrow lines and a broad trough, and a trough on top of an emission line
+    which can only be found after fitting the line."""
+    from fastspecfit.continuum import (ABSORPTION_BITS, combine_absorption, find_absorption,
+                                       get_absorption_intervals)
+    from fastspecfit.fastspecfit import _mask_line_absorption
+
+    # two cameras which overlap at 1630-1650 A (rest)
+    wave = np.hstack((np.arange(4000., 4950., 0.8), np.arange(4890., 6300., 0.8)))
+    camerapix = np.array([[0, 1188], [1188, len(wave)]])
+    assert wave[1188] == 4890.
+    restwave = wave / 3.
+    ivar = np.full(len(wave), 100.)
+    ivar[(restwave > 1440.) & (restwave < 1441.)] = 0. # does not divide the trough
+    continuum = np.full(len(wave), 10.)
+    line = 30. * np.exp(-0.5 * ((restwave - 1549.) / 8.)**2)
+
+    def within(lo, hi):
+        return (restwave > lo) & (restwave < hi)
+
+    flux = continuum + line
+    flux[within(1430., 1450.)] *= 0.3  # broad
+    flux[within(1640., 1642.)] *= 0.3  # narrow, in both cameras
+    # not near any of the lines with broad troughs
+    flux *= 1. - 0.35 * np.exp(-0.5 * ((restwave - 1960.) / 25.)**2)
+    flux[within(1535., 1545.)] *= 0.5  # still above the continuum
+
+    linemask = within(1500., 1600.)
+    absorbed = find_absorption(restwave, flux, continuum, np.sqrt(ivar) * ~linemask, camerapix)
+    absorbed = combine_absorption(wave, absorbed, ivar > 0., camerapix)
+
+    broad = (absorbed & ABSORPTION_BITS['BROAD']) > 0
+    assert np.all(broad[within(1430., 1450.)])
+    assert not np.any(broad & ~within(1429., 1451.)) # do not mask too much
+    assert np.all(absorbed[within(1640., 1642.)] == ABSORPTION_BITS['NARROW'])
+    assert not np.any(absorbed[linemask])
+    assert not np.any(absorbed[within(1700., 2100.)])
+
+    # the intervals are enough to reproduce the mask
+    intervals = get_absorption_intervals(wave, absorbed, ivar > 0., camerapix)
+    assert np.sum([(lo > 4260.) & (hi < 4380.) for lo, hi, _ in intervals]) == 1
+    mask = np.any([(wave >= lo) & (wave <= hi) for lo, hi, _ in intervals], axis=0)
+    assert np.array_equal(mask, absorbed > 0)
+
+    # now with the emission line
+    data = {'redshift': 2., 'wave': [wave], 'flux': [flux], 'ivar': [ivar], 'camerapix': camerapix,
+            'absorbed': absorbed, 'forest': np.zeros(len(wave), bool),
+            'continuummodel': continuum, 'emlinemodel': line}
+    npix = _mask_line_absorption(data)
+    online = (data['absorbed'] & ABSORPTION_BITS['LINES']) > 0
+    assert npix == np.count_nonzero(online)
+    assert np.all(online[within(1535., 1545.)])
+    assert not np.any(online & ~within(1534., 1546.))
+    assert np.all(data['absorbed'][absorbed > 0] > 0)
+    assert _mask_line_absorption(data) == 0

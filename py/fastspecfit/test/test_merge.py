@@ -50,7 +50,7 @@ def _write_inputs(infile, outdir, mode):
     from fastspecfit.io import write_fastspecfit
     from fastspecfit.mpi import read_to_merge_one
 
-    meta, specphot, fastfit, _ = read_to_merge_one(infile, mode)
+    meta, specphot, fastfit, absorption = read_to_merge_one(infile, mode)
     fastphot = mode == 'fastphot'
 
     # carry over the emission-line file, which write_fastspecfit needs to
@@ -72,9 +72,11 @@ def _write_inputs(infile, outdir, mode):
         else:
             fastfit1 = fastfit.copy()
             fastfit1['TARGETID'] += offset
+        # the second object does not have any absorption
+        absorption1 = None if absorption is None else absorption[:len(absorption) * (1 - offset)]
 
         outfile = os.path.join(outdir, f'input-{ii}.fits')
-        write_fastspecfit(meta1, specphot1, fastfit1, outfile=outfile,
+        write_fastspecfit(meta1, specphot1, fastfit1, absorption=absorption1, outfile=outfile,
                           specprod=SPECPROD, coadd_type=COADD_TYPE,
                           mode=mode, fphotofile='fphoto-test.yaml',
                           template_file='ftemplates-test.fits',
@@ -83,7 +85,7 @@ def _write_inputs(infile, outdir, mode):
                           **kwargs)
         outfiles.append(outfile)
 
-    return outfiles, meta, specphot, fastfit, emlinesfile
+    return outfiles, meta, specphot, fastfit, absorption, emlinesfile
 
 
 def _check_header(hdr, fastphot, emlinesfile):
@@ -123,10 +125,11 @@ def _check_tables(meta, specphot, fastfit, meta0, specphot0, fastfit0):
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
 @pytest.mark.parametrize('ext', ['fits', 'h5'])
-@pytest.mark.parametrize('mode', ['fastspec', 'fastphot', 'fastspec_hii'])
+@pytest.mark.parametrize('mode', ['fastspec', 'fastphot', 'fastspec_hii', 'fastqso'])
 def test_domerge(mode, ext, request, tmp_path):
     """Merge two catalogs and check the primary header and tables."""
     import fitsio
+    from fastspecfit.hdf5 import check_file
     from fastspecfit.io import read_fastspecfit
     from fastspecfit.mpi import _domerge, read_to_merge_one
 
@@ -135,14 +138,31 @@ def test_domerge(mode, ext, request, tmp_path):
     if hii:
         mode = 'fastspec'
     fastphot = mode == 'fastphot'
-    outfiles, meta0, specphot0, fastfit0, emlinesfile = \
+    outfiles, meta0, specphot0, fastfit0, absorption0, emlinesfile = \
         _write_inputs(infile, tmp_path, mode)
 
     mergefile = os.path.join(tmp_path, f'merged.{ext}')
     _domerge(outfiles, specprod=SPECPROD, coadd_type=COADD_TYPE,
              mergefile=mergefile, mode=mode)
 
+    # any number of rows for each object
+    absorption = read_fastspecfit(mergefile, read_absorption=True).absorption
+    if mode == 'fastqso':
+        # constant columns are in the header, except in merged catalogs
+        header = fitsio.read_header(outfiles[0], ext='ABSORPTION')
+        assert header['TILEID'] == meta0['TILEID'][0]
+        assert len(absorption0) > 0
+        assert absorption.colnames == absorption0.colnames
+        assert 'TILEID' in absorption.colnames
+        for col in absorption.colnames:
+            assert np.array_equal(absorption[col], absorption0[col]), col
+        for row, nrow in enumerate((len(absorption0), 0)):
+            assert len(read_fastspecfit(mergefile, rows=[row], read_absorption=True).absorption) == nrow
+    else:
+        assert absorption is None
+
     if ext == 'h5':
+        assert check_file(mergefile) == []
         cat = read_fastspecfit(mergefile)
         cat.meta.remove_column('SPECPROD') # added by read_fastspecfit
         assert cat.mode.name == mode
