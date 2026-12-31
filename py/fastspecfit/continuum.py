@@ -1769,6 +1769,7 @@ def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., m
     maxvel, maxwave = 25000., 2900.
     widths = {'narrow': (5, 11), 'broad': (15, 45)} # [pixels]
     nmedian, nskip = 201, 5 # width of the running median, which is subsampled for speed
+    nedge = 2 # number of pixels to average on either side when trimming the ends
 
     trough = np.any((restwave < lines[:, np.newaxis]) &
                     (restwave > lines[:, np.newaxis] * (1. - maxvel / C_LIGHT)), axis=0)
@@ -1799,7 +1800,17 @@ def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., m
                 count = np.zeros(e - s + 1, int)
                 count[:-width] += bad
                 count[width:] -= bad
-                bad = (np.cumsum(count)[:-1] > 0) & (weight > 0.)
+                bad = np.cumsum(count)[:-1] > 0
+                # but a window can extend beyond the absorption, so trim the ends
+                # to where the average of a few pixels is at least half as deep
+                lo = np.maximum(np.arange(e - s) - nedge, 0)
+                hi = np.minimum(np.arange(e - s) + nedge + 1, e - s)
+                low = sums[0, hi] - sums[0, lo] < -0.5 * mindepth * (sums[1, hi] - sums[1, lo])
+                for start, stop in np.flatnonzero(np.diff(np.pad(bad, 1).astype(int))).reshape(-1, 2):
+                    inside = start + np.flatnonzero(low[start:stop])
+                    if len(inside) > 0:
+                        bad[start:inside[0]] = bad[inside[-1]+1:stop] = False
+                bad &= weight > 0.
                 absorbed[s:e][bad] |= ABSORPTION_BITS[kind.upper()]
     return absorbed
 
