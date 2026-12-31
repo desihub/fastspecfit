@@ -145,8 +145,11 @@ The lines are the same as :ref:`in fastspec<emission line notes>`, including the
   FWHM of 1000 km/s. ``DELTA_LINECHI2``, ``DELTA_LINENDOF``, and ``BROAD_SNR`` are still
   relative to a model with only narrow lines, but only at H-alpha, H-beta, and H-gamma, so
   they are zero if none of these is in the spectrum.
-* **Narrow Balmer lines** are only kept if they improve the fit at 4 sigma and at least one is
-  in emission. Otherwise, their amplitudes and fluxes are zero. The decrease in chi-squared,
+* **Narrow lines** (including [OIII], unless it has a wing) all have the same velocity and width.
+* **Narrow Balmer lines** cannot be negative, and are only kept if they improve the fit at 4 sigma.
+  Otherwise, their amplitudes and fluxes are zero, and the inverse variances of the fluxes (e.g.,
+  HBETA_FLUX_IVAR) are for a line with the same width as the other narrow lines, for upper
+  limits. These do not include the uncertainty of the broad lines. The decrease in chi-squared,
   the number of additional parameters, and the signal-to-noise ratio per pixel are in
   ``DELTA_NARROW_BALMERCHI2``, ``DELTA_NARROW_BALMERNDOF``, and ``NARROW_BALMER_SNR``.
 * **CIV_1549_TOTAL**, the sum of the two components, or just the main one if there is no

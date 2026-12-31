@@ -239,18 +239,22 @@ class EmlineConstraints:
         # Lines of the narrow_broad profile which are dropped if they are not needed,
         # and the criteria, with the same keys, e.g., 'narrow_broad.narrow_balmer'.
         self.droppable_lines, self.droppable_tests = {}, {}
+        self.nonnegative_lines = set()
         for pname, profile in self.profiles.items():
             for name, entry in (profile.get('optional_lines') or {}).items():
                 gname = f'{pname}.{name}'
                 if pname != 'narrow_broad' or not isinstance(entry, dict) or not entry.get('lines') or \
-                        not set(entry) <= {'lines', 'test'}:
+                        not set(entry) <= {'lines', 'test', 'nonnegative'} or \
+                        not isinstance(entry.get('nonnegative', False), bool):
                     self._raise(f"optional lines '{gname}' must be in the narrow_broad profile, and "
-                                'have lines and (optionally) a test.')
+                                'have lines and (optionally) a test and nonnegative (true or false).')
                 if (re.fullmatch('[a-z][a-z0-9_]*', name) is None or name in ('line', 'kine', 'broad') or
                         f'global.{name}' in self.group_tests):
                     self._raise(f"optional lines '{gname}' must have a unique name with lower-case letters, "
                                 'numbers, and underscores, other than line, kine, or broad.')
                 self.droppable_lines[gname] = list(entry['lines'])
+                if entry.get('nonnegative', False):
+                    self.nonnegative_lines.update(entry['lines'])
                 self.droppable_tests[gname] = self._parse_test(entry.get('test'), gname, self.DROPPABLE_TEST)
 
         # Lines which are left out of the line mask.
@@ -1169,6 +1173,12 @@ class EMFitTools(object):
                 amp_idx = self.line_table['params'][line, ParamType.AMPLITUDE]
                 initials[amp_idx] = amp
                 bounds[amp_idx] = np.array([-mx if allow_negative else 0., mx])
+
+        # Lines which must be in emission, even if other lines can be negative.
+        for line in self.constraints.nonnegative_lines & set(self.line_map):
+            amp = self.line_table['params'][self.line_map[line], ParamType.AMPLITUDE]
+            bounds[amp, 0] = 0.
+            initials[amp] = max(initials[amp], 0.)
 
         # Doublet ratio bounds and initial values from the constraint file.
         doublet_bounds = {
@@ -2451,13 +2461,14 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
     optional groups therefore cannot change which objects have broad lines. The
     broad lines are always kept if they are ``required``, as for quasars.
 
-    If there are broad lines, we next drop any ``optional_lines`` of that profile
-    (i.e., the narrow Balmer lines of quasars) which are not needed; see
-    :func:`test_droppable`.
-
     Next, we test each optional group in turn, which only requires fitting a few
     lines (see :func:`test_group`). If any are needed, we fit all the lines once
     more, starting from the results of the tests.
+
+    Finally, if there are broad lines, we drop any ``optional_lines`` of that profile
+    (i.e., the narrow Balmer lines of quasars) which are not needed; see
+    :func:`test_droppable`. This is last because these lines can have the same
+    kinematics as, e.g., [OIII], and then depend on whether it has a wing.
 
     Parameters
     ----------
@@ -2542,20 +2553,6 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
             adopted.append(BROAD_MODEL)
             profile_name = 'narrow_broad'
 
-            for gname, lines in constraints.droppable_lines.items():
-                I = np.array([EMFit.line_map[line] for line in lines if line in EMFit.line_map], dtype=int)
-                if not np.any(EMFit.line_in_range[I]):
-                    continue
-                dropped += lines
-                without = fit_starts(profile_name)
-                keep, tests[gname] = test_droppable(
-                    EMFit, gname, I, best, without, emlinewave, emlineflux, emlineivar, redshift)
-                if keep:
-                    dropped = dropped[:-len(lines)]
-                    adopted.append(gname)
-                else:
-                    best = without
-
     linemodel, emlineflux_model = best[:2]
     initials = linemodel['value'].value.copy()
     groups, separate = [], []
@@ -2587,6 +2584,23 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
     if groups:
         best = fit(profile_name, groups, separate, initials)
         adopted += groups
+
+    for gname, lines in constraints.droppable_lines.items() if profile_name == 'narrow_broad' else ():
+        I = np.array([EMFit.line_map[line] for line in lines if line in EMFit.line_map], dtype=int)
+        if not np.any(EMFit.line_in_range[I]):
+            continue
+        dropped += lines
+        # start from the solution with these lines (parameters which are not in the model are zero)
+        values = best[0]['value'].value
+        values = np.clip(np.where(values != 0., values, initial_guesses), *param_bounds.T)
+        without = fit(profile_name, groups, separate, values)
+        keep, tests[gname] = test_droppable(
+            EMFit, gname, I, best, without, emlinewave, emlineflux, emlineivar, redshift)
+        if keep:
+            dropped = dropped[:-len(lines)]
+            adopted.append(gname)
+        else:
+            best = without
 
     if optional_groups:
         log.info(f'Adopting the {" + ".join(["narrow", *adopted])} line model.')
@@ -2650,6 +2664,56 @@ def test_droppable(EMFit, gname, ilines, best, without, emlinewave, emlineflux, 
               f'delta-chi2={delta_chi2:.1f}, delta-ndof={delta_ndof:.0f}, S/N={snr:.1f}')
 
     return keep, (delta_chi2, delta_ndof, snr)
+
+
+def dropped_flux_limits(EMFit, gname, fastfit, linemodel, initial_guesses, redshift,
+                        emlinewave, emlineivar, resolution_matrix, camerapix):
+    """Write the uncertainties of the fluxes (which are zero) of optional lines which
+    were dropped, so that they can be used as upper limits.
+
+    These are the formal uncertainties of lines with the same width as the other
+    lines of their kinematic group (or the starting width, if there are none); see
+    :func:`line_flux_error`. They do not include the covariance with, e.g., the
+    broad Balmer lines.
+
+    Parameters
+    ----------
+    EMFit : :class:`EMFitTools`
+        Emission-line fitting tools instance.
+    gname : str
+        Name of the optional lines, e.g., ``'narrow_broad.narrow_balmer'``.
+    fastfit
+        Output table (modified in place).
+    linemodel : :class:`astropy.table.Table`
+        Best-fit line model, without these lines.
+    initial_guesses : :class:`numpy.ndarray`
+        Initial values of all the parameters.
+    redshift : float
+        Redshift of the observed spectrum.
+    emlinewave, emlineivar : :class:`numpy.ndarray`
+        Observed wavelength and inverse variance.
+    resolution_matrix, camerapix
+        Resolution matrix and starting and ending pixels of each camera.
+
+    """
+    lines = EMFit.constraints.droppable_lines[gname]
+    params = EMFit.line_table['params'].value
+    groups = [g for name, g in EMFit.constraints.group_lines.items()
+              if name.startswith(gname.partition('.')[0] + '.')]
+    for line in lines:
+        iline = EMFit.line_map.get(line)
+        if iline is None or not EMFit.line_in_range[iline] or fastfit[f'{line.upper()}_NPIX'] == 0:
+            continue
+        _, vshift, sigma = initial_guesses[params[iline]]
+        for name in next((g for g in groups if line in g), ()):
+            other = EMFit.line_map.get(name)
+            if name not in lines and other is not None and EMFit.line_in_range[other]:
+                _, vshift, sigma = linemodel['value'].value[params[other]]
+                break
+        linewave = EMFit.line_table['restwave'][iline] * (1. + redshift) * (1. + vshift / C_LIGHT)
+        err = np.ravel(line_flux_error(linewave, sigma, emlinewave, emlineivar, resolution_matrix, camerapix))[0]
+        if np.isfinite(err) and err > 0.:
+            fastfit[f'{line.upper()}_FLUX_IVAR'] = 1. / err**2
 
 
 def interpolate_masked_flux(wave, flux, good, camerapix):
@@ -3168,6 +3232,12 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
         emlineflux, emlineivar, specflux_nolines,
         redshift, resolution_matrix, camerapix, results_monte=results_monte,
         absorbed=absorbed)
+
+    if nmonte > 0:
+        for gname in constraints.droppable_lines:
+            if gname in tests and gname not in adopted:
+                dropped_flux_limits(EMFit, gname, fastfit, linemodel_pref, initial_guesses, redshift,
+                                    emlinewave, emlineivar, resolution_matrix, camerapix)
 
     msg = []
     dv = C_LIGHT*(np.array([line_stats['UV_Z'][0], line_stats['BROAD_Z'][0], line_stats['NARROW_Z'][0]])-redshift) / (1. + redshift)

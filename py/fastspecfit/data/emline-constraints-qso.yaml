@@ -360,7 +360,9 @@ global:
 # group, they can be in the same kinematic group as other lines; if the anchor is dropped,
 # then another line of the group replaces it. Each entry is a name, a list of lines, and a
 # test, with nsigma (default 4) and min_snr (default 0), as above. The results are in
-# columns with the same names as for an optional group.
+# columns with the same names as for an optional group. They are tested last, with any
+# optional groups in the model. With nonnegative: true (default false), their amplitudes
+# cannot be negative, whether or not allow_negative is set.
 #
 # Amplitude bounds (data-derived; see also allow_negative) are set in _initial_guesses_and_bounds
 # and are not specified here.
@@ -439,17 +441,16 @@ profiles:
   narrow_broad:
   # ---------------------------------------------------------------------------
   # Always used for quasars (see required, above) if any Balmer lines are in range.
-  # Three kinematic groups: all narrow lines (Balmer + HeI + forbidden) share
-  # Halpha; [OIII] 4959,5007 have separate kinematics; broad Balmer lines
-  # share Halpha_broad. The [OIII] doublet is kept separate because it
-  # frequently shows an outflow component distinct from the other forbidden lines.
+  # Two kinematic groups: all narrow lines (Balmer + He + forbidden) share Halpha;
+  # broad Balmer lines share Halpha_broad. Unlike in the default line list, [OIII]
+  # 4959,5007 are not separate, because otherwise the narrow Balmer lines can fit the
+  # profile of the broad ones; but they are if they have a wing (see above).
 
     kinematic_groups:
 
       - name: narrow_all
         role: narrow
-        # All narrow lines — Balmer, HeI, and forbidden — share one kinematic
-        # anchor. [OIII] 4959,5007 are excluded (handled in oiii_doublet below).
+        # All narrow lines — Balmer, He, and forbidden — share one kinematic anchor.
         anchor: halpha
         bounds:
           sigma:  {min: 1.0,    max: 750.0}
@@ -461,6 +462,8 @@ profiles:
           - oii_3729
           - neiii_3869
           - neiii_3968    # amplitude also constrained via amplitude_constraints.fixed
+          - oiii_4959    # amplitude also constrained via amplitude_constraints.fixed
+          - oiii_5007
           - oiii_4363
           - oi_6300
           - oi_6364       # amplitude also constrained via amplitude_constraints.fixed
@@ -476,18 +479,6 @@ profiles:
           - hbeta
           - hei_5876
         # Keep all narrow lines fully tied in the final pass.
-        prior: {vshift: 100.0, sigma: 100.0}
-        final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
-
-      - name: oiii_doublet
-        role: narrow
-        anchor: oiii_5007
-        bounds:
-          sigma:  {min: 1.0,    max: 750.0}
-          vshift: {min: -500.0, max: 500.0}
-        members:
-          - oiii_4959   # amplitude also constrained via amplitude_constraints.fixed
-        # Keep the doublet fully tied at all times.
         prior: {vshift: 100.0, sigma: 100.0}
         final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
 
@@ -515,6 +506,7 @@ profiles:
     optional_lines:
       narrow_balmer:
         lines: [halpha, hbeta, hgamma, hdelta, hepsilon, h8]
+        nonnegative: true
         test: {nsigma: 4.0, min_snr: 0.0}
 
     free_lines:  []

@@ -714,17 +714,17 @@ def test_select_broad_model(wing_constraints, tmp_path, test, adopt):
     assert np.isclose(values('halpha_broad')[2], 800. if adopt else 0., rtol=0.1)
 
 
-@pytest.mark.parametrize('narrow_amp', [10., 0.])
+@pytest.mark.parametrize('narrow_amp', [10., 0., -1.])
 def test_required_broad_lines(wing_constraints, tmp_path, narrow_amp):
     """The broad Balmer lines of quasars are always fit, and the narrow ones are
-    only kept if they are needed."""
+    only kept if they are needed, and cannot be negative."""
     import copy
     from fastspecfit.emlines import BROAD_MODEL
     raw = copy.deepcopy(wing_constraints)
     profile = raw['profiles']['narrow_broad']
     group, = [g for g in profile['kinematic_groups'] if g['name'] == 'broad_balmer']
     group.update(required=True, test={'min_snr': 50.}) # the test fails
-    profile['optional_lines'] = {'narrow_balmer': {'lines': ['halpha']}}
+    profile['optional_lines'] = {'narrow_balmer': {'lines': ['halpha'], 'nonnegative': True}}
 
     lines = [('halpha', narrow_amp, 0., 80.), ('halpha_broad', 3., 0., 1500.),
              ('nii_6584', 5., 0., 80.), ('nii_6548', 5. * 0.32975, 0., 80.)]
@@ -733,7 +733,7 @@ def test_required_broad_lines(wing_constraints, tmp_path, narrow_amp):
     assert adopted == ({BROAD_MODEL, name} if narrow_amp > 0. else {BROAD_MODEL})
     assert name in tests
     assert np.isclose(values('halpha_broad')[2], 1500., rtol=0.1)
-    assert np.isclose(values('halpha')[0], narrow_amp, rtol=0.1)
+    assert np.isclose(values('halpha')[0], max(narrow_amp, 0.), rtol=0.1)
     # H-alpha is the anchor of these lines, but they do not depend on it
     assert np.allclose(values('nii_6584')[[0, 2]], (5., 80.), rtol=0.1)
 
