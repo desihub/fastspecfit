@@ -1408,7 +1408,7 @@ class EMFitTools(object):
                          specflux_nolines, redshift, resolution_matrices, camerapix,
                          results_monte=None, nminpix=7, nsigma=3., moment_nsigma=5.,
                          limitsigma_narrow_default=75., limitsigma_broad_default=1200.,
-                         min_profile_frac=0.25, minsnr_cont_ew=1.):
+                         min_profile_frac=0.25, minsnr_cont_ew=1., absorbed=None):
         """Populate the output table with per-line flux measurements and uncertainties.
 
         If more than 30% of the pixels within ``nsigma`` of a line are masked,
@@ -1416,6 +1416,9 @@ class EMFitTools(object):
         quantities are only reported if its parameters are all tied to other
         lines or if at least ``min_profile_frac`` of its (intrinsic) profile
         falls on unmasked pixels; otherwise, the line is dropped.
+
+        ``absorbed`` pixels are masked, but ``emlineflux`` has the best-fitting
+        model there, so the limit is 70% if the others are at most 30%.
 
         Equivalent widths are only reported if the continuum is positive and its
         signal-to-noise ratio is at least ``minsnr_cont_ew``, because they diverge
@@ -1502,6 +1505,9 @@ class EMFitTools(object):
         emlinewave_s = emlinewave[Wsrt]
         emlineflux_s = emlineflux[Wsrt]
         emlineivar_s = emlineivar[Wsrt]
+        nodata_s = emlineivar_s == 0.
+        if absorbed is not None:
+            nodata_s &= ~absorbed[Wsrt]
         emlineflux_model_s = emlineflux_model[Wsrt]
         specflux_nolines_s = specflux_nolines[Wsrt]
 
@@ -1578,7 +1584,8 @@ class EMFitTools(object):
                     flux = np.sqrt(2. * np.pi) * parameters[line_amp] * linezwave * linesigma0 / C_LIGHT
 
                 # Are the pixels too heavily masked?
-                if line_s == line_e or np.sum(emlineivar_s[line_s:line_e] == 0.) > 0.3 * (line_e - line_s):
+                if (line_s == line_e or np.sum(nodata_s[line_s:line_e]) > 0.3 * (line_e - line_s) or
+                        np.sum(emlineivar_s[line_s:line_e] == 0.) > 0.7 * (line_e - line_s)):
                     patchindx = [] # return null patch
                 else:
                     if len(patchindx) >= nminpix: # magic number: require at least XX pixels centered on the line
@@ -2363,7 +2370,8 @@ def test_group(EMFit, gname, profile_name, siblings, linemodel, emlineflux_model
 
 
 def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflux,
-                     emlineivar, redshift, resolution_matrix, camerapix, broadlinefit=True):
+                     emlineivar, redshift, resolution_matrix, camerapix, broadlinefit=True,
+                     previous=None):
     """Fit the emission lines, and choose which of the optional ones are needed.
 
     First, we fit the spectrum with and without the broad Balmer lines (i.e., with
@@ -2389,6 +2397,10 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
         Resolution matrix and starting and ending pixels of each camera.
     broadlinefit : bool, optional
         If ``False``, do not fit the broad Balmer lines.
+    previous : :class:`numpy.ndarray` or None, optional
+        Parameters from a previous fit of the same lines with a different mask. If
+        given, then also start from these velocity shifts and line widths, and keep
+        the better solution. The centers of the priors do not change.
 
     Returns
     -------
@@ -2406,6 +2418,17 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
     weights = np.sqrt(emlineivar)
     constraints = EMFit.constraints
     optional_groups = set(constraints.group_tests)
+
+    starts = [initial_guesses]
+    if previous is not None:
+        # the lines which were not in the model are zero
+        I = (EMFit.param_table['type'] != ParamType.AMPLITUDE) & (previous != 0.)
+        start = initial_guesses.copy()
+        start[I] = np.clip(previous[I], *param_bounds[I].T)
+        starts.append(start)
+
+    def fit_starts(profile_name):
+        return min([fit(profile_name, initials=start) for start in starts], key=lambda result: result[-1])
 
     def fit(profile_name, groups=(), separate=(), initials=initial_guesses):
         """Fit all the lines of a profile and some of the optional groups."""
@@ -2427,9 +2450,9 @@ def select_linemodel(EMFit, initial_guesses, param_bounds, emlinewave, emlineflu
     adopted = []
     profile_name = 'narrow_only'
 
-    best = fit(profile_name)
+    best = fit_starts(profile_name)
     if broadlinefit:
-        broad = fit('narrow_broad')
+        broad = fit_starts('narrow_broad')
         adopt, *tests[BROAD_MODEL] = test_broad_model(
             EMFit, best[0], best[1], broad[0], broad[1], emlinewave, emlineflux, emlineivar,
             redshift, constraints.broad_test['min_snr'], constraints.broad_test['min_sigma'],
@@ -2643,7 +2666,7 @@ def linefit(EMFit, linemodel, initial_guesses, param_bounds,
 def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                    phot, emline_table, constraints, minsnr_relax=5.,
                    continuummodel_monte=None, smooth_continuum_monte=None, specflux_monte=None,
-                   synthphot=True, broadlinefit=True,
+                   synthphot=True, broadlinefit=True, nonnegative=False,
                    debug_plots=False):
     """Fit emission lines in a continuum-subtracted DESI spectrum.
 
@@ -2686,6 +2709,10 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     broadlinefit : bool, optional
         If ``True``, attempt to fit broad Balmer components. Defaults to
         ``True``.
+    nonnegative : bool, optional
+        If ``True``, do not allow negative amplitudes, even if the constraints file
+        does, e.g., to not fit an absorption trough with an emission line. Defaults
+        to ``False``.
     debug_plots : bool, optional
         If ``True``, write diagnostic QA plots. Defaults to ``False``.
 
@@ -2714,6 +2741,13 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
 
     # portion of actual flux predicted to be due to emission lines
     emlineflux = specflux - continuummodel - smooth_continuum
+
+    # Mask the Lyman-alpha forest and absorption lines of quasars; see
+    # fastspecfit.continuum.continuum_fastqso.
+    absorbed = np.zeros(len(specflux), bool)
+    if 'absorbed' in data:
+        absorbed = ((data['absorbed'] > 0) | data['forest']) & (emlineivar > 0.)
+        emlineivar[absorbed] = 0.
 
     # Masked pixels have zero inverse variance, so they do not contribute to the
     # fitting or to any chi2. We only interpolate over them in the flux, which
@@ -2755,6 +2789,11 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
         initial_linevshift_narrow=data['linevshift_narrow'],
         initial_linevshift_balmer_broad=data['linevshift_balmer_broad'])
 
+    if nonnegative:
+        I = EMFit.param_table['type'] == ParamType.AMPLITUDE
+        param_bounds[I, 0] = np.maximum(param_bounds[I, 0], 0.)
+        initial_guesses[I] = np.clip(initial_guesses[I], *param_bounds[I].T)
+
     # Fit the spectrum with and without the broad Balmer lines and any optional
     # kinematic groups, and only keep the ones which are needed.
     if not broadlinefit:
@@ -2764,7 +2803,8 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
 
     best, adopted, tests = select_linemodel(
         EMFit, initial_guesses, param_bounds, emlinewave, emlineflux, emlineivar,
-        redshift, resolution_matrix, camerapix, broadlinefit=broadlinefit and data['balmerbroad'])
+        redshift, resolution_matrix, camerapix, broadlinefit=broadlinefit and data['balmerbroad'],
+        previous=data.get('linevalues'))
 
     linemodel_pref, emlineflux_model_pref, nfree_pref, chi2_pref = best
     adopt_broad = BROAD_MODEL in adopted
@@ -2912,6 +2952,14 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
                               context=f'targetid={data["uniqueid"]}, profile={profile_name}, '
                                       f'nfreed={nfreed}'))
 
+    # for finding absorption on top of the emission lines, and then fitting them again
+    data['emlinemodel'] = emlineflux_model_pref
+    data['linevalues'] = linemodel_pref['value'].value.copy()
+
+    # The absorbed part of a line is known from the rest of the line, so use the
+    # model there for the boxcar flux.
+    emlineflux[absorbed] = emlineflux_model_pref[absorbed]
+
     # Residual spectrum with no emission lines
     specflux_nolines = specflux - emlineflux_model_pref
 
@@ -2945,6 +2993,9 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
         obsamps_monte = np.array(obsamps_monte)
         line_fluxes_monte = np.array(line_fluxes_monte)
 
+        for emlineflux_monte1, emlineflux_model_monte1 in zip(emlineflux_monte, emlineflux_model_monte):
+            emlineflux_monte1[absorbed] = emlineflux_model_monte1[absorbed]
+
         specflux_nolines_monte = specflux_monte - emlineflux_model_monte
 
         results_monte = (values_monte, obsamps_monte, line_fluxes_monte,
@@ -2956,7 +3007,8 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
     line_stats = EMFit.populate_emtable(
         fastfit, linemodel_pref, emlineflux_model_pref, emlinewave,
         emlineflux, emlineivar, specflux_nolines,
-        redshift, resolution_matrix, camerapix, results_monte=results_monte)
+        redshift, resolution_matrix, camerapix, results_monte=results_monte,
+        absorbed=absorbed)
 
     msg = []
     dv = C_LIGHT*(np.array([line_stats['UV_Z'][0], line_stats['BROAD_Z'][0], line_stats['NARROW_Z'][0]])-redshift) / (1. + redshift)

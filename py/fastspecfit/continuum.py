@@ -1726,6 +1726,15 @@ def build_quasar_component(templates, redshift, igm, dust_slope=QuasarContinuum.
         templates.fewave, templates.fe[QuasarContinuum.FE_TEMPLATE], dust_slope=dust_slope)
 
 
+# Do not fit the emission lines blueward of this rest-frame wavelength. The pixels
+# just blueward of Lyman-alpha are needed to constrain it, and any strong absorption
+# there is masked.
+FOREST_MAXWAVE = 1205. # [Angstrom]
+
+# How the absorption in the spectrum of a quasar was found (bit values).
+ABSORPTION_BITS = {'NARROW': 1, 'BROAD': 2, 'LINES': 4}
+
+
 def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., mindepth=0.25):
     """Find absorption lines in the spectrum of a quasar.
 
@@ -1749,8 +1758,9 @@ def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., m
 
     Returns
     -------
-    :class:`numpy.ndarray` [nspec]
-        ``True`` for the pixels with absorption.
+    :class:`numpy.ndarray` [nspec] of int
+        ``NARROW`` and ``BROAD`` bits of :data:`ABSORPTION_BITS`; zero for the
+        pixels without absorption.
 
     """
     from scipy.ndimage import median_filter
@@ -1764,7 +1774,7 @@ def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., m
                     (restwave > lines[:, np.newaxis] * (1. - maxvel / C_LIGHT)), axis=0)
     blue = restwave < maxwave
 
-    absorbed = np.zeros(len(specflux), bool)
+    absorbed = np.zeros(len(specflux), np.uint8)
     for s, e in camerapix:
         if not np.any(blue[s:e]):
             continue
@@ -1789,12 +1799,61 @@ def find_absorption(restwave, specflux, model, specistd, camerapix, minsnr=5., m
                 count = np.zeros(e - s + 1, int)
                 count[:-width] += bad
                 count[width:] -= bad
-                absorbed[s:e] |= (np.cumsum(count)[:-1] > 0) & (weight > 0.)
+                bad = (np.cumsum(count)[:-1] > 0) & (weight > 0.)
+                absorbed[s:e][bad] |= ABSORPTION_BITS[kind.upper()]
+    return absorbed
+
+
+def get_absorption_intervals(wave, absorbed, good, camerapix):
+    """Convert a mask of the absorption into a list of wavelength intervals.
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray` [nspec]
+        Wavelengths.
+    absorbed : :class:`numpy.ndarray` [nspec] of int
+        Bits of :data:`ABSORPTION_BITS`, or zero for no absorption.
+    good : :class:`numpy.ndarray` [nspec] of bool
+        Pixels with data. The others do not divide an interval.
+    camerapix : array-like [ncamera, 2]
+        First and last (exclusive) pixel of each camera.
+
+    Returns
+    -------
+    :class:`list` of :class:`tuple`
+        First and last (inclusive) wavelengths and the bits of each interval, in
+        order of wavelength. Overlapping intervals, i.e., in different cameras, are
+        combined.
+
+    """
+    intervals = []
+    for s, e in camerapix:
+        pix = s + np.flatnonzero(good[s:e] | (absorbed[s:e] > 0))
+        edges = np.flatnonzero(np.diff(np.pad(absorbed[pix] > 0, 1).astype(int)))
+        for lo, hi in edges.reshape(-1, 2):
+            pix1 = pix[lo:hi]
+            intervals.append((wave[pix1[0]], wave[pix1[-1]], np.bitwise_or.reduce(absorbed[pix1])))
+
+    combined = []
+    for lo, hi, bits in sorted(intervals):
+        if combined and lo <= combined[-1][1]:
+            combined[-1] = (combined[-1][0], max(hi, combined[-1][1]), combined[-1][2] | bits)
+        else:
+            combined.append((lo, hi, bits))
+    return combined
+
+
+def combine_absorption(wave, absorbed, good, camerapix):
+    """Mask the same wavelengths in every camera, so that the mask is exactly the
+    intervals from :func:`get_absorption_intervals`, which are written out."""
+    absorbed = absorbed.copy()
+    for lo, hi, bits in get_absorption_intervals(wave, absorbed, good, camerapix):
+        absorbed[(wave >= lo) & (wave <= hi)] |= bits
     return absorbed
 
 
 def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltachi2min=25.,
-                        tauv_bounds=None):
+                        tauv_bounds=None, absorbed=None):
     """Preliminary fit of the spectrum of a quasar, without the photometry.
 
     This rejects absorption lines and measures the width of the iron lines, neither
@@ -1817,6 +1876,8 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
         Minimum improvement in chi2 needed to measure the iron width.
     tauv_bounds : tuple or None, optional
         See :class:`QuasarSolver`.
+    absorbed : :class:`numpy.ndarray` [nspec] of int or None, optional
+        Absorption which is already known, e.g., from fitting the emission lines.
 
     Returns
     -------
@@ -1825,26 +1886,33 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
         that it can be used for the Monte Carlo realizations.
     fit : tuple
         Output of :meth:`QuasarSolver.solve`.
-    absorbed : :class:`numpy.ndarray` [nspec]
-        ``True`` for the rejected pixels.
+    absorbed : :class:`numpy.ndarray` [nspec] of int
+        Rejected pixels, including the input ones; see :data:`ABSORPTION_BITS`.
 
     """
     # rest-frame wavelengths with strong iron emission, and minimum number of pixels
     fe_windows, fe_minpix = ((2200., 3100.), (4434., 4684.), (5100., 5400.)), 500
 
-    restwave = np.hstack(CTools.data['wave']) / (1. + component.redshift)
-    absorbed = np.zeros(len(specflux), bool)
+    wave = np.hstack(CTools.data['wave'])
+    restwave = wave / (1. + component.redshift)
+    good = np.hstack(CTools.data['ivar']) > 0.
+    camerapix = CTools.data['camerapix']
+    if absorbed is None:
+        absorbed = np.zeros(len(specflux), np.uint8)
     for niter in range(maxiter + 1):
-        solver = QuasarSolver(CTools, component, specistd * ~absorbed, tauv_bounds=tauv_bounds)
+        solver = QuasarSolver(CTools, component, specistd * (absorbed == 0), tauv_bounds=tauv_bounds)
         fit = solver.solve(specflux=specflux)
         if niter == maxiter:
             break # always fit without all the rejected pixels
         model = CTools.continuum_to_spectroscopy(fit[4])
-        new = find_absorption(restwave, specflux, model, solver.specistd, CTools.data['camerapix'])
-        # do not reject most of the spectrum if the model is wrong
-        if not np.any(new) or np.count_nonzero(absorbed | new) > 0.5 * np.count_nonzero(specistd > 0.):
+        new = find_absorption(restwave, specflux, model, solver.specistd, camerapix)
+        if not np.any(new):
             break
-        absorbed |= new
+        new = combine_absorption(wave, absorbed | new, good, camerapix)
+        # do not reject most of the spectrum if the model is wrong
+        if np.count_nonzero(specistd[new > 0]) > 0.5 * np.count_nonzero(specistd):
+            break
+        absorbed = new
 
     npix = sum(np.count_nonzero((restwave > lo) & (restwave < hi) & (solver.specistd > 0.))
                for lo, hi in fe_windows)
@@ -2732,6 +2800,13 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
         Fitted parameters, model spectra, and uncertainties. The coefficients are
         the ones of :class:`fastspecfit.components.QuasarContinuum`.
 
+    Notes
+    -----
+    This sets two items of ``CTools.data``, which are also used to fit the emission
+    lines: ``forest``, the pixels blueward of ``FOREST_MAXWAVE``; and ``absorbed``, the
+    pixels with absorption (see :data:`ABSORPTION_BITS`). If ``absorbed`` is already
+    defined, then those pixels are masked from the start.
+
     """
     data = CTools.data
     zp1 = 1. + redshift
@@ -2746,6 +2821,8 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     # Do not fit the Lyman-alpha forest, where the model is the power law multiplied
     # by the mean transmission of the intergalactic medium.
     forest = specwave <= 1216. * zp1
+    data['forest'] = specwave < FOREST_MAXWAVE * zp1
+    data.setdefault('absorbed', np.zeros(len(specwave), np.uint8))
     specivar = specivar_nolinemask * np.logical_not(np.hstack(data['linemask']) | forest)
     specistd = np.sqrt(specivar)
 
@@ -2779,11 +2856,13 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     t0 = time.time()
     tauv_bounds = CTools.tauv_bounds
     specsolver, specfit, absorbed = fit_quasar_spectrum(
-        CTools, component, specflux, specistd, tauv_bounds=tauv_bounds)
+        CTools, component, specflux, specistd, tauv_bounds=tauv_bounds, absorbed=data['absorbed'])
+    data['absorbed'] = absorbed
+    nabsorbed = np.count_nonzero((absorbed > 0) & (specivar_nolinemask > 0.))
     fe_sigma, contmodel = specfit[2], specfit[4]
     specistd = specsolver.specistd
 
-    log.info(f'Rejected {np.count_nonzero(absorbed):,d} pixels with absorption [{_uid(data)}].')
+    log.info(f'Rejected {nabsorbed:,d} pixels with absorption [{_uid(data)}].')
     log.debug(fsftime('fit_quasar_spectrum', time.time()-t0))
 
     fe_sigma_ivar = 0.
@@ -2841,7 +2920,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     # A flux of zero can be a measurement, but not without any data.
     fitted = dict(zip(names, solver.keep))
     columns = {'PL_SLOPE': slope, 'TAUV': tauv, 'FE_SIGMA': fe_sigma, 'FE_SIGMA_IVAR': fe_sigma_ivar,
-               'DUST_SLOPE': component.dust_slope, 'NPIX_ABSORBED': np.count_nonzero(absorbed)}
+               'DUST_SLOPE': component.dust_slope, 'NPIX_ABSORBED': nabsorbed}
     columns.update({component.COLUMNS[name]: val for name, val in zip(names, coeff)})
 
     if specflux_monte is not None:
@@ -2875,7 +2954,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     else:
         smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.residual_continuum(
             desimodel, median_apercorr, specflux_monte=specflux_monte,
-            continuummodel_monte=continuummodel_monte, absorbed=absorbed | forest,
+            continuummodel_monte=continuummodel_monte, absorbed=(absorbed > 0) | forest,
             smooth_knot_spacing=smooth_knot_spacing, debug_plots=debug_plots)
     log.debug(fsftime('smooth_continuum', time.time()-t0))
 

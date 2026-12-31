@@ -8,7 +8,9 @@ A merged catalog can have tens of millions of objects, so it is divided into
 row-matched files: the main file (e.g., ``fastspec-loa-main-dark.h5``) has the
 ``METADATA`` and ``SPECPHOT`` tables, and the companion files (with suffixes
 ``-lines`` and ``-extra``) have the columns of the ``FASTSPEC`` table; see
-:meth:`fastspecfit.modes.FitMode.get_companion`.
+:meth:`fastspecfit.modes.FitMode.get_companion`. For quasars, the main file also has
+the ``ABSORPTION`` table, which is not row-matched to the others because an object can
+have any number of rows; see :func:`fastspecfit.io.create_output_absorption`.
 
 Each table is a group with one compressed dataset per column, and the keywords
 in the primary header of the equivalent FITS file are attributes of the root
@@ -173,7 +175,7 @@ class _TableWriter:
             values = values[:nrow]
 
             if name not in self.group:
-                dset = self._create(name, values.dtype, (min(nrow, CHUNK),) + shape)
+                dset = self._create(name, values.dtype, (max(min(nrow, CHUNK), 1),) + shape)
                 dset.attrs['index'] = index
                 if unit is not None:
                     dset.attrs['unit'] = str(unit)
@@ -215,7 +217,8 @@ class _TableWriter:
         return self.group[name]
 
     def close(self):
-        if self.nbuffer > 0:
+        # also create the columns of a table without any rows
+        if self.nbuffer > 0 or (self.columns is not None and len(self.group) == 0):
             self._flush(self.nbuffer)
 
 
@@ -227,8 +230,8 @@ class CatalogWriter:
     written, and are removed if there is a problem. Use as a context manager::
 
         with CatalogWriter(outfile, header, mode='fastspec') as writer:
-            for meta, specphot, fastfit in tables:
-                writer.append(meta, specphot, fastfit)
+            for meta, specphot, fastfit, absorption in tables:
+                writer.append(meta, specphot, fastfit, absorption)
 
     Parameters
     ----------
@@ -260,12 +263,15 @@ class CatalogWriter:
         try:
             for suffix, filename in self.outfiles.items():
                 self.files[suffix] = h5py.File(f'{filename}.tmp', 'w')
-                for name in (self.mode.hdu,) if suffix else ('METADATA', 'SPECPHOT'):
+                for name in (self.mode.hdu,) if suffix else self._main_tables():
                     self.tables[suffix, name] = _TableWriter(
                         self.files[suffix].create_group(name), units or {}, self.executor)
         except Exception:
             self._abort()
             raise
+
+    def _main_tables(self):
+        return ('METADATA', 'SPECPHOT') + (('ABSORPTION',) if 'quasar' in self.mode.components else ())
 
     def __enter__(self):
         return self
@@ -280,7 +286,7 @@ class CatalogWriter:
             self._abort()
             raise
 
-    def append(self, meta, specphot, fastfit=None):
+    def append(self, meta, specphot, fastfit=None, absorption=None):
         """Append the results of one or more objects.
 
         Parameters
@@ -290,6 +296,8 @@ class CatalogWriter:
         fastfit : :class:`astropy.table.Table` or None, optional
             Results which are specific to the fitting mode; required unless
             the mode does not have any (e.g., ``fastphot``).
+        absorption : :class:`astropy.table.Table` or None, optional
+            Absorption which was masked; required if the mode fits quasars.
 
         """
         if (fastfit is None) != (self.mode.hdu is None):
@@ -304,6 +312,10 @@ class CatalogWriter:
 
         self.tables['', 'METADATA'].append(meta)
         self.tables['', 'SPECPHOT'].append(specphot)
+        if ('', 'ABSORPTION') in self.tables:
+            if absorption is None:
+                _raise(f'The {self.mode.name} mode requires an ABSORPTION table.')
+            self.tables['', 'ABSORPTION'].append(absorption)
         if fastfit is not None:
             for suffix in self.mode.companions:
                 self.tables[suffix, self.mode.hdu].append(
@@ -426,7 +438,7 @@ def list_columns(filename):
     for name in [filename] + [companion_file(filename, suffix) for suffix in mode.companions]:
         if os.path.isfile(name):
             with _open(name) as h5file:
-                for table in ('METADATA', 'SPECPHOT', mode.hdu):
+                for table in ('METADATA', 'SPECPHOT', 'ABSORPTION', mode.hdu):
                     if table in h5file:
                         columns.setdefault(table, set()).update(h5file[table])
     return columns
@@ -554,6 +566,27 @@ def _read_fastfit(filename, mode, header, rows=None, columns=None):
     return _to_table(data, index)
 
 
+def read_absorption_hdf5(filename):
+    """Read the ABSORPTION table of a merged catalog.
+
+    Parameters
+    ----------
+    filename : :class:`str`
+        Name of the main file.
+
+    Returns
+    -------
+    :class:`astropy.table.Table` or None
+        See :func:`fastspecfit.io.create_output_absorption`, or ``None`` if there
+        isn't one.
+
+    """
+    with _open(filename) as h5file:
+        if 'ABSORPTION' not in h5file:
+            return None
+        return _to_table(*_read_columns(h5file['ABSORPTION']))
+
+
 def read_catalog(filename, rows=None, survey=None, program=None, metadata_columns=None,
                  specphot_columns=None, fastspec_columns=None):
     """Read a merged catalog; see :func:`fastspecfit.io.read_fastspecfit`.
@@ -649,6 +682,11 @@ def check_file(filename):
                         rowhash.update(group[idcol][start:start + CHUNK].tobytes())
                     if rowhash.hexdigest() != header['ROWHASH']:
                         problems.append(f'{table}.{idcol}: does not match ROWHASH')
+
+            if 'METADATA' in h5file and 'ABSORPTION' in h5file:
+                group = h5file['ABSORPTION'] # not row-matched
+                problems += [f'ABSORPTION.{name}: {problem}' for name, dset in group.items()
+                             for problem in _check_dataset(dset, len(group['TARGETID']))]
 
             companions = mode.companions if 'METADATA' in h5file else ()
 

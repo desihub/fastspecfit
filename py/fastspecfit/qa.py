@@ -1218,7 +1218,8 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
                mode='fastspec', inputz=False, no_smooth_continuum=False,
                smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                smooth_legacy=None, outdir=None, outprefix=None,
-               cutout_width=30., cutout_layer=None, cutout_pixscale=None):
+               cutout_width=30., cutout_layer=None, cutout_pixscale=None,
+               absorption=None):
     """Generate a QA figure for a single object.
 
     Prepares the spectrum data and then calls :func:`qa_fastspec` to produce
@@ -1287,6 +1288,8 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
     cutout_pixscale : :class:`float` or None, optional
         Cutout pixel scale in arcsec per pixel; ``None`` uses the pixel scale
         from the photometric information file.
+    absorption : :class:`astropy.table.Table` or None, optional
+        Absorption of this object which was masked when fitting it.
 
     """
     from fastspecfit.io import one_spectrum, one_stacked_spectrum
@@ -1326,7 +1329,7 @@ def desiqa_one(data, metadata, specphot, coadd_type, fastfit=None,
                 emline_snrmin=emline_snrmin, nsmoothspec=nsmoothspec,
                 mode=mode, outprefix=outprefix, outdir=outdir, inputz=inputz,
                 cutout_width=cutout_width, cutout_layer=cutout_layer,
-                cutout_pixscale=cutout_pixscale)
+                cutout_pixscale=cutout_pixscale, absorption=absorption)
 
 
 def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
@@ -1335,7 +1338,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 outprefix=None, no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                 smooth_legacy=None, emline_snrmin=0.0,
                 nsmoothspec=1, outdir=None, inputz=None, cutout_width=30.,
-                cutout_layer=None, cutout_pixscale=None):
+                cutout_layer=None, cutout_pixscale=None, absorption=None):
     """Generate and write a QA figure for one fitted object.
 
     Produces a multi-panel PNG showing the observed spectrum, best-fit
@@ -1393,6 +1396,9 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
     cutout_pixscale : :class:`float` or None, optional
         Cutout pixel scale in arcsec per pixel; ``None`` uses the pixel scale
         from the photometric information file.
+    absorption : :class:`astropy.table.Table` or None, optional
+        Absorption of this object which was masked when fitting it, which is
+        shaded in the figure.
 
     """
     from scipy.ndimage import median_filter
@@ -1434,6 +1440,10 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
             return f'{x:.1f}'
         else:
             return f'{x:.0f}'
+
+    def shade_absorption(ax):
+        for lo, hi in [] if absorption is None else absorption.iterrows('WAVEMIN', 'WAVEMAX'):
+            ax.axvspan(lo/1e4, hi/1e4, color='gray', alpha=0.25, lw=0, zorder=0)
 
     phot = sc_data.photometry
     igm = sc_data.igm
@@ -1596,6 +1606,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                 specax.plot(wave/1e4, flux, color=col1[icam], lw=1, alpha=0.7, drawstyle='steps-mid')
                 specax.plot(wave/1e4, modelflux, color=col2[icam], lw=2, alpha=0.9)
 
+        shade_absorption(specax)
         fullmodelspec = np.hstack(desimodelspec)
 
         if fitstack:
@@ -1987,6 +1998,7 @@ def qa_fastspec(data, templates, metadata, specphot, fastspec=None,
                         xx.set_xlim(wmin/1e4, wmax/1e4)
 
                     if icam == 0: # only label once
+                        shade_absorption(xx)
                         xx.text(0.03, 0.94, title, ha='left', va='top',
                                 transform=xx.transAxes, fontsize=11)
                         # mark the position of each line
@@ -2323,7 +2335,7 @@ def fastqa(args=None, comm=None):
     """
     from astropy.table import Table
     from fastspecfit.io import (DESISpectra, get_qa_filename,
-                                read_fastspecfit, select)
+                                read_fastspecfit, select, select_absorption)
 
     if isinstance(args, (list, tuple, type(None))):
         args = parse(args)
@@ -2346,7 +2358,7 @@ def fastqa(args=None, comm=None):
 
     # NB: read_fastspecfit does not use any of the single-copy structures
     # allocated below.
-    catalog = read_fastspecfit(args.fastfitfile[0])
+    catalog = read_fastspecfit(args.fastfitfile[0], read_absorption=True)
     metadata, specphot, fastfit = catalog.meta, catalog.specphot, catalog.fastfit
     coadd_type, mode = catalog.coadd_type, catalog.mode
     fastphot = fastfit is None
@@ -2568,6 +2580,8 @@ def fastqa(args=None, comm=None):
                 'cutout_layer':        args.cutout_layer,
                 'cutout_pixscale':     args.cutout_pixscale,
             }
+            if catalog.absorption is not None:
+                qaargs1['absorption'] = select_absorption(catalog.absorption, metadata[indx[igal]])
             if not fastphot:
                 qaargs1.update({'fastfit': fastfit[indx[igal]]})
                 if 'INIT_SIGMA_UV' in fastfit.columns:

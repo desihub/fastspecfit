@@ -10,9 +10,10 @@ import numpy as np
 from dataclasses import dataclass
 
 import fitsio
-from astropy.table import Table
+import astropy.units as u
+from astropy.table import Column, Table
 
-from fastspecfit.hdf5 import ID_COLUMNS, CatalogWriter, is_hdf5, read_catalog, read_header
+from fastspecfit.hdf5 import ID_COLUMNS, CatalogWriter, is_hdf5, read_absorption_hdf5, read_catalog, read_header
 from fastspecfit.logger import log
 from fastspecfit.modes import FitMode, get_mode
 from fastspecfit.singlecopy import sc_data
@@ -75,6 +76,18 @@ LINE_COLUMN_SUFFIXES = ('_MODELAMP', '_AMP', '_AMP_IVAR', '_FLUX', '_FLUX_IVAR',
 # independently of FASTSPEC/METADATA row order
 MORELINES_IDCOLS = ('TARGETID', 'STACKID', 'SURVEY', 'PROGRAM', 'TILEID',
                     'NIGHT', 'FIBER', 'EXPID')
+
+# Columns which identify an object in the ABSORPTION table, and its other columns
+# (type and units). TYPEBITS is fastspecfit.continuum.ABSORPTION_BITS.
+ABSORPTION_IDCOLS = ('TARGETID', 'SURVEY', 'PROGRAM', 'HEALPIX', 'UNIQPIX', 'TILEID',
+                     'NIGHT', 'EXPID')
+ABSORPTION_COLUMNS = {
+    'WAVEMIN': ('f8', u.Angstrom),
+    'WAVEMAX': ('f8', u.Angstrom),
+    'TYPEBITS': ('i2', None),
+    'EW': ('f4', u.Angstrom),
+    'EW_IVAR': ('f4', u.Angstrom**(-2)),
+}
 
 # Number of mantissa bits kept in the output measurements, since random
 # low-order bits do not compress. The largest rounding errors are 0.006%, 0.2%,
@@ -1591,6 +1604,9 @@ class FastSpecFitCatalog:
         Observed-frame wavelengths of ``models`` in Angstroms.
     header : :class:`fitsio.FITSHDR` or dict
         Primary header, or the equivalent keywords of an HDF5 catalog.
+    absorption : :class:`astropy.table.Table` or None
+        Absorption which was masked, with any number of rows for each object, or
+        ``None`` if the mode does not fit quasars; see :func:`select_absorption`.
 
     """
     meta: Table | None = None
@@ -1601,6 +1617,7 @@ class FastSpecFitCatalog:
     models: np.ndarray | None = None
     models_wave: np.ndarray | None = None
     header: fitsio.FITSHDR | dict | None = None
+    absorption: Table | None = None
 
 
 def read_fastspec_table(F, rows=None, columns=None):
@@ -1723,7 +1740,8 @@ def read_fitmode(fastfitfile):
 
 
 def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_columns=None,
-                     fastspec_columns=None, read_models=False, survey=None, program=None):
+                     fastspec_columns=None, read_models=False, survey=None, program=None,
+                     read_absorption=False):
     """Read fastspecfit fitting results from a FITS or HDF5 file.
 
     Merged HDF5 catalogs have companion files with the emission-line and other
@@ -1752,12 +1770,16 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
     survey, program : str or list of str or None, optional
         Only read the objects in these surveys (e.g., ``'sv3'``) and programs
         (e.g., ``'dark'``). If ``None``, read all of them.
+    read_absorption : bool, optional
+        If ``True``, also read the ABSORPTION extension, which is only available
+        for quasars. Defaults to ``False``.
 
     Returns
     -------
     :class:`FastSpecFitCatalog`
         Object with attributes ``meta``, ``specphot``, ``fastfit``,
-        ``coadd_type``, ``mode``, ``models``, ``models_wave``, and ``header``.
+        ``coadd_type``, ``mode``, ``models``, ``models_wave``, ``header``, and
+        ``absorption``.
 
     """
     if not os.path.isfile(fastfitfile):
@@ -1769,13 +1791,15 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
         log.critical(errmsg)
         raise ValueError(errmsg)
 
-    models, models_wave = None, None
+    models, models_wave, absorption = None, None, None
     if is_hdf5(fastfitfile):
         meta, specphot, fastfit, mode, hdr = read_catalog(
             fastfitfile, rows=rows, survey=survey, program=program, metadata_columns=metadata_columns,
             specphot_columns=specphot_columns, fastspec_columns=fastspec_columns)
         if read_models:
             log.warning('HDF5 catalogs do not have the models; see fastspecfit.models.build_models.')
+        if read_absorption:
+            absorption = read_absorption_hdf5(fastfitfile)
     else:
         F = fitsio.FITS(fastfitfile)
         hdr = F[0].read_header()
@@ -1792,6 +1816,9 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
         meta = Table(F['METADATA'].read(rows=rows, columns=metadata_columns))
         specphot = Table(F['SPECPHOT'].read(rows=rows, columns=specphot_columns))
 
+        if read_absorption:
+            absorption = read_absorption_table(F)
+
         fastfit = None
         if mode.hdu is not None and mode.hdu in F:
             if fastspec_columns is None or len(fastspec_columns) > 0:
@@ -1805,6 +1832,9 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
                     models_wave = modelhdr['CRVAL1'] + modelhdr['CDELT1'] * np.arange(models.shape[2])
                 else:
                     log.warning(f'No MODELS extension in {fastfitfile}; see fastspecfit.models.build_models.')
+
+    if absorption is not None and (rows is not None or survey is not None or program is not None):
+        absorption = select_absorption(absorption, meta)
 
     log.info(f'Read {len(specphot):,d} object(s) from {fastfitfile}')
 
@@ -1820,7 +1850,7 @@ def read_fastspecfit(fastfitfile, rows=None, metadata_columns=None, specphot_col
 
     return FastSpecFitCatalog(meta=meta, specphot=specphot, fastfit=fastfit,
                               coadd_type=coadd_type, mode=mode, models=models,
-                              models_wave=models_wave, header=hdr)
+                              models_wave=models_wave, header=hdr, absorption=absorption)
 
 
 def get_dust_slope(specphot):
@@ -1913,7 +1943,8 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
 
 
 def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
-                      emlinesfile=None, mode='fastspec', nside=None, **kwargs):
+                      emlinesfile=None, mode='fastspec', nside=None, absorption=None,
+                      merged=False, **kwargs):
     """Write fastspecfit results to a multi-extension FITS file or, if the
     name of the output file ends in ``.h5``, a set of HDF5 files.
 
@@ -1933,6 +1964,12 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
         Fitting mode. Defaults to ``'fastspec'``.
     nside : :class:`int` or None, optional
         If set, write one FITS file for each healpixel of this size.
+    absorption : :class:`astropy.table.Table` or None, optional
+        Absorption which was masked; see :func:`create_output_absorption`.
+    merged : :class:`bool`, optional
+        ``True`` if this is a merged catalog. Otherwise, the columns of the
+        ABSORPTION table which are the same for every object, e.g., SURVEY, are
+        written to its header instead.
     **kwargs
         Additional arguments of :func:`create_output_header`.
 
@@ -1962,7 +1999,7 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
             log.warning('Not writing the models, which are not supported in HDF5 files.')
         log.info(f'Writing {len(meta):,d} object(s) to {outfile}')
         with CatalogWriter(outfile, primhdr, mode=mode) as writer:
-            writer.append(meta, specphot, fastfit)
+            writer.append(meta, specphot, fastfit, absorption)
         log.info(fsftime('write_fastspecfit', time.time()-t0,
                          context=f'file={os.path.basename(outfile)}'))
         return
@@ -2028,6 +2065,13 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
 
     hdu_primary = fits.PrimaryHDU(None, primhdr)
 
+    def absorption_to_hdu(absorption, meta):
+        table, header = (absorption, {}) if merged else _split_absorption_ids(absorption, meta)
+        hdu = fits.convenience.table_to_hdu(table)
+        hdu.name = 'ABSORPTION'
+        hdu.header.update(header)
+        return hdu
+
     # special case when nside is used so we don't duplicate the data unnecessarily
     if nside is None:
         hdu_meta = fits.convenience.table_to_hdu(meta)
@@ -2086,6 +2130,8 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
             if morelines is not None:
                 hdu_morelines = fits.convenience.table_to_hdu(morelines[I])
                 hdus.append(hdu_morelines)
+            if absorption is not None:
+                hdus.append(absorption_to_hdu(select_absorption(absorption, meta[I]), meta[I]))
             if outfile.endswith('.gz'):
                 outfile_pixel = outfile.replace('.fits.gz', f'-nside{nside}-hp{upixel:02}.fits.gz')
             else:
@@ -2101,6 +2147,8 @@ def write_fastspecfit(meta, specphot, fastfit, modelspectra=None, outfile=None,
             hdus.append(hdu_fastfit)
         if morelines is not None:
             hdus.append(hdu_morelines)
+        if absorption is not None:
+            hdus.append(absorption_to_hdu(absorption, meta))
         if modelspectra is not None:
             hdus.append(hdu_data)
         write(hdus, tmpfile, outfile)
@@ -2756,6 +2804,118 @@ def _check_measurements(records, uniqueids, maxlog=10):
         if len(badids) > maxlog:
             strids += ', ...'
         log.warning(f'Setting invalid {name} to zero for {len(badids):,d} object(s) [{strids}].')
+
+
+def create_output_absorption(records, meta):
+    """Create the table of the absorption which was masked in the spectra of quasars.
+
+    Unlike in the other tables, there is one row for each absorbed interval of
+    wavelength, so an object can have any number of rows, including none.
+
+    Parameters
+    ----------
+    records : list of :class:`numpy.ndarray`
+        Output records of each object, in the same order as ``meta``.
+    meta : :class:`astropy.table.Table`
+        Output metadata table from :func:`create_output_meta`.
+
+    Returns
+    -------
+    :class:`astropy.table.Table`
+        Table with the columns which identify the object (see ``ABSORPTION_IDCOLS``)
+        and :data:`ABSORPTION_COLUMNS`.
+
+    """
+    index = np.repeat(np.arange(len(meta)), [len(record) for record in records])
+    records = np.hstack(records)
+    absorption = Table()
+    for col in ABSORPTION_IDCOLS:
+        if col in meta.colnames:
+            values = np.asarray(meta[col])[index]
+            if col != 'TARGETID' and values.dtype.kind in 'iu':
+                values = values.astype(np.int32) # always the same type, for merging
+            absorption[col] = values
+    for col, (dtype, unit) in ABSORPTION_COLUMNS.items():
+        absorption[col] = Column(records[col], unit=unit)
+    return absorption
+
+
+def _split_absorption_ids(absorption, meta):
+    """Separate the columns which are the same for every object in a file (e.g.,
+    SURVEY), which are written to the header; see :func:`read_absorption_table`."""
+    header = {}
+    for col in ABSORPTION_IDCOLS[1:]:
+        if col in meta.colnames and len(np.unique(meta[col])) == 1:
+            value = np.asarray(meta[col])[0]
+            header[col] = str(value) if value.dtype.kind in 'SU' else int(value)
+    absorption = absorption[[col for col in absorption.colnames if col not in header]]
+    return absorption, header
+
+
+def read_absorption_table(F):
+    """Read the ABSORPTION extension of an open FITS file.
+
+    Parameters
+    ----------
+    F : :class:`fitsio.FITS`
+        Open file.
+
+    Returns
+    -------
+    :class:`astropy.table.Table` or None
+        See :func:`create_output_absorption`, or ``None`` if there isn't one.
+
+    """
+    if 'ABSORPTION' not in F:
+        return None
+    data = Table(F['ABSORPTION'].read())
+    header = F['ABSORPTION'].read_header()
+
+    # undo _split_absorption_ids
+    absorption = Table()
+    for col in ABSORPTION_IDCOLS:
+        if col in data.colnames:
+            absorption[col] = data[col]
+        elif col in header:
+            value = header[col]
+            value = value.strip() if isinstance(value, str) else np.int32(value)
+            absorption[col] = np.full(len(data), value)
+    for col in ABSORPTION_COLUMNS:
+        absorption[col] = data[col]
+    return absorption
+
+
+def select_absorption(absorption, meta):
+    """Select the absorption of some of the objects in a catalog.
+
+    Parameters
+    ----------
+    absorption : :class:`astropy.table.Table`
+        Table from :func:`create_output_absorption`.
+    meta : :class:`astropy.table.Table` or :class:`astropy.table.Row`
+        Metadata of one or more objects.
+
+    Returns
+    -------
+    :class:`astropy.table.Table`
+        Rows of ``absorption`` with these objects, in the original order.
+
+    """
+    keys = [col for col in ABSORPTION_IDCOLS if col in absorption.colnames]
+    missing = [col for col in keys if col not in meta.colnames]
+    if missing:
+        errmsg = f"The {', '.join(missing)} column(s) of the metadata are needed to select the absorption."
+        log.critical(errmsg)
+        raise ValueError(errmsg)
+
+    def get_ids(table):
+        values = [np.char.decode(val) if val.dtype.kind == 'S' else val
+                  for val in (np.atleast_1d(np.asarray(table[col])) for col in keys)]
+        return list(zip(*(val.tolist() for val in values)))
+
+    absorption = absorption[np.isin(absorption['TARGETID'], meta['TARGETID'])] # fast
+    ids = set(get_ids(meta))
+    return absorption[np.array([absid in ids for absid in get_ids(absorption)], bool)]
 
 
 def create_output_table(records, meta, units, nbits, mode='fastspec'):

@@ -50,7 +50,7 @@ def _write_inputs(infile, outdir, mode):
     from fastspecfit.io import write_fastspecfit
     from fastspecfit.mpi import read_to_merge_one
 
-    meta, specphot, fastfit = read_to_merge_one(infile, mode)
+    meta, specphot, fastfit, _ = read_to_merge_one(infile, mode)
     fastphot = mode == 'fastphot'
 
     # carry over the emission-line file, which write_fastspecfit needs to
@@ -153,7 +153,7 @@ def test_domerge(mode, ext, request, tmp_path):
     hdr = fitsio.read_header(mergefile)
     assert hdr['FITMODE'] == mode
     _check_header(hdr, fastphot, emlinesfile)
-    _check_tables(*read_to_merge_one(mergefile, mode),
+    _check_tables(*read_to_merge_one(mergefile, mode)[:3],
                   meta0, specphot0, fastfit0)
 
     extnames = [hdu.get_extname() for hdu in fitsio.FITS(mergefile)[1:]]
