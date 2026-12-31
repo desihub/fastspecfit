@@ -2945,14 +2945,21 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
 
     # Fit the spectrum with and without the broad Balmer lines and any optional
     # kinematic groups, and only keep the ones which are needed.
+    # The broad Balmer lines are only tested if one of the strong ones is in range,
+    # because the weaker ones can be due to errors in the stellar continuum. If they
+    # are required (i.e., for quasars), then any one of them is enough.
+    balmerbroad = data['balmerbroad']
+    if constraints.broad_required:
+        balmerbroad = np.any(EMFit.isBalmerBroad & EMFit.line_in_range)
+
     if not broadlinefit:
         log.info('Skipping broad-line fitting (broadlinefit=False).')
-    elif not data['balmerbroad']:
+    elif not balmerbroad:
         log.info('Skipping broad-line fitting (no broad Balmer lines in the spectral range).')
 
     best, adopted, tests = select_linemodel(
         EMFit, initial_guesses, param_bounds, emlinewave, emlineflux, emlineivar,
-        redshift, resolution_matrix, camerapix, broadlinefit=broadlinefit and data['balmerbroad'],
+        redshift, resolution_matrix, camerapix, broadlinefit=broadlinefit and balmerbroad,
         previous=data.get('linevalues'))
 
     linemodel_pref, emlineflux_model_pref, nfree_pref, chi2_pref = best

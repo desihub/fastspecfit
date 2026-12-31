@@ -136,7 +136,8 @@ The lines are the same as :ref:`in fastspec<emission line notes>`, including the
 * **Broad Balmer lines** are always fit, unlike in ``fastspec``, so use their signal-to-noise
   ratios to find the ones which are detected. The minimum width is 425 km/s (sigma), i.e., a
   FWHM of 1000 km/s. ``DELTA_LINECHI2``, ``DELTA_LINENDOF``, and ``BROAD_SNR`` are still
-  relative to a model with only narrow lines.
+  relative to a model with only narrow lines, but only at H-alpha, H-beta, and H-gamma, so
+  they are zero if none of these is in the spectrum.
 * **Narrow Balmer lines** are only kept if they improve the fit at 4 sigma and at least one is
   in emission. Otherwise, their amplitudes and fluxes are zero. The decrease in chi-squared,
   the number of additional parameters, and the signal-to-noise ratio per pixel are in
