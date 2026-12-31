@@ -45,9 +45,12 @@ The continuum is the sum of these components, none of which can be negative:
   Angstroms, Tsuzuki et al. (2006) at 2200-3500 Angstroms, and Boroson & Green (1992) at
   longer wavelengths; see :ref:`templates`. It is broadened by a Gaussian. The width is 2000
   km/s (sigma), unless there is enough data to measure it.
-* **Balmer continuum**, blueward of 3646 Angstroms, with a fixed temperature (15,000 K) and
-  optical depth. It is only fit if the spectrum extends redward of the edge
-  (z < 1.65, approximately), because otherwise it is degenerate with the power law.
+* **Balmer continuum**, blueward of 3647 Angstroms, with a fixed temperature (15,000 K) and
+  optical depth. It includes the high-order Balmer lines (H9 and higher), which merge with
+  it at the edge (see `Kovačević et al. 2014`_). Their strengths relative to the continuum
+  are fixed, and are from `PyNeb`_ at a density of 10\ :sup:`10` cm\ :sup:`-3`. It is only fit if the spectrum
+  extends redward of these lines (z < 1.5, approximately), because otherwise it is
+  degenerate with the power law.
 * **Hot and warm dust**, modeled as blackbodies with temperatures of 1200 K and 400 K.
 
 As in ``fastspec``, a smooth continuum is then fit to the residuals.
@@ -135,4 +138,6 @@ The lines are set in ``emline-constraints-qso.yaml``; use ``--constraintsfile`` 
 :ref:`different list<custom line list>`. The weaker UV lines have a narrower mask than the
 strong ones, so that there are enough pixels left to fit the continuum.
 
+.. _`Kovačević et al. 2014`: https://scixplorer.org/abs/2014AdSpR..54.1347K/abstract
+.. _`PyNeb`: https://github.com/Morisset/PyNeb_devel
 .. _`issue #360`: https://github.com/desihub/fastspecfit/issues/360

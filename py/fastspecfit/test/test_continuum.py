@@ -555,10 +555,11 @@ def test_whiten_fluxcal():
     assert np.isclose(np.sum((b - Psi @ coeff)**2), resid @ np.linalg.solve(cov, resid))
 
 
-@pytest.mark.parametrize('maxwave', [4900., 3600.])
+@pytest.mark.parametrize('maxwave', [4900., 3800.])
 def test_quasar_solver(templates, maxwave):
     """Recover the parameters of a simulated quasar. Do not fit the Balmer
-    continuum if the spectrum does not cover the Balmer edge."""
+    continuum if the spectrum does not extend redward of the high-order lines, which
+    merge with it at the edge."""
     from types import SimpleNamespace
     from fastspecfit.continuum import QuasarSolver, build_quasar_component
     from fastspecfit.igm import Inoue14
@@ -567,7 +568,10 @@ def test_quasar_solver(templates, maxwave):
     T = Templates(template_file=templates)
     component = build_quasar_component(T, 1., Inoue14())
     assert component.names == ['PL', 'FE', 'BALMER', 'HOT', 'WARM']
-    balmer = 0.3 * (maxwave > component.BALMER_EDGE)
+    balmer = 0.3 * (maxwave > component.waverange['BALMER'][1])
+    flux = component.fixed()[0] / component.transmission
+    near = (T.wave > 3550.) & (T.wave < 3750.)
+    assert np.ptp(flux[near]) < 0.05 * np.max(flux[near])
     truth = (-0.5, 0., 3000.)
     coeff = np.array([1., 200., balmer, 0., 0.])
 

@@ -1550,8 +1550,8 @@ class QuasarSolver(ContinuumSolver):
     Gaussian prior, which is centered on the typical value and only matters if
     there is no significant W3 or W4. The components without any data are not
     fit, and have coefficients of zero. Neither is the Balmer continuum unless the
-    spectrum extends redward of the Balmer edge, because otherwise it is degenerate
-    with the power law, and biases its slope.
+    spectrum extends redward of the high-order Balmer lines, because otherwise it is
+    degenerate with the power law, and biases its slope.
 
     Parameters
     ----------
@@ -1612,8 +1612,8 @@ class QuasarSolver(ContinuumSolver):
                 lo, hi = component.waverange[name]
                 self.keep[i] = np.count_nonzero((specwave > lo) & (specwave < hi)) >= self.MINPIX
                 if name == 'BALMER':
-                    edge = hi * (1. + component.BALMER_FWHM / C_LIGHT) # include the broadening
-                    self.keep[i] &= np.count_nonzero(specwave > edge) >= self.MINPIX
+                    hi *= 1. + component.BALMER_FWHM / C_LIGHT # include the broadening
+                    self.keep[i] &= np.count_nonzero(specwave > hi) >= self.MINPIX
 
         self.penalty = np.zeros((component.ncoeff, 1))
         if self.fit_dust:
