@@ -189,7 +189,7 @@ def findfiles(filedir, prefix='redrock', coadd_type=None, survey=None,
                 filedir, 'pernight', '?????', str(onenight), f'{prefix}-[0-9]-?????-{onenight}.{fitssuffix}')) for onenight in night]))))
         else:
             thesefiles = np.array(sorted(set(glob(os.path.join(
-                filedir, '?????', '????????', f'{prefix}-[0-9]-?????-????????.{fitssuffix}')))))
+                filedir, 'pernight', '?????', '????????', f'{prefix}-[0-9]-?????-????????.{fitssuffix}')))))
     elif coadd_type == 'perexp':
         if tile is not None:
             thesefiles = np.array(sorted(set(np.hstack([glob(os.path.join(

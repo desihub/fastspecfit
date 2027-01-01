@@ -175,6 +175,9 @@ def test_percentile_sigma_bounds():
         for clipped in (np.maximum(values, bound), np.minimum(values, -bound)):
             assert np.isclose(percentile_sigma(clipped), np.std(clipped))
             assert np.isclose(monte_ivar(clipped), 1. / np.var(clipped))
+            # even if the values at the bound differ by roundoff
+            roundoff = clipped * (1. + 1e-15 * np.arange(-500, 500))
+            assert np.isclose(percentile_sigma(roundoff), np.std(clipped))
 
     # identical values have no uncertainty, even with roundoff in the variance
     values = np.full(50, 0.3)
@@ -325,3 +328,13 @@ def test_read_table(tmp_path):
 
     with pytest.raises(ValueError, match='NOTACOLUMN'):
         read_table(filename, 'SECOND', columns=['ID', 'NOTACOLUMN'])
+
+
+def test_simpson():
+    """Same as scipy for odd and even numbers of irregularly spaced points."""
+    from scipy import integrate
+    from fastspecfit.util import simpson
+    rng = np.random.default_rng(1)
+    for n in (2, 3, 4, 5, 100, 101):
+        x, y = np.sort(rng.uniform(size=n)), rng.normal(size=n)
+        assert np.isclose(simpson(y, x), integrate.simpson(y, x=x), rtol=1e-10)

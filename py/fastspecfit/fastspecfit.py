@@ -117,10 +117,11 @@ def parse(options=None, rank=0):
         log.info(f'fastspec {" ".join(options)}')
 
     check_fitting_options(args)
-    if args.input_seeds is not None and args.targetids is None:
-        errmsg = 'input_seeds requires targetids.'
-        log.critical(errmsg)
-        raise ValueError(errmsg)
+    for option in ('input_redshifts', 'input_seeds'):
+        if getattr(args, option) is not None and args.targetids is None:
+            errmsg = f'{option} requires targetids.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
 
     return args
 

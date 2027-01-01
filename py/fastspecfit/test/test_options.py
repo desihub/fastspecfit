@@ -84,6 +84,13 @@ def test_check_fitting_options(kwargs):
         check_fitting_options(args)
 
 
+@pytest.mark.parametrize('option', ['--input-seeds', '--input-redshifts'])
+def test_inputs_require_targetids(option):
+    from fastspecfit.fastspecfit import parse
+    with pytest.raises(ValueError, match='requires targetids'):
+        parse(['redrock.fits', '-o=out.fits', f'{option}=1,2'])
+
+
 def test_dust_slope_bounds():
     """The slope is fixed by default, and either option frees it."""
     from fastspecfit.options import get_dust_slope_bounds

@@ -382,6 +382,29 @@ class TestSmoothContinuum:
         assert np.allclose(result, model, atol=0.15)
         assert np.allclose(result_monte, [result, 2. * result], atol=0.05)
 
+        # The cameras are not connected if the difference is not plausible, e.g., if
+        # most of the pixels where they overlap are bad.
+        flux[n:n+40] = 1000.
+        result = ContinuumTools.smooth_continuum(*args, overlap_ivar=ivar, overlap_sigma=np.ones(len(wave)))
+        assert np.array_equal(result, default)
+
+    def test_camera_offset(self):
+        """The difference is always finite, and never much larger than the typical one."""
+        from fastspecfit.continuum import MAX_CAMERA_OFFSET, camera_offset
+        n = 50
+        wave = np.tile(5760. + 0.8 * np.arange(n), 2)
+        camerapix = np.array([[0, n], [n, 2*n]])
+        for offset in (0., 0.5, 4., 6., -6., np.nan, 1e30):
+            flux = np.repeat([0., offset], n)
+            for ivar in (1e-20, 25., 1e20):
+                for typical in (0., 1.):
+                    pix1, pix2, weights = camera_offset(wave, flux, np.full(2*n, ivar), np.full(2*n, typical), camerapix, 0)
+                    if weights is not None:
+                        assert np.all(np.isfinite(weights)) and np.sum(weights) <= 1. + 1e-10
+                        assert abs(weights.dot(flux[pix1] - flux[pix2])) <= MAX_CAMERA_OFFSET * max(typical, 1e-15)
+                    if ivar == 25. and typical == 1.:
+                        assert (weights is not None) == (abs(offset) < MAX_CAMERA_OFFSET)
+
     def test_knots_and_coefficients(self, flat_spectrum):
         """The knots and coefficients of each camera reproduce the model."""
         from fastspecfit.continuum import ContinuumTools, eval_smooth_continuum

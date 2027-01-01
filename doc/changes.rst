@@ -10,6 +10,11 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.2.0 (not released yet)
 ------------------------
 
+* Connect the smooth continuum of adjacent cameras in ``fastspec``, as in ``fastqso``,
+  if there is a strong emission line where they overlap. Also, fit 30% faster (50% in
+  ``fastphot``); merge samples with more than one survey; and read the random seeds from
+  ``--samplefile`` if using ``mpi-fastspecfit --input-seeds`` [`PR #366`_].
+
 * Update the priors and limits of the UV lines, and tie HeII 4686 to the other narrow
   lines. In ``fastqso``, also measure the narrow-line widths without the narrow Balmer
   lines, which are no longer fit if the others are broader than 500 km/s, and remove
@@ -47,6 +52,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #363`: https://github.com/desihub/fastspecfit/pull/363
 .. _`PR #364`: https://github.com/desihub/fastspecfit/pull/364
 .. _`PR #365`: https://github.com/desihub/fastspecfit/pull/365
+.. _`PR #366`: https://github.com/desihub/fastspecfit/pull/366
 
 4.1.0 (2026-12-29)
 ------------------

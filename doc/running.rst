@@ -34,11 +34,11 @@ described in the :ref:`data model<fastspec datamodel>` pages. To fit quasars, se
     .. code-block:: bash
 
         fastspec --help
-        usage: fastspec [-h] [--version] -o OUTFILE [--mp MP] [-n NTARGETS] [--firsttarget FIRSTTARGET] [--targetids TARGETIDS] [--input-redshifts INPUT_REDSHIFTS]
+        usage: fastspec [-h] [--version] -o OUTFILE [--mp MP] [-n NTARGETS] [--firsttarget FIRSTTARGET] [--targetids TARGETIDS] [--input-redshifts INPUT_REDSHIFTS] [--input-seeds INPUT_SEEDS]
                         [--redux_dir REDUX_DIR] [--specprod SPECPROD] [--redrockfile-prefix REDROCKFILE_PREFIX] [--specfile-prefix SPECFILE_PREFIX]
                         [--qnfile-prefix QNFILE_PREFIX] [--templates TEMPLATES] [--templateversion TEMPLATEVERSION] [--imf IMF] [--emlinesfile EMLINESFILE]
                         [--constraintsfile CONSTRAINTSFILE] [--cosmology {flatLCDM}] [--omega-m OMEGA_M] [--mapdir MAPDIR] [--fphotodir FPHOTODIR] [--fphotofile FPHOTOFILE]
-                        [--seed SEED] [--input-seeds INPUT_SEEDS] [--nmonte NMONTE] [--zmin ZMIN] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds MIN MAX] [--tauv-bounds MIN MAX]
+                        [--seed SEED] [--nmonte NMONTE] [--zmin ZMIN] [--vdisp-nominal VDISP_NOMINAL] [--vdisp-bounds MIN MAX] [--tauv-bounds MIN MAX]
                         [--fit-dust-slope] [--dust-slope-bounds MIN MAX] [--vdisp-nbin VDISP_NBIN] [--no-broadlinefit] [--no-optional-lines] [--ignore-photometry]
                         [--ignore-quasarnet] [--constrain-age] [--no-smooth-continuum] [--smooth-knot-spacing SMOOTH_KNOT_SPACING] [--uncertainty-floor UNCERTAINTY_FLOOR]
                         [--fluxcal-uncertainty FLUXCAL_UNCERTAINTY] [--write-models] [--debug-plots] [--verbose]
@@ -63,6 +63,8 @@ described in the :ref:`data model<fastspec datamodel>` pages. To fit quasars, se
                                 Comma-separated list of TARGETIDs to process. (default: None)
           --input-redshifts INPUT_REDSHIFTS
                                 Comma-separated list of input redshifts corresponding to the (required) --targetids input. (default: None)
+          --input-seeds INPUT_SEEDS
+                                Comma-separated list of input random-number seeds corresponding to the (required) --targetids input. (default: None)
 
         Data locations:
           --redux_dir REDUX_DIR
@@ -97,8 +99,6 @@ described in the :ref:`data model<fastspec datamodel>` pages. To fit quasars, se
 
         Monte Carlo:
           --seed SEED           Random seed for Monte Carlo reproducibility; ignored if --input-seeds is passed. (default: 1)
-          --input-seeds INPUT_SEEDS
-                                Comma-separated list of input random-number seeds corresponding to the (required) --targetids input. (default: None)
           --nmonte NMONTE       Number of Monte Carlo realizations. (default: 50)
 
         Fitting options:
@@ -870,6 +870,16 @@ All the options which affect the fitting results (e.g., ``--nmonte``,
 ``--uncertainty-floor``, or ``--no-broadlinefit``) are the same as for
 ``fastspec`` and ``fastphot``.
 
+To fit a list of targets, use ``--samplefile`` with a FITS table with ``SURVEY``,
+``PROGRAM``, ``HEALPIX`` (or ``UNIQPIX``), and ``TARGETID`` columns::
+
+  mpi-fastspecfit --specprod iron --samplefile sample.fits --outdir-data . --mp 16
+
+With ``--input-redshifts`` or ``--input-seeds``, the redshifts or random seeds are read from
+its ``Z`` or ``SEED`` column. For example, to reproduce the results of some of the objects in
+a catalog, use the values of ``Z`` and ``SEED`` in its ``METADATA`` and ``SPECPHOT`` tables.
+The sample can have more than one survey and program.
+
 Use ``--mode fastqso`` to fit quasars with :ref:`fastqso<fastqso example>`. It fits all the
 targets, so use ``--samplefile`` with a list of quasars.
 
@@ -908,7 +918,8 @@ Other options:
 
 * ``--mode fastphot`` merges the ``fastphot`` files (and similarly for ``fastqso``).
 * ``--samplefile`` merges the files of a sample, and ``--merge-suffix`` sets the
-  name of the catalog.
+  name of the catalog. If it has more than one survey, then the targeting columns which a
+  survey does not have (e.g., ``SV1_DESI_TARGET`` in ``main``) are zero.
 * ``--merge-format fits`` writes one FITS catalog for each survey and program.
   This requires enough memory for the whole catalog, so ``main-bright`` and
   ``main-dark`` are divided by healpixel using ``--merge-nside`` (1 by default, or
