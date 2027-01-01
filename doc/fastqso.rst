@@ -42,17 +42,23 @@ Continuum Model
 The continuum is the sum of these components, none of which can be negative:
 
 * **Power law**, from the accretion disk.
-* **Iron emission**, from templates based on Vestergaard & Wilkes (2001) below 2200
-  Angstroms, Tsuzuki et al. (2006) at 2200-3500 Angstroms, and Boroson & Green (1992) at
-  longer wavelengths; see :ref:`templates`. It is broadened by a Gaussian. The width is 2000
-  km/s (sigma), unless there is enough data to measure it.
+* **Iron emission**, from a template which was measured from DESI quasars at 2450-5000
+  Angstroms and is from the literature at other wavelengths; see :ref:`iron templates`. The UV
+  and optical iron (divided at 4000 Angstroms) are fit separately, but have the same width. It
+  is 2000 km/s (sigma), unless there is enough data to measure it, and cannot be smaller,
+  because this is the width of the lines in the template.
 * **Balmer continuum**, blueward of 3647 Angstroms, with a fixed temperature (15,000 K) and
   optical depth. It includes the high-order Balmer lines (H9 and higher), which merge with
   it at the edge (see `Kovačević et al. 2014`_). Their strengths relative to the continuum
   are fixed, and are from `PyNeb`_ at a density of 10\ :sup:`10` cm\ :sup:`-3`. It is only
   fit if the spectrum extends redward of these lines (z < 1.5, approximately), because
   otherwise it is degenerate with the power law.
-* **Hot and warm dust**, modeled as blackbodies with temperatures of 1200 K and 400 K.
+* **Host galaxy**, modeled as old stars (a constant star formation rate at ages of 1.1-11.6
+  Gyr) with solar metallicity and a velocity dispersion of 200 km/s. It is only fit if there
+  are enough data redward of 4000 Angstroms (z < 1.4, approximately), and it is dropped unless
+  it decreases chi-squared by at least 9.
+* **Hot and warm dust**, modeled as blackbodies with temperatures of 1200 K and 400 K, which
+  are approximately the median values of luminous quasars (`Hernán-Caballero et al. 2016`_).
 
 As in ``fastspec``, a smooth continuum is then fit to the residuals, separately in each
 camera. If an emission line or a trough covers the end of a camera, then the smooth continuum
@@ -65,7 +71,8 @@ When using the results, note that:
 * **Photometry.** The optical photometry only sets the aperture correction, because quasars
   vary and their emission lines affect the colors. The infrared photometry (*W1-W4*) mostly
   constrains the dust. *W1* and *W2* alone cannot constrain both blackbodies, so there is a
-  broad prior on their ratio.
+  broad prior on their ratio. It is centered on a warm-to-hot luminosity ratio of 0.65, from
+  the median of the same quasars.
 * **Lyman-alpha forest.** Pixels blueward of Lyman-alpha are not used to fit the
   continuum. The model there is the power law, multiplied by the mean transmission of the
   intergalactic medium. The smooth continuum is also added, but it is an extrapolation.
@@ -73,11 +80,19 @@ When using the results, note that:
   :ref:`fastqso absorption`.
 * **Attenuation.** There is none by default, i.e., TAUV is zero, because it is almost
   degenerate with the slope of the power law. Use ``--tauv-bounds`` to fit for it.
-* **Known error at 3500-3850 Angstroms.** The templates do not match the average quasar
-  here, so there are residuals of about 4% of the continuum, even with the smooth
-  continuum. Be careful with weak features at these wavelengths.
-* **Host galaxy.** There is no stellar component, so the continuum of low-redshift and
-  low-luminosity quasars is not reliable.
+* **Iron without enough data.** The UV iron needs 500 good pixels at 2200-3600 Angstroms, and
+  the optical iron needs the same at 4434-4684 and 5100-5400 Angstroms, which is usually not the
+  case at z > 1.2. Otherwise, it is tied to the other one with the typical ratio,
+  FE_OPT_FLUX / FE_UV_FLUX = 0.18, and its inverse variance is zero.
+* **Host galaxy.** There are no young stars, because they are nearly degenerate with the power
+  law, so this is not a measurement of the stellar population. The age is also fixed, although
+  these stars are older than the universe at high redshift. The aperture correction is the same
+  as for the quasar, but the host galaxy is more extended, so its total flux is
+  underestimated.
+* **Broad H-delta, H-epsilon, and H8.** The smooth continuum absorbs part of these lines,
+  which are blended with each other, so their fluxes are too low and can be significantly
+  negative (e.g., H8 in about a third of luminous quasars at z = 0.6-0.95). Do not use them to
+  measure Balmer decrements.
 
 .. _fastqso specphot:
 
@@ -98,18 +113,25 @@ Name                 Type    Units                         Description
        PL_SLOPE_IVAR float32                               Inverse variance of PL_SLOPE.
              PL_FLUX float32  1e-17 erg / (Angstrom cm2 s) Flux density of the power law at 3000 Angstroms in the rest frame.
         PL_FLUX_IVAR float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of PL_FLUX.
-             FE_FLUX float32           1e-17 erg / (cm2 s) Flux of the iron emission between 2250 and 2650 Angstroms in the rest frame.
-        FE_FLUX_IVAR float32          1e+34 cm4 s2 / erg2  Inverse variance of FE_FLUX.
+          FE_UV_FLUX float32           1e-17 erg / (cm2 s) Flux of the iron emission between 2250 and 2650 Angstroms in the rest frame.
+     FE_UV_FLUX_IVAR float32          1e+34 cm4 s2 / erg2  Inverse variance of FE_UV_FLUX; zero if it is tied to FE_OPT_FLUX.
+         FE_OPT_FLUX float32           1e-17 erg / (cm2 s) Flux of the iron emission between 4434 and 4684 Angstroms in the rest frame.
+    FE_OPT_FLUX_IVAR float32          1e+34 cm4 s2 / erg2  Inverse variance of FE_OPT_FLUX; zero if it is tied to FE_UV_FLUX.
             FE_SIGMA float32                        km / s Gaussian width of the iron emission.
        FE_SIGMA_IVAR float32                      s2 / km2 Inverse variance of FE_SIGMA; zero if it is fixed.
      BALMERCONT_FLUX float32  1e-17 erg / (Angstrom cm2 s) Flux density of the Balmer continuum at 3000 Angstroms in the rest frame.
 BALMERCONT_FLUX_IVAR float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of BALMERCONT_FLUX.
+      HOST_FLUX_4200 float32  1e-17 erg / (Angstrom cm2 s) Flux density of the host galaxy at 4200 Angstroms in the rest frame.
+ HOST_FLUX_4200_IVAR float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of HOST_FLUX_4200.
+      HOST_FLUX_5100 float32  1e-17 erg / (Angstrom cm2 s) Flux density of the host galaxy at 5100 Angstroms in the rest frame.
+ HOST_FLUX_5100_IVAR float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of HOST_FLUX_5100.
         HOTDUST_FLUX float32           1e-17 erg / (cm2 s) Bolometric flux of the hot (1200 K) dust.
    HOTDUST_FLUX_IVAR float32          1e+34 cm4 s2 / erg2  Inverse variance of HOTDUST_FLUX.
        WARMDUST_FLUX float32           1e-17 erg / (cm2 s) Bolometric flux of the warm (400 K) dust.
   WARMDUST_FLUX_IVAR float32          1e+34 cm4 s2 / erg2  Inverse variance of WARMDUST_FLUX.
                 TAUV float32                               *V*-band dust optical depth.
            TAUV_IVAR float32                               Inverse variance of TAUV; zero if it is fixed (the default).
+       HOST_COEFF[5] float32  1e-17 erg / (Angstrom cm2 s) Contribution of each stellar template to HOST_FLUX_4200 (only one is used for now).
           DUST_SLOPE float32                               Power-law slope of the dust attenuation curve, which is always fixed.
        NPIX_ABSORBED   int32                               Number of masked pixels with absorption; see :ref:`fastqso absorption`.
 ==================== ======= ============================= ============================================
@@ -117,7 +139,10 @@ BALMERCONT_FLUX_IVAR float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of B
 * **Components without data.** If a component is not fit, its flux and inverse variance are
   both zero. If it is fit but not needed, its flux is zero but its inverse variance is not.
 * **Luminosities.** The LOGL and LOGLNU columns are only from the power law, i.e., they do not
-  include the iron emission or Balmer continuum.
+  include the iron emission, Balmer continuum, or host galaxy. So, **do not subtract the host
+  galaxy from LOGL_5100**, e.g., to estimate black hole masses.
+* **HOST_FLUX_5100** is a constant multiple of HOST_FLUX_4200, because there is only one stellar
+  population, so they are not independent. At z > 0.93, it is not in the spectrum.
 * **Minimum uncertainties** are 0.01 for PL_SLOPE and TAUV, 50 km/s for FE_SIGMA, and 0.1% of
   the power law for the fluxes. See :ref:`Uncertainties<uncertainty notes>`.
 
@@ -224,6 +249,7 @@ When using the results, note that:
 * **Forest.** The emission lines are only fit redward of 1205 Angstroms in the rest frame. The
   Lyman-alpha forest is not in this table.
 
+.. _`Hernán-Caballero et al. 2016`: https://arxiv.org/abs/1605.04867
 .. _`Kovačević et al. 2014`: https://scixplorer.org/abs/2014AdSpR..54.1347K/abstract
 .. _`PyNeb`: https://github.com/Morisset/PyNeb_devel
 .. _`issue #360`: https://github.com/desihub/fastspecfit/issues/360

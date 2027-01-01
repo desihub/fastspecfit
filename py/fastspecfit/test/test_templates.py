@@ -224,7 +224,13 @@ def test_components(components_file, loaded_T):
     # only version 4.1.0 and later has iron templates
     assert T.fe == {}
     I = (loaded_T.fewave > 2250.) & (loaded_T.fewave < 2650.)
-    assert trapz(loaded_T.fe['COMBINED'][I], x=loaded_T.fewave[I]) == pytest.approx(1.)
+    for name in ('DESI', 'COMBINED'):
+        assert trapz(loaded_T.fe[name][I], x=loaded_T.fewave[I]) == pytest.approx(1.)
+    assert loaded_T.fe_name == 'DESI'
+    assert loaded_T.fe_fwhm['DESI'] > loaded_T.fe_fwhm['COMBINED']
+    assert Templates(template_file=loaded_T.file, iron_template='COMBINED').fe_name == 'COMBINED'
+    with pytest.raises(ValueError):
+        Templates(template_file=loaded_T.file, iron_template='unknown')
     for col in ('age', 'mstar', 'sfr', 'dt'):
         np.testing.assert_array_equal(T.info[col], loaded_T.info[col])
 

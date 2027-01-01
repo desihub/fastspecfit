@@ -581,7 +581,8 @@ def test_whiten_fluxcal():
 def test_quasar_solver(templates, maxwave):
     """Recover the parameters of a simulated quasar. Do not fit the Balmer
     continuum if the spectrum does not extend redward of the high-order lines, which
-    merge with it at the edge."""
+    merge with it at the edge; neither is the host galaxy, and the optical iron is tied
+    to the UV iron."""
     from types import SimpleNamespace
     from fastspecfit.continuum import QuasarSolver, build_quasar_component
     from fastspecfit.igm import Inoue14
@@ -589,13 +590,17 @@ def test_quasar_solver(templates, maxwave):
 
     T = Templates(template_file=templates)
     component = build_quasar_component(T, 1., Inoue14())
-    assert component.names == ['PL', 'FE', 'BALMER', 'HOT', 'WARM']
-    balmer = 0.3 * (maxwave > component.waverange['BALMER'][1])
+    assert component.names == ['PL', 'FE_UV', 'FE_OPT', 'BALMER', 'HOST', 'HOT', 'WARM']
+    covered = maxwave > component.waverange['BALMER'][1]
+    balmer, host = 0.3 * covered, 0.2 * covered
+    fe_opt = 200. * component.fe_ratio * (1.5 if covered else 1.)
     flux = component.fixed()[0] / component.transmission
     near = (T.wave > 3550.) & (T.wave < 3750.)
     assert np.ptp(flux[near]) < 0.05 * np.max(flux[near])
+    # a template with the same width as the emission is not broadened
+    assert np.all(np.isfinite(component.iron(component.fe_fwhm / np.sqrt(8. * np.log(2.)))))
     truth = (-0.5, 0., 3000.)
-    coeff = np.array([1., 200., balmer, 0., 0.])
+    coeff = np.array([1., 200., fe_opt, balmer, host, 0., 0.])
 
     wave = np.arange(3600., 2. * maxwave, 0.8)
     def to_spectrum(phi):
@@ -604,11 +609,48 @@ def test_quasar_solver(templates, maxwave):
     specflux = to_spectrum([component.model(coeff, *truth)])[0]
 
     solver = QuasarSolver(CTools, component, np.full(len(wave), 100.),
-                          fe_sigma_bounds=QuasarSolver.FE_SIGMA_BOUNDS)
+                          fe_sigma_bounds=QuasarSolver.get_fe_sigma_bounds(component))
     *params, fitcoeff, _, resid = solver.solve(specflux=specflux)
     assert np.allclose(params, truth, rtol=0.01, atol=0.01)
     assert np.allclose(fitcoeff, coeff, rtol=0.02, atol=0.01)
     assert np.max(np.abs(resid)) < 0.5
+
+
+@pytest.mark.parametrize('hostflux', [0.2, 0.])
+def test_quasar_host(templates, hostflux):
+    """The host galaxy is only fit if it is needed, and can have any combination of
+    stellar populations."""
+    from types import SimpleNamespace
+    from fastspecfit.continuum import build_quasar_component, fit_quasar_spectrum
+    from fastspecfit.igm import Inoue14
+    from fastspecfit.models import _quasar_spectra
+    from fastspecfit.templates import Templates
+
+    T, igm = Templates(template_file=templates), Inoue14()
+    component = build_quasar_component(T, 0.8, igm)
+    ihost = component.names.index('HOST')
+    coeff = np.array([1., 200., 40., 0.1, hostflux, 0., 0.])
+
+    wave = np.arange(3600., 9800., 0.8)
+    def to_spectrum(phi):
+        return np.array([np.interp(wave, 1.8 * T.wave, flux) for flux in np.atleast_2d(phi)])
+    data = {'wave': [wave], 'ivar': [np.full(len(wave), 400.)], 'camerapix': np.array([[0, len(wave)]])}
+    CTools = SimpleNamespace(data=data, templates=T, continuum_to_spectroscopy_batch=to_spectrum,
+                             continuum_to_spectroscopy=lambda flux: to_spectrum(flux)[0])
+    specflux = to_spectrum(component.model(coeff, -0.5, 0., component.FE_SIGMA))[0]
+    specflux += np.random.default_rng(1).normal(size=len(wave)) / 20.
+    solver, fit, _ = fit_quasar_spectrum(CTools, component, specflux, np.full(len(wave), 20.))
+    assert solver.keep[ihost] == (hostflux > 0.)
+    assert np.isclose(fit[3][ihost], hostflux, atol=0.03)
+
+    # rebuild the model from the columns of a catalog, with two populations
+    specphot = {component.COLUMNS[name]: val for name, val in zip(component.names, coeff)}
+    specphot.update(PL_SLOPE=-0.5, TAUV=0., FE_SIGMA=component.FE_SIGMA, DUST_SLOPE=component.dust_slope,
+                    HOST_COEFF=hostflux * np.array([0., 0., 0.25, 0.75, 0.]))
+    restwave, spectra = _quasar_spectra(specphot, 0.8, {'templates': T, 'igm': igm}, 1e17)
+    young, old = [build_quasar_component(T, 0.8, igm, hostweights=np.eye(5)[i]).fixed()[1] for i in (2, 3)]
+    np.testing.assert_allclose(spectra['HOST'], hostflux * (0.25 * young + 0.75 * old), atol=1e-12)
+    assert np.isclose(np.interp(4200. * 1.8, restwave, spectra['HOST']), hostflux, rtol=1e-3)
 
 
 def test_absorption():

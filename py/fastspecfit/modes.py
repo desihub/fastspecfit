@@ -42,11 +42,14 @@ MIN_SIGMA = {
         'TAUV': 0.01,
         'FE_SIGMA': 50., # [km/s]
         # All the fluxes are relative to the power law: the flux densities to its
-        # flux density at 3000 A, FE_FLUX to its flux in 400 A (the width of the
-        # range where FE_FLUX is defined), and the dust to lambda*F_lambda at 3000 A.
+        # flux density at 3000 A, FE_UV_FLUX and FE_OPT_FLUX to its flux in 400
+        # and 250 A (the widths of the ranges where they are defined), and the dust
+        # to lambda*F_lambda at 3000 A.
         'PL_FLUX': 1e-3,
-        'FE_FLUX': 1e-3,
+        'FE_UV_FLUX': 1e-3,
+        'FE_OPT_FLUX': 1e-3,
         'BALMERCONT_FLUX': 1e-3,
+        'HOST_FLUX_4200': 1e-3,
         'HOTDUST_FLUX': 1e-3,
         'WARMDUST_FLUX': 1e-3,
     },

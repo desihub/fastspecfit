@@ -10,13 +10,17 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.2.0 (not released yet)
 ------------------------
 
+* Improve the continuum model of ``fastqso``: add the host galaxy, fit the UV and
+  optical iron separately, and use a new iron template measured from DESI quasars; see
+  :ref:`iron templates`. Use version 4.2.0 of the templates by default, which does not
+  change the results of the other modes [`PR #364`_].
+
 * Improve ``fastqso``: mask absorption when fitting the emission lines, and write it to
   a new ``ABSORPTION`` extension; add the high-order Balmer lines to the continuum;
   always fit the broad Balmer lines; and fit fewer weak lines [`PR #363`_].
 
 * Add an experimental mode for quasars, ``fastqso``; see :ref:`fastqso datamodel`.
-  Use version 4.1.0 of the templates by default, which has new iron templates but
-  does not change the other results. Also, move the columns for the stars,
+  Also, move the columns for the stars,
   including ``COEFF``, to the end of the ``SPECPHOT`` table [`PR #361`_].
 
 * Fit an optional wing to the [OIII] 4959,5007 doublet by default, which adds the
@@ -36,6 +40,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #359`: https://github.com/desihub/fastspecfit/pull/359
 .. _`PR #361`: https://github.com/desihub/fastspecfit/pull/361
 .. _`PR #363`: https://github.com/desihub/fastspecfit/pull/363
+.. _`PR #364`: https://github.com/desihub/fastspecfit/pull/364
 
 4.1.0 (2026-12-29)
 ------------------

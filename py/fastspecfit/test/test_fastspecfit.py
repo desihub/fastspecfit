@@ -190,8 +190,12 @@ def test_fastqso(fastqso_output):
     specphot, lines = [fitsio.read(fastqso_output, ext) for ext in ('SPECPHOT', 'FASTSPEC')]
     assert 'VDISP' not in specphot.dtype.names
     assert {'NARROW_BALMER_SNR', 'HEII_1640_FLUX', 'CIV_1549_WING_FLUX', 'CIV_1549_TOTAL_FWHM'} <= set(lines.dtype.names)
-    for col in ('PL_SLOPE', 'PL_FLUX', 'FE_FLUX', 'BALMERCONT_FLUX', 'HOTDUST_FLUX', 'WARMDUST_FLUX'):
+    for col in ('PL_SLOPE', 'PL_FLUX', 'FE_UV_FLUX', 'BALMERCONT_FLUX', 'HOTDUST_FLUX', 'WARMDUST_FLUX'):
         assert np.all(specphot[f'{col}_IVAR'] > 0.), col
+    assert header['FETEMPL'] in ('DESI', 'COMBINED')
+    assert np.allclose(np.sum(specphot['HOST_COEFF'], axis=1), specphot['HOST_FLUX_4200'])
+    # not covered at this redshift, so it is not measured
+    assert np.all(specphot['FE_OPT_FLUX_IVAR'] == 0.)
 
     # the artificial trough is masked, and is the only significant absorption (the
     # ends are not exact because the spectrum is noisy)

@@ -530,6 +530,64 @@ def test_validation_sample():
             assert set(sample['HEALPIX'][these]) == set.union(*[pixels[subset] for subset in subsets])
 
 
+def test_iron_template(templates, tmp_path):
+    """Recover the iron template and the fluxes of the blended lines from simulated
+    quasars with different continua."""
+    from astropy.table import Table
+    from fastspecfit.continuum import get_host_templates
+    from fastspecfit.components import QuasarContinuum
+    from fastspecfit.templates import Templates
+    from fastspecfit.util import C_LIGHT
+    script = _load('build-iron-templates')
+
+    nobj, rng = 300, np.random.default_rng(1)
+    grid = np.mean(script['GRID'].reshape(-1, script['NBIN']), axis=1)
+    T = Templates(template_file=templates, iron_template='DESI')
+    hostflux, hostweights = get_host_templates(T)
+    component = QuasarContinuum(grid, 0., np.ones_like(grid), T.fewave, T.fe['DESI'], fe_fwhm=T.fe_fwhm['DESI'],
+                                hostflux=np.array([np.interp(grid, T.wave, flux) for flux in hostflux]),
+                                hostweights=hostweights)
+    uviron, optiron = component.iron(component.FE_SIGMA)
+    balmer, host = component.fixed()[:2]
+
+    table = Table({'PL_SLOPE': rng.uniform(-0.8, 0.2, nobj), 'HBETA_MODELAMP': rng.uniform(0.3, 0.6, nobj),
+                   'HBETA_VSHIFT': rng.normal(0., 200., nobj), 'HBETA_SIGMA': rng.uniform(1500., 2500., nobj)})
+    table['NORM'], table['LOGL5100'], table['HOLDOUT'] = 1., 45., np.arange(nobj) % 2 == 0
+    truth, results = {'HDELTA': 0.25, 'HEPSILON': 0.15, 'H8': 0.1}, []
+    for row in table:
+        flux = ((grid / 3000.)**(-2. - row['PL_SLOPE']) + rng.uniform(100., 300.) * uviron +
+                rng.uniform(20., 60.) * optiron + rng.uniform(0., 0.2) * balmer + rng.uniform(0., 0.1) * host)
+        for line, ratio in truth.items():
+            linewave = script['BLENDED'][line][0]
+            velocity = C_LIGHT * np.log(grid / linewave) - row['HBETA_VSHIFT']
+            amp = ratio * row['HBETA_MODELAMP'] * script['HBETA_WAVE'] / linewave
+            flux += amp * np.exp(-0.5 * (velocity / row['HBETA_SIGMA'])**2)
+        results.append({'FLUX': flux + rng.normal(0., 0.02, len(grid)), 'IVAR': np.full(len(grid), 2500.)})
+    spectra, outfile = str(tmp_path / 'spectra.fits'), str(tmp_path / 'iron.fits')
+    script['write_spectra'](spectra, table, results)
+    script['derive_template'](spectra, outfile, templates=templates)
+
+    result = Table.read(outfile)
+    for line, ratio in truth.items():
+        assert result.meta[f'{line[:6]}_R'] == pytest.approx(ratio, abs=0.02)
+    # Much closer to the truth than the template that it started from, except for smooth
+    # changes, which are nearly degenerate with the power law, and the masked pixels.
+    def shape(flux):
+        return flux / np.mean(flux[result['WAVE'] < 2650.])
+    wave = np.array(result['WAVE'])
+    good = (wave > 2450.) & (wave < 4000.) # one amplitude
+    for lo, hi in script['MASKED']:
+        good &= (wave < lo) | (wave > hi)
+    true, start = [shape(np.interp(result['WAVE'], T.fewave, flux)) for flux in (
+        T.fe['DESI'], script['gaussian_filter1d'](T.fe['COMBINED'], 2000. / T.FE_PIXKMS))]
+    smooth = (wave / 3000.)**-1.7
+    terms = np.stack((true, smooth, smooth * np.log(wave / 3000.)), axis=1)[good]
+    def rms(flux):
+        diff = (flux - true)[good]
+        return np.std(diff - terms @ np.linalg.lstsq(terms, diff, rcond=None)[0])
+    assert rms(shape(result['FLUX'])) < 0.25 * rms(start)
+
+
 def test_update_dust(tmp_path):
     """The columns of the dust files alternate between the diffuse and PDR
     spectra of each Umin (#349), and only the dust spectrum is replaced."""

@@ -449,8 +449,9 @@ COMPONENT_LEGENDS = {
 # component which is plotted separately. There are none for the stellar continuum.
 COMPONENT_PARTS = {
     'quasar': (('Power law', '#7b2cbf', '--', ('PL', )),
-               ('Iron', '#d6006c', '-', ('FE', )), # not smooth, so gaps are confusing
+               ('Iron', '#d6006c', '-', ('FE_UV', 'FE_OPT')), # not smooth, so gaps are confusing
                ('Balmer continuum', '#0077b6', ':', ('BALMER', )),
+               ('Host galaxy', '#2d6a4f', (0, (4, 1)), ('HOST', )),
                ('Hot dust', '#e85d04', '-.', ('HOT', )),
                ('Warm dust', '#7f5539', (0, (7, 1.5, 1, 1.5, 1, 1.5)), ('WARM', ))),
 }
@@ -2483,6 +2484,7 @@ def fastqa(args=None, comm=None):
         'mapdir':            args.mapdir,
         'cosmology':         build_cosmology(args.cosmology, args),
         'vdisp_nominal':     vdisp_nominal,
+        'iron_template':     hdr['FETEMPL'] if 'FETEMPL' in hdr else None,
         'catalog_columns':   None if fastphot else tuple(fastfit.colnames),
     }
 

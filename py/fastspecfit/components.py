@@ -20,6 +20,7 @@ import numpy as np
 from numba import jit
 
 from fastspecfit.templates import DUST_SLOPE, Templates
+from fastspecfit.util import trapz
 
 
 @jit(nopython=True, nogil=True, fastmath=True, cache=True)
@@ -236,21 +237,26 @@ class QuasarContinuum(object):
 
     * ``PL``, a power law, with a coefficient which is its flux density at
       3000 A (rest);
-    * ``FE``, iron emission, broadened by a Gaussian. The coefficient is the flux
-      at 2250-2650 A (rest). If ``fe_edges`` is given, there is one coefficient
-      for each wavelength range (``FE1``, ``FE2``, etc.);
+    * ``FE_UV`` and ``FE_OPT``, iron emission blueward and redward of 4000 A (rest),
+      broadened by a Gaussian. Their ratio varies by a factor of a few among
+      quasars. The coefficients are the fluxes at 2250-2650 A and 4434-4684 A
+      (rest);
     * ``BALMER``, the Balmer continuum, which is optically thick with a uniform
       temperature (Grandi 1982, Dietrich et al. 2002), and the high-order Balmer
       lines, which merge with it at the edge (e.g., Kovacevic et al. 2014). The
-      coefficient is the flux density at 3000 A (rest); and
+      coefficient is the flux density at 3000 A (rest);
+    * ``HOST``, the host galaxy, i.e., a fixed combination of stellar populations.
+      Only old stars are used by default, because younger ones are degenerate with
+      the power law. The coefficient is the flux density at 4200 A (rest); and
     * ``HOT`` and ``WARM``, dust emission which is modeled as two blackbodies, with
-      the median temperatures of luminous quasars (Hernan-Caballero et al.
-      2016). The coefficients are the bolometric fluxes.
+      the median temperatures, and typical ratio, of luminous quasars
+      (Hernan-Caballero et al. 2016, https://arxiv.org/abs/1605.04867). The
+      coefficients are the bolometric fluxes.
 
     All the coefficients are observed-frame fluxes, before absorption by the
     intergalactic medium and dust. The dust attenuates everything but its own
-    emission, and energy is not conserved, since the dust which emits is not
-    necessarily along the line of sight. There is no attenuation by default,
+    emission and the host galaxy, and energy is not conserved, since the dust which
+    emits is not necessarily along the line of sight. There is no attenuation by default,
     because it is almost degenerate with the slope of the power law.
 
     Parameters
@@ -265,10 +271,15 @@ class QuasarContinuum(object):
         Rest-frame wavelengths of the iron template, with a constant pixel size in
         km/s.
     feflux : :class:`numpy.ndarray` [nfewave]
-        Iron template.
-    fe_edges : tuple, optional
-        Rest-frame wavelengths at which to divide the iron template, in
-        increasing order. Defaults to a single template.
+        Iron template, with the typical ratio of the UV and optical emission.
+    fe_fwhm : float, optional
+        Intrinsic width of the lines of the iron template in km/s.
+    hostflux : :class:`numpy.ndarray` [nhost, npix] or None, optional
+        Spectra of the stellar populations of the host galaxy, with any
+        normalization; ``None`` for no host.
+    hostweights : :class:`numpy.ndarray` [nhost] or None, optional
+        Fraction of the light of the host at 4200 A from each population. Required
+        with ``hostflux``.
     slope_break : tuple, optional
         Rest-frame wavelength of a break in the power law, and the change in the
         slope at longer wavelengths. Defaults to no break.
@@ -276,10 +287,15 @@ class QuasarContinuum(object):
         Power-law slope of the dust attenuation curve.
 
     """
-    FE_TEMPLATE = 'COMBINED' # default iron template
     PL_WAVE = 3000.       # reference wavelength [Angstrom]
     FE_FWHM = 900.        # intrinsic width of the lines of I Zw 1 [km/s]
-    FE_SIGMA = 2000.      # default width, including FE_FWHM [km/s]
+    FE_SIGMA = 2000.      # default width, including the intrinsic one [km/s]
+    FE_EDGE = 4000.       # between the UV and optical iron [Angstrom]
+    FE_OPT_RANGE = (4434., 4684.) # where the flux of the optical iron is defined
+    # reference wavelength of the host galaxy, and another one which is near H-beta [Angstrom]
+    HOST_WAVE, HOST_WAVE2 = 4200., 5100.
+    HOST_AGE = 6.         # default stellar population [Gyr]
+    HOST_VDISP = 200.     # velocity dispersion, which is not fit [km/s]
     TAUV = 0.             # default V-band optical depth
     DUST_SLOPE = -1.2     # slope of the attenuation curve, similar to the SMC bar
     BALMER_EDGE = 3647.05 # vacuum [Angstrom]
@@ -292,45 +308,60 @@ class QuasarContinuum(object):
     # density of the narrow-line region, the lines would not reach the continuum.
     BALMER_NMIN, BALMER_NMAX = 9, 400
     BALMER_LINES = (0.853, 0.909, 0.943, 0.963, 0.975, 0.983, 0.988, 0.991, 0.993, 0.994, 0.996)
+    # Section 6.2 of Hernan-Caballero et al. (2016): the median temperatures are 1190 and
+    # 415 K, and the median ratio of the hot and warm luminosities is 1.54.
     HOT_TEMP = 1200.      # [K]
     WARM_TEMP = 400.      # [K]
-    WARM_HOT_RATIO = 0.65 # typical ratio of the luminosities
+    WARM_HOT_RATIO = 0.65 # typical ratio of the bolometric luminosities
 
     MIN_PHOTWAVE = 2e4 # shortest effective wavelength of the photometry to fit [Angstrom]
 
     # output columns with the coefficients
-    COLUMNS = {'PL': 'PL_FLUX', 'FE': 'FE_FLUX', 'BALMER': 'BALMERCONT_FLUX',
+    COLUMNS = {'PL': 'PL_FLUX', 'FE_UV': 'FE_UV_FLUX', 'FE_OPT': 'FE_OPT_FLUX',
+               'BALMER': 'BALMERCONT_FLUX', 'HOST': 'HOST_FLUX_4200',
                'HOT': 'HOTDUST_FLUX', 'WARM': 'WARMDUST_FLUX'}
 
     def __init__(self, wave, redshift, transmission, fewave, feflux,
-                 fe_edges=(), slope_break=(3880., 0.), dust_slope=DUST_SLOPE):
+                 fe_fwhm=FE_FWHM, hostflux=None, hostweights=None,
+                 slope_break=(3880., 0.), dust_slope=DUST_SLOPE):
         self.wave = wave
         self.redshift = redshift
         self.transmission = transmission
         self.fewave = fewave
+        self.fe_fwhm = fe_fwhm
         self.slope_break = slope_break
         self.dust_slope = dust_slope
 
         # Divide the template before it is broadened, so that the sum of the
-        # segments does not depend on the edges.
-        segment = np.searchsorted(fe_edges, fewave, 'right')
-        self.feflux = [feflux * (segment == i) for i in range(len(fe_edges) + 1)]
-        fenames = ['FE'] if len(fe_edges) == 0 else [f'FE{i+1}' for i in range(len(self.feflux))]
-        self.names = ['PL'] + fenames + ['BALMER', 'HOT', 'WARM']
+        # segments does not depend on the edge. The typical ratio of their
+        # coefficients is the one of the template.
+        inrange = (fewave > self.FE_OPT_RANGE[0]) & (fewave < self.FE_OPT_RANGE[1])
+        self.fe_ratio = trapz(feflux[inrange], x=fewave[inrange])
+        optical = fewave >= self.FE_EDGE
+        self.feflux = [feflux * ~optical, feflux * optical / self.fe_ratio]
+        self.names = ['PL', 'FE_UV', 'FE_OPT', 'BALMER', 'HOST', 'HOT', 'WARM']
         self.ncoeff = len(self.names)
 
         # rest-frame wavelengths where each component is not negligible
         balmer_max = self.BALMER_EDGE / (1. - 4. / self.BALMER_NMIN**2)
-        self.waverange = {'PL': (0., np.inf), 'BALMER': (2000., balmer_max),
+        self.waverange = {'PL': (0., np.inf), 'BALMER': (2000., balmer_max), 'HOST': (0., np.inf),
                           'HOT': (5000., np.inf), 'WARM': (15000., np.inf)}
-        for name, flux in zip(fenames, self.feflux):
+        for name, flux in zip(('FE_UV', 'FE_OPT'), self.feflux):
             self.waverange[name] = tuple(fewave[flux > 0.][[0, -1]])
 
         self.klambda = Templates.klambda(wave)
 
+        if hostflux is None:
+            hostflux, self.hostweights, self.host_ratio = np.zeros_like(wave), np.zeros(0), 0.
+        else:
+            norm = np.array([np.interp(self.HOST_WAVE, wave, flux) for flux in hostflux])
+            hostflux = (hostweights / norm) @ hostflux
+            self.hostweights = hostweights
+            self.host_ratio = np.interp(self.HOST_WAVE2, wave, hostflux) # relative to HOST_WAVE
+
         # these only depend on the attenuation
         self._fixed = np.array([
-            self._balmer(), planck(wave, self.HOT_TEMP) / (1. + redshift),
+            self._balmer(), hostflux, planck(wave, self.HOT_TEMP) / (1. + redshift),
             planck(wave, self.WARM_TEMP) / (1. + redshift)]) * transmission
 
 
@@ -338,7 +369,8 @@ class QuasarContinuum(object):
         """Broaden a spectrum with the wavelengths of the iron template, and
         interpolate it onto the wavelengths of the model."""
         from scipy.ndimage import gaussian_filter1d
-        flux = gaussian_filter1d(flux, sigma / Templates.FE_PIXKMS)
+        if sigma > 0.:
+            flux = gaussian_filter1d(flux, sigma / Templates.FE_PIXKMS)
         return np.interp(self.wave, self.fewave, flux, left=0., right=0.)
 
 
@@ -370,7 +402,7 @@ class QuasarContinuum(object):
 
 
     def fixed(self, tauv=TAUV):
-        """``BALMER``, ``HOT``, and ``WARM``, which only depend on the V-band
+        """``BALMER``, ``HOST``, ``HOT``, and ``WARM``, which only depend on the V-band
         optical depth."""
         if tauv == 0.:
             return self._fixed
@@ -414,10 +446,11 @@ class QuasarContinuum(object):
 
         Returns
         -------
-        :class:`numpy.ndarray` [nsegment, npix]
+        :class:`numpy.ndarray` [2, npix]
+            ``FE_UV`` and ``FE_OPT``.
 
         """
-        kernel = np.sqrt(max(sigma**2 - self.FE_FWHM**2 / (8. * np.log(2.)), 0.))
+        kernel = np.sqrt(max(sigma**2 - self.fe_fwhm**2 / (8. * np.log(2.)), 0.))
         flux = np.array([self._broaden(flux, kernel) for flux in self.feflux])
         return self._attenuate(flux * self.transmission / (1. + self.redshift), tauv)
 
