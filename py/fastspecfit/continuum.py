@@ -6,6 +6,7 @@ Methods and tools for continuum-fitting.
 """
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 from numba import jit
@@ -1881,6 +1882,30 @@ class QuasarSolver(ContinuumSolver):
                 (coeff[self.keep] @ design - data)[:-1])
 
 
+@lru_cache(maxsize=2)
+def get_host_templates(templates):
+    """Spectra of the stellar populations of the host galaxy of a quasar.
+
+    Parameters
+    ----------
+    templates : :class:`fastspecfit.templates.Templates`
+        Templates.
+
+    Returns
+    -------
+    flux : :class:`numpy.ndarray` [ntemplates, npix]
+        Spectra without emission lines, with a velocity dispersion of
+        ``QuasarContinuum.HOST_VDISP``.
+    weights : :class:`numpy.ndarray` [ntemplates]
+        Default fraction of the light at 4200 A from each template, i.e., only old stars.
+
+    """
+    flux = templates.convolve_vdisp(templates.flux_nolines, templates.vdisp_kernel(QuasarContinuum.HOST_VDISP))
+    weights = np.zeros(templates.ntemplates)
+    weights[np.argmin(np.abs(templates.info['age'] - 1e9 * QuasarContinuum.HOST_AGE))] = 1.
+    return flux, weights
+
+
 def build_quasar_component(templates, redshift, igm, dust_slope=QuasarContinuum.DUST_SLOPE,
                            hostweights=None):
     """Continuum model of a quasar at a given redshift.
@@ -1904,14 +1929,14 @@ def build_quasar_component(templates, redshift, igm, dust_slope=QuasarContinuum.
     :class:`fastspecfit.components.QuasarContinuum`
 
     """
+    hostflux, default_weights = get_host_templates(templates)
     if hostweights is None:
-        hostweights = np.zeros(templates.ntemplates)
-        hostweights[np.argmin(np.abs(templates.info['age'] - 1e9 * QuasarContinuum.HOST_AGE))] = 1.
+        hostweights = default_weights
     name = templates.fe_name
     return QuasarContinuum(
         templates.wave, redshift, igm.full_IGM(redshift, templates.wave * (1. + redshift)),
         templates.fewave, templates.fe[name], fe_fwhm=templates.fe_fwhm[name],
-        hostflux=templates.flux_nolines_nomvdisp,
+        hostflux=hostflux,
         hostweights=hostweights, dust_slope=dust_slope)
 
 

@@ -295,6 +295,7 @@ class QuasarContinuum(object):
     # reference wavelength of the host galaxy, and another one which is near H-beta [Angstrom]
     HOST_WAVE, HOST_WAVE2 = 4200., 5100.
     HOST_AGE = 6.         # default stellar population [Gyr]
+    HOST_VDISP = 200.     # velocity dispersion, which is not fit [km/s]
     TAUV = 0.             # default V-band optical depth
     DUST_SLOPE = -1.2     # slope of the attenuation curve, similar to the SMC bar
     BALMER_EDGE = 3647.05 # vacuum [Angstrom]

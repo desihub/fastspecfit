@@ -76,6 +76,7 @@ fastqa = "fastspecfit.qa:fastqa"
 include-package-data = true
 package-dir = {"" = "py"}
 script-files = [
+    "bin/build-iron-templates",
     "bin/build-templates",
     "bin/build-bayesian-templates",
     "bin/build-bayesian-photometry",
