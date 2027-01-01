@@ -80,7 +80,7 @@ described in the :ref:`data model<fastspec datamodel>` pages. To fit quasars, se
           --templates TEMPLATES
                                 Optional full path and filename to the templates. (default: None)
           --templateversion TEMPLATEVERSION
-                                Template version number. (default: 4.1.0)
+                                Template version number. (default: 4.2.0)
           --imf IMF             Initial mass function. (default: chabrier)
           --emlinesfile EMLINESFILE
                                 Table of all the known emission lines. (default: None)
@@ -250,7 +250,7 @@ Running fastqso
 ~~~~~~~~~~~~~~~
 
 ``fastqso`` is an experimental version of ``fastspec`` for quasars. It has the same
-options, but models the continuum as a power law, iron emission, the Balmer continuum,
+options, but models the continuum as a power law, iron emission, the host galaxy, the Balmer continuum,
 and hot dust instead of stars, and has its own line list. It fits every object as a
 quasar, so select them first, e.g., using the spectral type from Redrock::
 

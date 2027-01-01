@@ -19,6 +19,10 @@ There is no smooth continuum, which would otherwise absorb some of the iron. The
 lines of the template have the average width of the lines in these quasars, about
 2000 km/s (sigma), so it cannot be used for narrower lines.
 
+The smooth part of the iron emission is nearly degenerate with the power law, so it
+depends on the starting point, ``COMBINED``. With many more iterations, it changes by
+about 10% of the mean UV iron, but the fits of other quasars do not improve.
+
 Examples
 --------
 # QSOCAT is a catalog of the quasars in this production, with targeting columns

@@ -65,6 +65,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 - `vac-statistics` (bin script) — print summary statistics for a FastSpecFit VAC
 - `validate-fast-vac` (bin script) — run fitsverify, HDF5 checksum, and NaN checks across a VAC directory, or write per-directory SHA-256 checksums
 - `build-templates` (bin script) — build the SPS template files; requires `python-fsps` and PyNeb (see `doc/templates.rst`), except with `--update-dust` or `--update-agn`, which only replace the dust emission spectrum or the iron templates of an existing file
+- `build-iron-templates` (bin script) — measure the `DESI` iron template of quasars, an input of `build-templates`, from a `fastqso` catalog and the coadds
 - `get-cutouts` (bin script) — MPI wrapper to generate image cutouts ahead of a VAC release
 - `fastbayes` (bin script) — grid-based Bayesian broadband-photometry-only fitting (see `fastspecfit.fastbayes`)
 - `fastbayes-qa` (bin script) — regenerate `fastbayes` QA figures from an already-written output file
@@ -112,7 +113,7 @@ This pattern avoids re-reading large files in multiprocessing workers.
 | `hdf5.py` | Merged catalogs in HDF5 format: `CatalogWriter` (streaming), `read_catalog`, and `check_file`; use `io.read_fastspecfit` to read them |
 | `io.py` | `DESISpectra` class for reading DESI spectra; output FITS writing |
 | `photometry.py` | `Photometry` class — filter curves (via speclite), photometric bands, dust reddening |
-| `templates.py` | `Templates` class — reads SPS template FITS files, in either the older (2.x) or newer (4.0.0 and later, separate components on a metallicity grid) layout, and the iron templates (4.1.0 and later) used by `fastqso`, and convolves them to a given velocity dispersion |
+| `templates.py` | `Templates` class — reads SPS template FITS files, in either the older (2.x) or newer (4.0.0 and later, separate components on a metallicity grid) layout, and the iron templates (4.1.0 and later; `fastqso` uses `DESI`, or `COMBINED` if the file is older than 4.2.0), and convolves them to a given velocity dispersion |
 | `resolution.py` | DESI resolution matrix handling; deconvolution using Koposov/rvspecfit approach; defines `SIGMA0_ANGSTROM` pre-convolution Gaussian sigma |
 | `linetable.py` | Reads `data/emlines.ecsv`, the table of all known emission lines; `EmlineConstraints` (in `emlines.py`) reads `data/emline-constraints.yaml`, which sets which of them are fit (`select_lines`) and their kinematic groups, doublet bounds, and fitting-strategy parameters |
 | `igm.py` | `Inoue14` IGM attenuation (Ly-α forest) |
