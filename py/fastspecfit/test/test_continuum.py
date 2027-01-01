@@ -581,7 +581,8 @@ def test_whiten_fluxcal():
 def test_quasar_solver(templates, maxwave):
     """Recover the parameters of a simulated quasar. Do not fit the Balmer
     continuum if the spectrum does not extend redward of the high-order lines, which
-    merge with it at the edge."""
+    merge with it at the edge; neither is the host galaxy, and the optical iron is tied
+    to the UV iron."""
     from types import SimpleNamespace
     from fastspecfit.continuum import QuasarSolver, build_quasar_component
     from fastspecfit.igm import Inoue14
@@ -589,13 +590,17 @@ def test_quasar_solver(templates, maxwave):
 
     T = Templates(template_file=templates)
     component = build_quasar_component(T, 1., Inoue14())
-    assert component.names == ['PL', 'FE', 'BALMER', 'HOT', 'WARM']
-    balmer = 0.3 * (maxwave > component.waverange['BALMER'][1])
+    assert component.names == ['PL', 'FE_UV', 'FE_OPT', 'BALMER', 'HOST', 'HOT', 'WARM']
+    covered = maxwave > component.waverange['BALMER'][1]
+    balmer, host = 0.3 * covered, 0.2 * covered
+    fe_opt = 200. * component.fe_ratio * (1.5 if covered else 1.)
     flux = component.fixed()[0] / component.transmission
     near = (T.wave > 3550.) & (T.wave < 3750.)
     assert np.ptp(flux[near]) < 0.05 * np.max(flux[near])
+    # a template with the same width as the emission is not broadened
+    assert np.all(np.isfinite(component.iron(component.fe_fwhm / np.sqrt(8. * np.log(2.)))))
     truth = (-0.5, 0., 3000.)
-    coeff = np.array([1., 200., balmer, 0., 0.])
+    coeff = np.array([1., 200., fe_opt, balmer, host, 0., 0.])
 
     wave = np.arange(3600., 2. * maxwave, 0.8)
     def to_spectrum(phi):

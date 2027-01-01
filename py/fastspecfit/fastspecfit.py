@@ -16,7 +16,7 @@ from fastspecfit.options import add_fitting_options, add_version_option, check_f
 from fastspecfit.singlecopy import sc_data, _initialize_sc_data
 from fastspecfit.util import (
     BoxedScalar, MPPool, FLUXCAL_UNCERTAINTY, NMONTE_DEFAULT, SMOOTH_KNOT_SPACING, fsftime)
-from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
+from fastspecfit.templates import Templates, VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
 from fastspecfit.cosmo import build_cosmology
 
 # Maximum number of times to look for absorption on top of the emission lines, and
@@ -458,6 +458,10 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             'use version 4.1.0 or later.'
         log.critical(errmsg)
         raise ValueError(errmsg)
+    iron_template = sc_data.templates.fe_name if 'quasar' in mode.components else None
+    if iron_template is not None and iron_template != Templates.FE_NAMES[0]:
+        log.warning(f'The templates {sc_data.templates.file} do not have the {Templates.FE_NAMES[0]} ' +
+                    f'iron template; using {iron_template}.')
 
     _own_pool = False
     if rank == 0:
@@ -632,7 +636,7 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             emlinesfile=sc_data.emlines.file,
             constraintsfile=sc_data.constraints.file, mode=mode,
             inputz=input_redshifts is not None,
-            nmonte=args.nmonte, vdisp_nominal=args.vdisp_nominal,
+            nmonte=args.nmonte, vdisp_nominal=args.vdisp_nominal, iron_template=iron_template,
             vdisp_bounds=args.vdisp_bounds, tauv_bounds=args.tauv_bounds,
             dust_slope_bounds=dust_slope_bounds,
             seed=args.seed, inputseeds=input_seeds is not None,

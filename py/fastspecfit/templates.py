@@ -68,6 +68,9 @@ class Templates(object):
     logzsol : :class:`float` or None, optional
         Stellar metallicity, log10(Z/Zsun), of the templates to use, which must
         be in the file. Defaults to solar, or to the only one in the file.
+    iron_template : :class:`str` or None, optional
+        Name of the iron template of quasars to use, which must be in the file.
+        Defaults to the first one of :attr:`FE_NAMES` which is in the file.
 
     Notes
     -----
@@ -98,6 +101,7 @@ class Templates(object):
 
     # iron emission templates (used by build-templates)
     FE_PIXKMS = 75.  # [km/s]
+    FE_NAMES = ('DESI', 'COMBINED') # default iron template, in order of preference
     FE_PIXKMS_BOUNDS = (1075., 7500.)
 
     DEFAULT_TEMPLATEVERSION = '4.1.0'
@@ -106,7 +110,7 @@ class Templates(object):
     def __init__(self, template_file=None, template_version=None, imf=None,
                  mintemplatewave=None, maxtemplatewave=40e4, vdisp_nominal=VDISP_NOMINAL,
                  vdisp_bounds=VDISP_BOUNDS, vdisp_sigma_relation=VDISP_SIGMA_RELATION,
-                 read_linefluxes=False, logzsol=None):
+                 read_linefluxes=False, logzsol=None, iron_template=None):
         self.init_ffts()
 
         if template_file is None:
@@ -223,11 +227,20 @@ class Templates(object):
             self.dustflux = T['DUSTFLUX'].read()[keeplo:keephi]
 
         # Iron emission of quasars, for the fastqso mode; only in version 4.1.0 and later, unless built with --no-agn.
-        self.fe = {} # empty for the older templates
+        self.fe, self.fe_name = {}, None # empty for the older templates
         if 'FE' in T:
             self.fewave = T['FEWAVE'].read()
-            names = np.char.strip(T['FEINFO'].read()['NAME'].astype(str))
-            self.fe = dict(zip(names.tolist(), T['FE'].read()))
+            feinfo = T['FEINFO'].read()
+            names = np.char.strip(feinfo['NAME'].astype(str)).tolist()
+            self.fe = dict(zip(names, T['FE'].read()))
+            # intrinsic width of the lines; the older files only have templates from I Zw 1
+            fwhm = feinfo['FWHM'] if 'FWHM' in feinfo.dtype.names else np.full(len(names), 900.)
+            self.fe_fwhm = dict(zip(names, fwhm.tolist())) # [km/s]
+            self.fe_name = iron_template or next((name for name in self.FE_NAMES if name in names), None)
+            if self.fe_name not in names:
+                errmsg = f'The templates {self.file} do not have the iron template {self.fe_name}.'
+                log.critical(errmsg)
+                raise ValueError(errmsg)
 
         # Read the model emission-line fluxes; only present for
         # template_version>=1.1.1 and generally only useful to a power-user.

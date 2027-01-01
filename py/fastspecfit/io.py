@@ -1876,7 +1876,8 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
                          uncertainty_floor=0.01, nside=None,
                          no_smooth_continuum=False, smooth_knot_spacing=SMOOTH_KNOT_SPACING,
                          fluxcal_uncertainty=FLUXCAL_UNCERTAINTY, ignore_photometry=False,
-                         broadlinefit=True, optional_lines=True, use_quasarnet=True, constrain_age=False, cosmology=None, omega_m=None):
+                         broadlinefit=True, optional_lines=True, use_quasarnet=True, constrain_age=False,
+                         cosmology=None, omega_m=None, iron_template=None):
     """Create the primary header, which has the fitting options and the code
     versions.
 
@@ -1912,6 +1913,8 @@ def create_output_header(specprod=None, coadd_type=None, mode='fastspec', fphoto
     primhdr.append(('COSMO', (cosmology, 'cosmology')))
     if cosmology != DEFAULT_COSMOLOGY:
         primhdr.append(('OMEGAM', (omega_m, 'matter density parameter')))
+    if iron_template is not None:
+        primhdr.append(('FETEMPL', (iron_template, 'iron emission template')))
     if mode.fit_spectra:
         primhdr.append(('NOSCORR', (no_smooth_continuum is True, 'no smooth continuum correction')))
         primhdr.append(('SMKNOTS', (smooth_knot_spacing, 'smooth continuum knot spacing (Angstrom)')))
@@ -2516,14 +2519,19 @@ def get_output_dtype(specprod, phot, linetable, ncoeff, cameras=['B', 'R', 'Z'],
             fluxunit = 10**(-17)*u.erg/(u.second*u.cm**2)
             for col, unit in (('PL_SLOPE', None),                # F_nu ~ nu**slope
                               ('PL_FLUX', fluxunit/u.Angstrom),  # flux density at 3000 A (rest)
-                              ('FE_FLUX', fluxunit),             # flux at 2250-2650 A (rest)
+                              ('FE_UV_FLUX', fluxunit),          # flux at 2250-2650 A (rest)
+                              ('FE_OPT_FLUX', fluxunit),         # flux at 4434-4684 A (rest)
                               ('FE_SIGMA', u.kilometer/u.second),
                               ('BALMERCONT_FLUX', fluxunit/u.Angstrom), # like PL_FLUX
+                              ('HOST_FLUX_4200', fluxunit/u.Angstrom), # flux density at 4200 A (rest)
+                              ('HOST_FLUX_5100', fluxunit/u.Angstrom),
                               ('HOTDUST_FLUX', fluxunit),        # bolometric
                               ('WARMDUST_FLUX', fluxunit),
                               ('TAUV', None)):
                 add_field(col, dtype='f4', unit=unit, nbits=None)
                 add_field(f'{col}_IVAR', dtype='f4', unit=None if unit is None else unit**-2)
+            # contribution of each stellar template to HOST_FLUX_4200
+            add_field('HOST_COEFF', shape=(ncoeff,), dtype='f4', unit=fluxunit/u.Angstrom, nbits=None)
             add_field('DUST_SLOPE', dtype='f4', nbits=None)
             add_field('NPIX_ABSORBED', dtype=np.int32) # pixels rejected from the continuum fit
 

@@ -1691,7 +1691,10 @@ class QuasarSolver(ContinuumSolver):
     there is no significant W3 or W4. The components without any data are not
     fit, and have coefficients of zero. Neither is the Balmer continuum unless the
     spectrum extends redward of the high-order Balmer lines, because otherwise it is
-    degenerate with the power law, and biases its slope.
+    degenerate with the power law, and biases its slope. For the same reason, the
+    host galaxy needs enough data redward of 4000 A. If only the UV or the optical
+    iron is well covered, then the other one is tied to it with the typical ratio
+    (see ``tied``).
 
     Parameters
     ----------
@@ -1713,19 +1716,25 @@ class QuasarSolver(ContinuumSolver):
         Bounds on the slope, tau(V), and the iron width in km/s; equal bounds fix
         them. tau(V) and the iron width default to ``None``, i.e., fixed at the
         default values of ``component``; use ``TAUV_BOUNDS`` and
-        ``FE_SIGMA_BOUNDS`` to fit them.
+        :meth:`get_fe_sigma_bounds` to fit them.
+    fit_host : bool, optional
+        Fit the host galaxy, if there is enough data.
 
     """
     SLOPE_BOUNDS = (-3., 1.)
     TAUV_BOUNDS = (0., 1.)          # a factor of ~100 at 1500 A
-    FE_SIGMA_BOUNDS = (500., 6000.)
+    FE_SIGMA_BOUNDS = (500., 6000.) # but not below the width of the template
     NFE_SIGMA = 9                   # number of nodes for the iron width
     DUST_RATIO_SCATTER = 1.         # relative to the typical ratio
     MINPIX = 50                     # smallest number of pixels to fit a component
+    MINPIX_WIDE = 500               # the same for the host galaxy and the iron
+    HOST_MINWAVE = 4000.            # where there must be data to fit the host galaxy
+    # strong emission, where there must be data to fit the UV and optical iron separately
+    FE_WINDOWS = {'FE_UV': ((2200., 3600.), ), 'FE_OPT': ((4434., 4684.), (5100., 5400.))}
 
     def __init__(self, CTools, component, specistd, objflamistd=None, calvec=None,
                  hotdust=0., slope_bounds=SLOPE_BOUNDS, tauv_bounds=None,
-                 fe_sigma_bounds=None):
+                 fe_sigma_bounds=None, fit_host=True):
         self.CTools = CTools
         self.component = component
         self.objflamistd = objflamistd
@@ -1745,15 +1754,31 @@ class QuasarSolver(ContinuumSolver):
         specwave = np.hstack(CTools.data['wave'])[specistd > 0.] / zp1
         self.fit_dust = objflamistd is not None and hotdust > 0. and np.any(objflamistd > 0.)
         self.keep = np.zeros(component.ncoeff, bool)
+        def count(*windows):
+            return sum(np.count_nonzero((specwave > lo) & (specwave < hi)) for lo, hi in windows)
         for i, name in enumerate(component.names):
             if name in ('HOT', 'WARM'):
                 self.keep[i] = self.fit_dust
             else:
                 lo, hi = component.waverange[name]
-                self.keep[i] = np.count_nonzero((specwave > lo) & (specwave < hi)) >= self.MINPIX
+                self.keep[i] = count((lo, hi)) >= self.MINPIX
                 if name == 'BALMER':
                     hi *= 1. + component.BALMER_FWHM / C_LIGHT # include the broadening
-                    self.keep[i] &= np.count_nonzero(specwave > hi) >= self.MINPIX
+                    self.keep[i] &= count((hi, np.inf)) >= self.MINPIX
+                elif name == 'HOST':
+                    self.keep[i] = fit_host and count((self.HOST_MINWAVE, np.inf)) >= self.MINPIX_WIDE
+
+        # Indices of a tied component and the one it is tied to, and the ratio of
+        # their coefficients. Tie the optical iron if neither is well covered.
+        self.tied = None
+        uv, opt = component.names.index('FE_UV'), component.names.index('FE_OPT')
+        covered = {name: count(*windows) >= self.MINPIX_WIDE for name, windows in self.FE_WINDOWS.items()}
+        if self.keep[uv] and not covered['FE_OPT']:
+            self.tied = (opt, uv, component.fe_ratio)
+        elif self.keep[opt] and not covered['FE_UV']:
+            self.tied = (uv, opt, 1. / component.fe_ratio)
+        if self.tied is not None:
+            self.keep[self.tied[0]] = False
 
         self.penalty = np.zeros((component.ncoeff, 1))
         if self.fit_dust:
@@ -1778,6 +1803,13 @@ class QuasarSolver(ContinuumSolver):
         self._cache = {}
 
 
+    @classmethod
+    def get_fe_sigma_bounds(cls, component):
+        """Bounds on the iron width, which cannot be narrower than the template."""
+        lo, hi = cls.FE_SIGMA_BOUNDS
+        return max(lo, component.fe_fwhm / np.sqrt(8. * np.log(2.))), hi
+
+
     def _design(self, slope, tauv, fe_sigma):
         """Components at each data point in units of sigma, followed by the prior
         on the ratio of the hot and warm dust."""
@@ -1789,7 +1821,11 @@ class QuasarSolver(ContinuumSolver):
             if key not in self._cache:
                 self._cache[key] = self._project(func(*args))
             design.append(self._cache[key])
-        return np.hstack((np.vstack(design), self.penalty))[self.keep]
+        design = np.hstack((np.vstack(design), self.penalty))
+        if self.tied is not None:
+            i, j, ratio = self.tied
+            design[j] += ratio * design[i]
+        return design[self.keep]
 
 
     def solve(self, objflam=None, specflux=None, prior=0.):
@@ -1837,12 +1873,16 @@ class QuasarSolver(ContinuumSolver):
         design = self._design(*params)
         coeff = np.zeros(self.component.ncoeff)
         coeff[self.keep] = solve_nonnegative(design, data)
+        if self.tied is not None:
+            i, j, ratio = self.tied
+            coeff[i] = ratio * coeff[j]
 
         return (*params, coeff, self.component.model(coeff, *params),
                 (coeff[self.keep] @ design - data)[:-1])
 
 
-def build_quasar_component(templates, redshift, igm, dust_slope=QuasarContinuum.DUST_SLOPE):
+def build_quasar_component(templates, redshift, igm, dust_slope=QuasarContinuum.DUST_SLOPE,
+                           hostweights=None):
     """Continuum model of a quasar at a given redshift.
 
     Parameters
@@ -1855,15 +1895,24 @@ def build_quasar_component(templates, redshift, igm, dust_slope=QuasarContinuum.
         IGM attenuation model.
     dust_slope : float, optional
         Power-law slope of the dust attenuation curve.
+    hostweights : :class:`numpy.ndarray` [ntemplates] or None, optional
+        Fraction of the light of the host galaxy at 4200 A from each of the stellar
+        templates. Defaults to only old stars.
 
     Returns
     -------
     :class:`fastspecfit.components.QuasarContinuum`
 
     """
+    if hostweights is None:
+        hostweights = np.zeros(templates.ntemplates)
+        hostweights[np.argmin(np.abs(templates.info['age'] - 1e9 * QuasarContinuum.HOST_AGE))] = 1.
+    name = templates.fe_name
     return QuasarContinuum(
         templates.wave, redshift, igm.full_IGM(redshift, templates.wave * (1. + redshift)),
-        templates.fewave, templates.fe[QuasarContinuum.FE_TEMPLATE], dust_slope=dust_slope)
+        templates.fewave, templates.fe[name], fe_fwhm=templates.fe_fwhm[name],
+        hostflux=templates.flux_nolines_nomvdisp,
+        hostweights=hostweights, dust_slope=dust_slope)
 
 
 # Do not fit the emission lines blueward of this rest-frame wavelength. The pixels
@@ -2004,14 +2053,15 @@ def combine_absorption(wave, absorbed, good, camerapix):
 
 
 def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltachi2min=25.,
-                        tauv_bounds=None, absorbed=None):
+                        host_deltachi2min=9., tauv_bounds=None, absorbed=None):
     """Preliminary fit of the spectrum of a quasar, without the photometry.
 
     This rejects absorption lines and measures the width of the iron lines, neither
     of which has to be repeated when also fitting the photometry. Like the
     velocity dispersion of the stars, the iron width is only measured if there is
     enough rest-frame coverage, if it significantly improves the fit, and if the
-    best value is not at a bound.
+    best value is not at a bound. The host galaxy is also dropped unless it
+    significantly improves the fit.
 
     Parameters
     ----------
@@ -2025,6 +2075,8 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
         Maximum number of times to reject absorption lines.
     deltachi2min : float, optional
         Minimum improvement in chi2 needed to measure the iron width.
+    host_deltachi2min : float, optional
+        Minimum improvement in chi2 needed to fit the host galaxy.
     tauv_bounds : tuple or None, optional
         See :class:`QuasarSolver`.
     absorbed : :class:`numpy.ndarray` [nspec] of int or None, optional
@@ -2068,13 +2120,21 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
     npix = sum(np.count_nonzero((restwave > lo) & (restwave < hi) & (solver.specistd > 0.))
                for lo, hi in fe_windows)
     if npix >= fe_minpix:
-        lo, hi = QuasarSolver.FE_SIGMA_BOUNDS
+        lo, hi = QuasarSolver.get_fe_sigma_bounds(component)
         free = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=tauv_bounds,
                             fe_sigma_bounds=(lo, hi))
         freefit = free.solve(specflux=specflux)
         deltachi2 = fit[-1].dot(fit[-1]) - freefit[-1].dot(freefit[-1])
         if deltachi2 > deltachi2min and 1.02 * lo < freefit[2] < 0.98 * hi:
             solver, fit = free, freefit
+
+    if solver.keep[component.names.index('HOST')]:
+        nohost = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=tauv_bounds,
+                              fe_sigma_bounds=solver.fe_sigma_bounds, fit_host=False)
+        nohostfit = nohost.solve(specflux=specflux)
+        deltachi2 = nohostfit[-1].dot(nohostfit[-1]) - fit[-1].dot(fit[-1])
+        if deltachi2 < host_deltachi2min:
+            solver, fit = nohost, nohostfit
 
     return solver, fit, absorbed
 
@@ -3033,10 +3093,8 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     # Scale the typical dust emission to the infrared flux which is not from the
     # other components (or at least some of it), to set the width of the prior.
     objflamistd = np.sqrt(objflamivar) * phot_fitted
-    typical = np.zeros(ncoeff)
-    typical[names.index('HOT')] = 1.
-    typical[names.index('WARM')] = component.WARM_HOT_RATIO
-    dustphot = CTools.continuum_to_photometry(typical[-3:] @ component.fixed()) * objflamistd
+    hot, warm = component.fixed()[-2:]
+    dustphot = CTools.continuum_to_photometry(hot + component.WARM_HOT_RATIO * warm) * objflamistd
     hotdust = 0.
     if np.any(dustphot > 0.):
         def scale(flam):
@@ -3050,7 +3108,8 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     t0 = time.time()
     solver = QuasarSolver(CTools, component, specistd / median_apercorr, objflamistd=objflamistd,
                           calvec=calvec, hotdust=hotdust, tauv_bounds=tauv_bounds,
-                          fe_sigma_bounds=(fe_sigma, fe_sigma))
+                          fe_sigma_bounds=(fe_sigma, fe_sigma),
+                          fit_host=specsolver.keep[names.index('HOST')])
 
     def do_fit(objflam, specflux, prior=0.):
         slope, tauv, _, coeff, sedmodel, resid = solver.solve(
@@ -3073,6 +3132,9 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     columns = {'PL_SLOPE': slope, 'TAUV': tauv, 'FE_SIGMA': fe_sigma, 'FE_SIGMA_IVAR': fe_sigma_ivar,
                'DUST_SLOPE': component.dust_slope, 'NPIX_ABSORBED': nabsorbed}
     columns.update({component.COLUMNS[name]: val for name, val in zip(names, coeff)})
+    hostflux = coeff[names.index('HOST')]
+    columns['HOST_COEFF'] = hostflux * component.hostweights
+    columns['HOST_FLUX_5100'] = hostflux * component.host_ratio
 
     if specflux_monte is not None:
         prior_monte = rng.normal(size=nmonte)
@@ -3085,12 +3147,15 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
         if not solver.fixed_tauv:
             columns['TAUV_IVAR'] = monte_ivar(tauv_monte, min_sigma=min_sigma['TAUV'], use_std=True)
         dustscale = component.PL_WAVE * zp1
-        relflux = {'PL': 1., 'BALMER': 1., 'FE': 400. * zp1, 'HOT': dustscale, 'WARM': dustscale}
+        relflux = {'PL': 1., 'BALMER': 1., 'HOST': 1., 'FE_UV': 400. * zp1, 'FE_OPT': 250. * zp1,
+                   'HOT': dustscale, 'WARM': dustscale}
         for name, val_monte in zip(names, np.array(coeff_monte).T):
             col = component.COLUMNS[name]
             if fitted[name]:
                 columns[f'{col}_IVAR'] = monte_ivar(
                     val_monte, min_sigma=min_sigma[col] * coeff[0] * relflux[name], use_std=True)
+        if fitted['HOST']:
+            columns['HOST_FLUX_5100_IVAR'] = columns['HOST_FLUX_4200_IVAR'] / component.host_ratio**2
     else:
         coeff_monte, tauv_monte, sedmodel_monte = None, None, None
         powerlaw_monte, continuummodel_monte = None, None

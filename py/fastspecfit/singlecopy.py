@@ -42,6 +42,7 @@ class Singletons(object):
                    cosmology=None,
                    catalog_columns=None,
                    optional_lines=True,
+                   iron_template=None,
     ):
         """Load all singleton data structures from disk.
 
@@ -95,6 +96,8 @@ class Singletons(object):
         optional_lines : :class:`bool`, optional
             If ``False``, do not fit the optional kinematic groups in the
             constraints file. Default is ``True``.
+        iron_template : :class:`str` or None, optional
+            Name of the iron template; see :class:`~fastspecfit.templates.Templates`.
 
         """
         if log_verbose:
@@ -105,7 +108,7 @@ class Singletons(object):
         key = (emlines_file, constraints_file, fphotofile, mode.name,
                ignore_photometry, template_file, template_version, template_imf,
                vdisp_nominal, tuple(vdisp_bounds) if vdisp_bounds is not None else None,
-               mapdir, cosmology, catalog_columns, optional_lines)
+               mapdir, cosmology, catalog_columns, optional_lines, iron_template)
         if getattr(self, '_init_key', None) == key:
             return
         self._init_key = key
@@ -119,7 +122,8 @@ class Singletons(object):
                                    mintemplatewave=None,
                                    maxtemplatewave=40e4,
                                    vdisp_nominal=vdisp_nominal,
-                                   vdisp_bounds=vdisp_bounds)
+                                   vdisp_bounds=vdisp_bounds,
+                                   iron_template=iron_template)
         log.debug(f'Cached stellar templates {self.templates.file}')
 
         # table of all the known emission lines

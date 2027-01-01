@@ -522,6 +522,7 @@ def _read_header_options(filename):
     deps['VDISPNOM'] = VDISP_NOMINAL
     deps['COSMO'] = None
     deps['OMEGAM'] = None
+    deps['FETEMPL'] = None # only for modes which fit quasars
     for key in deps.keys():
         if key in hdr:
             deps[key] = hdr[key]
@@ -557,6 +558,7 @@ def _read_header_options(filename):
         'constrain_age': deps['CONSAGE'], 'use_quasarnet': deps['USEQNET'],
         'no_smooth_continuum': deps['NOSCORR'], 'smooth_knot_spacing': deps['SMKNOTS'],
         'cosmology': deps['COSMO'], 'omega_m': deps['OMEGAM'],
+        'iron_template': deps['FETEMPL'],
     }
 
 

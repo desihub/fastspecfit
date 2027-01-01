@@ -75,8 +75,11 @@ def _quasar_spectra(specphot, redshift, tools, fluxnorm):
     from fastspecfit.continuum import build_quasar_component
 
     templates = tools['templates']
+    hostcoeff = np.asarray(specphot['HOST_COEFF'], dtype='f8')
+    hostweights = hostcoeff / np.sum(hostcoeff) if np.any(hostcoeff > 0.) else None
     component = build_quasar_component(templates, redshift, tools['igm'],
-                                       dust_slope=float(specphot['DUST_SLOPE']))
+                                       dust_slope=float(specphot['DUST_SLOPE']),
+                                       hostweights=hostweights)
     coeff = np.array([specphot[component.COLUMNS[name]] for name in component.names], dtype='f8')
     columns = component.columns(float(specphot['PL_SLOPE']), float(specphot['TAUV']),
                                 float(specphot['FE_SIGMA']))
@@ -224,11 +227,13 @@ def _load_tools(header, templates=None, columns=None):
     infer_model_options(args, header)
 
     return _cached_tools(args.templates, args.emlinesfile, args.constraintsfile,
-                         args.cosmology, args.omega_m, None if columns is None else tuple(columns))
+                         args.cosmology, args.omega_m, None if columns is None else tuple(columns),
+                         header['FETEMPL'] if 'FETEMPL' in header else None)
 
 
 @lru_cache(maxsize=2)
-def _cached_tools(template_file, emlines_file, constraints_file, cosmology, omega_m, columns):
+def _cached_tools(template_file, emlines_file, constraints_file, cosmology, omega_m, columns,
+                  iron_template=None):
     from types import SimpleNamespace
     from fastspecfit.cosmo import TabulatedDESI, build_cosmology
     from fastspecfit.emlines import EmlineConstraints, EMFitTools
@@ -242,7 +247,7 @@ def _cached_tools(template_file, emlines_file, constraints_file, cosmology, omeg
         emfit = EMFitTools(constraints.select_lines(LineTable(emlines_file).table, columns), constraints)
 
     return {
-        'templates': Templates(template_file=template_file),
+        'templates': Templates(template_file=template_file, iron_template=iron_template),
         'emfit': emfit,
         'cosmology': build_cosmology(cosmology, SimpleNamespace(omega_m=omega_m)) or TabulatedDESI(),
         'igm': Inoue14(),
