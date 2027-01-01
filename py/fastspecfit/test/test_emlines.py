@@ -682,6 +682,47 @@ def test_select_linemodel(wing_constraints, tmp_path, core_amp, wing_amp, test, 
         assert np.all(values('oiii_5007_wing') == 0.)
 
 
+@pytest.mark.parametrize('narrow_core', [True, False])
+def test_narrow_core(wing_constraints, tmp_path, narrow_core):
+    """With ``narrow_core``, the core is the narrower component, even if the wing is
+    much brighter, in which case the fit starts from the wrong one."""
+    import copy
+    raw = copy.deepcopy(wing_constraints)
+    raw['global']['kinematic_groups'][-1]['narrow_core'] = narrow_core
+
+    lines = [(line, factor * amp, vshift, sigma)
+             for line, factor in (('oiii_5007', 1.), ('oiii_4959', 0.33735))
+             for amp, vshift, sigma in ((4., 0., 80.), (10., -200., 500.))]
+    values, adopted, _ = _select_linemodel(raw, tmp_path, np.arange(4900., 5100., 0.8), lines)
+    assert adopted == {'global.wing'}
+    core, wing = ('oiii_5007', 'oiii_5007_wing') if narrow_core else ('oiii_5007_wing', 'oiii_5007')
+    assert np.allclose(values(core), (4., 0., 80.), rtol=0.1, atol=10.)
+    assert np.allclose(values(wing), (10., -200., 500.), rtol=0.1)
+
+
+@pytest.mark.parametrize('sigma, max_sigma, keep', [(150., 500., True), (600., 500., False), (600., 700., True)])
+def test_followers(tmp_path, sigma, max_sigma, keep):
+    """In quasars, narrow H-beta has the width of the forbidden lines, even if the
+    broad line is not a Gaussian, and is not fit if these are too broad."""
+    import yaml
+    from importlib import resources
+    with open(resources.files('fastspecfit').joinpath('data/emline-constraints-qso.yaml')) as F:
+        raw = yaml.safe_load(F)
+    raw['profiles']['narrow_broad']['optional_lines']['narrow_balmer']['test']['max_sigma'] = max_sigma
+
+    lines = [('oiii_5007', 5., 0., sigma), ('oiii_4959', 5. * 0.33735, 0., sigma), ('hbeta', 2., 0., sigma),
+             ('hbeta_broad', 10., 0., 900.), ('hbeta_broad', 10., 0., 1800.)]
+    values, adopted, tests = _select_linemodel(raw, tmp_path, np.arange(4600., 5150., 0.8), lines, broadlinefit=True)
+    name = 'narrow_broad.narrow_balmer'
+    assert (name in adopted) == keep
+    assert tests[name][0] > 100. # needed for a good fit, whether or not it is kept
+    assert np.isclose(values('oiii_5007')[2], sigma, rtol=0.1)
+    if keep:
+        assert values('hbeta')[2] == values('oiii_5007')[2]
+    else:
+        assert values('hbeta')[0] == 0.
+
+
 @pytest.mark.parametrize('wing_amp, sigma', [(3., 80.), (0., 80.), (0., 200.)])
 def test_select_linemodel_shared_group(wing_constraints, tmp_path, wing_amp, sigma):
     """A wing of [SII], which has the same kinematics as [OIII] by default, is not

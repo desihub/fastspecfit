@@ -231,6 +231,12 @@ class TestConsistencyCheck:
         (lambda raw, group: [raw['profiles'][p]['fixed_lines'].append('pa9') for p in raw['profiles']], 'not fit in any'),
         (lambda raw, group: raw.update(moments=[{'label': 'PA9', 'lines': ['pa9']}]), 'moment group'),
         (lambda raw, group: raw['amplitude_constraints']['fixed'][0].update(ref='pa9'), "amplitude constraint of 'nii_6548'"),
+        (lambda raw, group: raw['global'].update(max_mask_sigma=-1.), 'max_mask_sigma'),
+        (lambda raw, group: raw['profiles']['narrow_only'].update(followers=['hbeta']), 'only the narrow_broad profile'),
+        (lambda raw, group: raw['profiles']['narrow_broad'].update(followers=['pa9']), 'not members'),
+        (lambda raw, group: raw['profiles']['narrow_broad'].update(followers=['nii_6584']), 'all the lines of a doublet'),
+        (lambda raw, group: raw['profiles']['narrow_broad'].update(
+            optional_lines={'narrow_balmer': {'lines': ['halpha'], 'test': {'max_sigma': -1.}}}), 'max_sigma'),
     ])
     def test_rules(self, ec, tmp_path, edit, match):
         """The rules listed at the top of the constraints file are enforced."""
@@ -252,6 +258,8 @@ class TestConsistencyCheck:
         (lambda raw, wing: wing['initial'].update(sigma=2000.), 'outside its bounds'),
         (lambda raw, wing: wing['test'].update(snr=3.), 'can only have'),
         (lambda raw, wing: wing['test'].update(min_core_snr=-1.), 'min_core_snr'),
+        (lambda raw, wing: wing.update(narrow_core=1), 'narrow_core'),
+        (lambda raw, wing: raw['global']['kinematic_groups'][0].update(tie_core=True), 'tie_core'), # no components
         (lambda raw, wing: raw['profiles']['narrow_only']['kinematic_groups'][0].update(test={}), "'global' section"),
         (lambda raw, wing: raw['combined'][0]['lines'].append('hbeta'), 'different wavelengths'),
         (lambda raw, wing: None, None), # no errors
@@ -653,15 +661,17 @@ class TestEMFitToolsIntegration:
         actual   = set(emfit.param_table['name'][emfit.doublet_idx])
         assert actual == expected
 
-    def test_no_bound_violations_after_initial_guesses(self, emfit):
+    @pytest.mark.parametrize('kwargs', [{}, {'initial_linesigma_broad': 5000., 'initial_linevshift_broad': -2000.}])
+    def test_no_bound_violations_after_initial_guesses(self, emfit, kwargs):
         """_initial_guesses_and_bounds must produce no out-of-bounds initials.
 
-        Regression: hgamma_broad_sigma had initial=1000 but bound=(0, 0).
+        Regressions: hgamma_broad_sigma had initial=1000 but bound=(0, 0), and the
+        width of the line mask can be larger than the maximum of one line (AlIII 1857).
         """
         dummy_linepix = {}
         dummy_flux    = np.ones(1000)
         initials, bounds = emfit._initial_guesses_and_bounds(
-            dummy_linepix, dummy_flux)
+            dummy_linepix, dummy_flux, **kwargs)
 
         violations = []
         for i, (iv, (lb, ub)) in enumerate(zip(initials, bounds)):
