@@ -30,6 +30,9 @@ FLUXCAL_WAVE = (3600., 9800.)
 # typical (fractional) difference between the flux calibrations of adjacent cameras
 CAMERA_OFFSET = 0.05
 
+# largest plausible difference, relative to the typical one
+MAX_CAMERA_OFFSET = 5.
+
 
 def n_smooth_knots(minwave, maxwave, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
     """Number of (unpruned) knots of the smooth-continuum spline of one camera.
@@ -52,7 +55,8 @@ def n_smooth_knots(minwave, maxwave, smooth_knot_spacing=SMOOTH_KNOT_SPACING):
     return max(int(np.round((maxwave - minwave) / smooth_knot_spacing)), 1) + 1
 
 
-def camera_offset(wave, flux, ivar, sigma, camerapix, icam, nminpix=15, clip_sigma=4.):
+def camera_offset(wave, flux, ivar, sigma, camerapix, icam, nminpix=15, clip_sigma=4.,
+                  max_offset=MAX_CAMERA_OFFSET, uniqueid=0):
     """Measure the difference in flux between two adjacent cameras where they overlap.
 
     Emission lines and absorption are the same in both cameras, so they do not
@@ -74,6 +78,11 @@ def camera_offset(wave, flux, ivar, sigma, camerapix, icam, nminpix=15, clip_sig
         Minimum number of good pixels which the cameras must have in common.
     clip_sigma : float, optional
         Threshold for rejecting outliers.
+    max_offset : float, optional
+        Largest plausible difference, in units of ``sigma``. A larger one means
+        that most of the pixels are bad in one of the cameras.
+    uniqueid : int or str, optional
+        Object identifier for the log messages.
 
     Returns
     -------
@@ -81,7 +90,7 @@ def camera_offset(wave, flux, ivar, sigma, camerapix, icam, nminpix=15, clip_sig
         Pixels with the same wavelengths in the first and second camera.
     weights : :class:`numpy.ndarray` or None
         The difference in flux is ``weights.dot(flux[pix1] - flux[pix2])``. It is
-        ``None`` if there are not enough pixels.
+        ``None`` if there are not enough pixels or if it is not plausible.
 
     """
     (s1, e1), (s2, e2) = camerapix[icam], camerapix[icam+1]
@@ -100,8 +109,14 @@ def camera_offset(wave, flux, ivar, sigma, camerapix, icam, nminpix=15, clip_sig
     scatter = max(np.ptp(quantile(chi, (0.25, 0.75))) / 1.349, 1.) # robust sigma
     diffivar = diffivar * (np.abs(chi) < clip_sigma * scatter)
 
-    prior = 1. / max(np.median(sigma[pix1])**2, 1e-30)
-    return pix1, pix2, diffivar / (np.sum(diffivar) + prior)
+    typical = max(np.median(sigma[pix1]), 1e-15)
+    weights = diffivar / (np.sum(diffivar) + 1. / typical**2)
+    offset = weights.dot(diff)
+    if not np.abs(offset) <= max_offset * typical: # also if it is not finite
+        log.warning(f'Not connecting cameras {icam} and {icam+1}, which differ by {offset:.3g} where '
+                    f'they overlap but should differ by less than {max_offset * typical:.3g} [{uniqueid}].')
+        return pix1, pix2, None
+    return pix1, pix2, weights
 
 
 def eval_smooth_continuum(wave, knots, coeff):
@@ -628,7 +643,8 @@ class ContinuumTools(object):
                 lo, hi = knots1[-1], knots2[0]
                 if lo >= hi:
                     continue
-                pix1, pix2, weights = camera_offset(wave, flux, overlap_ivar, overlap_sigma, camerapix, icam)
+                pix1, pix2, weights = camera_offset(wave, flux, overlap_ivar, overlap_sigma, camerapix, icam,
+                                                     uniqueid=uniqueid)
                 if weights is None:
                     continue
 
@@ -2992,7 +3008,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         smoothcontinuum, smoothcontinuum_monte, smoothstats = CTools.residual_continuum(
             desimodel_nolines, median_apercorr, specflux_monte=specflux_monte,
             continuummodel_monte=continuummodel_monte,
-            smooth_knot_spacing=smooth_knot_spacing, debug_plots=debug_plots)
+            smooth_knot_spacing=smooth_knot_spacing, connect_cameras=True, debug_plots=debug_plots)
 
         # mirror the nominal fit: no smooth continuum without a stellar continuum
         if smoothcontinuum_monte is not None:

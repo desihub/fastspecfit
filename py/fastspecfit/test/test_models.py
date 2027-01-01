@@ -87,7 +87,8 @@ def test_full_resolution(fastspec_output, templates):
     linewave = 5008.24 * (1. + cat.meta['Z'][0])
     I = np.abs(result.wave - linewave) < 20.
     flux = np.sum(result.lines[I]) * np.median(np.diff(result.wave))
-    assert np.isclose(flux, cat.fastfit['OIII_5007_FLUX'][0], rtol=0.01)
+    total = cat.fastfit['OIII_5007_FLUX'][0] + cat.fastfit['OIII_5007_WING_FLUX'][0]
+    assert np.isclose(flux, total, rtol=0.01)
 
     # the smooth continuum matches the fit all the way to the ends of the
     # spectrum, even if the first knot is not there, and is zero beyond them
