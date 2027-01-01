@@ -143,20 +143,26 @@ class TestLinepixAndContpix:
         assert center1 > center0
 
 
-def test_broad_mask_width():
+@pytest.mark.parametrize('civ_amp, max_mask_sigma, expected', [
+    (10., 5000., 3000.), # the initial width
+    (60., 5000., 3500.),
+    (60., 3200., 3200.),
+])
+def test_broad_mask_width(civ_amp, max_mask_sigma, expected):
     """The width of one relatively narrow broad line (here, Lya) must not
-    narrow the mask of the other broad lines."""
+    narrow the mask of the other broad lines, which has a maximum width."""
     from fastspecfit.emlines import EmlineConstraints
     from fastspecfit.linemasker import LineMasker
     from fastspecfit.linetable import LineTable
     from fastspecfit.resolution import Resolution
 
     constraints = EmlineConstraints()
+    constraints.max_mask_sigma = max_mask_sigma
     table = constraints.select_lines(LineTable().table)
     redshift = 2.5
     wave = np.arange(3600., 9800., 0.8)
     flux = np.ones(len(wave))
-    for name, amp, sigma in (('lyalpha', 20., 1200.), ('civ_1549', 10., 3500.), ('ciii_siliii_1908', 5., 3500.)):
+    for name, amp, sigma in (('lyalpha', 20., 1200.), ('civ_1549', civ_amp, 3500.), ('ciii_siliii_1908', 5., 3500.)):
         zwave = table['restwave'][table['name'] == name][0] * (1. + redshift)
         flux += amp * np.exp(-0.5 * (np.log(wave / zwave) * C_LIGHT / sigma)**2)
     flux += np.random.default_rng(1).normal(scale=0.1, size=len(wave))
@@ -164,7 +170,8 @@ def test_broad_mask_width():
 
     LM = LineMasker(table, constraints)
     out = LM.build_linemask(wave, flux, ivar, (Resolution(np.ones((1, len(wave)))), ), redshift=redshift)
-    assert out['linesigma_broad'] >= 3000.
+    assert np.isclose(out['linesigma_broad'], expected, rtol=0.03)
+    assert out['linesigma_broad'] <= max_mask_sigma
     assert out['linevshift_broad'] == 0.
 
 

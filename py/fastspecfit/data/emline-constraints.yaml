@@ -135,9 +135,9 @@ amplitude_constraints:
 
 global:
 
-  # Role and bounds of all the free_lines (global and profile-level); see
-  # SECTION 3. To give a line its own values, put it in a kinematic group with
-  # no members.
+  # Role and bounds of all the free_lines (global and profile-level), of which there
+  # are none in this file; see SECTION 3. To give a line its own values, put it in a
+  # kinematic group with no members.
   default_role: broad
   default_bounds:
     sigma:  {min: 1.0, max: 10000.0}
@@ -151,25 +151,56 @@ global:
   # These are UV AGN/QSO-type lines, including two blends: SiIV+OIV] 1399 and
   # CIII]+SiIII] 1908. OI 1304 and HeII 1640 are not fit, because their kinematics
   # are poorly constrained; Lya and NV are in the lya_nv group, below.
-  free_lines:
-    - siliv_oiv_1399
-    - civ_1549
-    - aliii_1857
-    - ciii_siliii_1908
+  # Each of the others has its own group, with a prior based on typical quasars; the
+  # widths of the priors allow for the narrower lines of galaxies.
+  free_lines: []
+
+  # Maximum line width [km/s] used to mask the UV lines, so that one bad fit cannot
+  # mask most of the continuum.
+  max_mask_sigma: 5000.0
 
   # Small groups which are free from all profile-level groups.
   kinematic_groups:
 
-    - name: heii_4686
-      role: narrow
-      # Not tied to the other narrow lines, since its width can be different.
-      anchor: heii_4686
+    - name: civ_1549
+      role: broad
+      anchor: civ_1549
       bounds:
-        sigma:  {min: 1.0,    max: 750.0}
-        vshift: {min: -500.0, max: 500.0}
+        sigma:  {min: 1.0,     max: 6000.0}
+        vshift: {min: -4000.0, max: 4000.0}
       members: []
-      prior: {vshift: 100.0, sigma: 100.0}
-      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 100.0, delta_sigma_max: 100.0}
+      prior: {vshift: {center: -300.0, width: 600.0}, sigma: {center: 2000.0, width: 1000.0}}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    - name: ciii_siliii_1908
+      role: broad
+      anchor: ciii_siliii_1908
+      bounds:
+        sigma:  {min: 1.0,     max: 6000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members: []
+      prior: {vshift: {center: -550.0, width: 600.0}, sigma: {center: 2400.0, width: 900.0}}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    - name: siliv_oiv_1399
+      role: broad
+      anchor: siliv_oiv_1399
+      bounds:
+        sigma:  {min: 1.0,     max: 6000.0}
+        vshift: {min: -2500.0, max: 2500.0}
+      members: []
+      prior: {vshift: {center: 0.0, width: 1000.0}, sigma: {center: 2000.0, width: 1000.0}}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
+
+    - name: aliii_1857
+      role: broad
+      anchor: aliii_1857
+      bounds:
+        sigma:  {min: 1.0,     max: 4500.0}
+        vshift: {min: -1500.0, max: 1500.0}
+      members: []
+      prior: {vshift: {center: 0.0, width: 500.0}, sigma: {center: 1900.0, width: 1000.0}}
+      final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
     - name: lya_nv
       role: broad
@@ -177,7 +208,7 @@ global:
       # constrained; without it, Lya absorbs its flux.
       anchor: lyalpha
       bounds:
-        sigma:  {min: 1.0,     max: 10000.0}
+        sigma:  {min: 1.0,     max: 6000.0}
         vshift: {min: -2500.0, max: 2500.0}
       members:
         - nv_1240
@@ -190,19 +221,21 @@ global:
       # amplitude_constraints.fixed.
       anchor: mgii_2803
       bounds:
-        sigma:  {min: 1.0,     max: 10000.0}
+        sigma:  {min: 1.0,     max: 6000.0}
         vshift: {min: -2500.0, max: 2500.0}
       members:
         - mgii_2796
-      prior: {vshift: 1000.0, sigma: {center: 2000.0, width: 1000.0}}
+      prior: {vshift: {center: 0.0, width: 400.0}, sigma: {center: 1500.0, width: 700.0}}
       final_pass: {free_vshift: false, free_sigma: false, delta_vshift_max: 500.0, delta_sigma_max: 1000.0}
 
     - name: wing
       role: narrow
       # Optional second component of [OIII] 4959,5007, e.g., from an outflow. It can
-      # be on either side of the core, and does not have to be broader. It is not
-      # masked, so that it does not change the continuum of the other objects.
+      # be on either side of the core, but the core is always the narrower of the two
+      # components in the test. It is not masked, so that it does not change the
+      # continuum of the other objects.
       anchor: oiii_5007_wing
+      narrow_core: true
       bounds:
         sigma:  {min: 1.0,     max: 1500.0}
         vshift: {min: -1000.0, max: 1000.0}
@@ -269,6 +302,9 @@ global:
 #                               250). These lines must also be broader than the narrow ones.
 #                               The results are in the DELTA_<NAME>CHI2, DELTA_<NAME>NDOF, and
 #                               <NAME>_SNR columns, where <NAME> is the name of the group.
+#   narrow_core     [bool]    : only for a group of components with a test. If true, the core
+#                               is the narrower of the two components in the test, and the
+#                               starting point of the final fit; optional (default false)
 #   members         [list]    : lines tied to anchor with factor 1.0 for vshift and sigma
 #   final_pass      [mapping] : per-group relaxation policy (see below)
 #
@@ -343,6 +379,7 @@ profiles:
           - hbeta
           - hei_4471
           - hei_5876
+          - heii_4686
           - hei_6678
           - hei_7065
         prior: {vshift: 100.0, sigma: 100.0}
@@ -414,6 +451,7 @@ profiles:
           - hbeta
           - hei_4471
           - hei_5876
+          - heii_4686
           - hei_6678
           - hei_7065
         # Keep all narrow lines fully tied in the final pass.

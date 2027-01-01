@@ -448,6 +448,7 @@ class LineMasker(object):
                 linesigmas[EMFit.hasInitial & EMFit.isBroadModel_Strong] = 0.
 
             initial_guesses = None
+            max_sigma = self.constraints.max_mask_sigma # of the broad (UV) lines
 
             t0 = time.time()
             for iiter in range(niter):
@@ -545,6 +546,7 @@ class LineMasker(object):
                     initial_guesses = linefit['value'].value.copy()
                     linevshifts = initial_guesses[EMFit.line_table['params'][:, ParamType.VSHIFT]]
                     linesigmas = initial_guesses[EMFit.line_table['params'][:, ParamType.SIGMA]]
+                    linesigmas[EMFit.isBroad] = np.minimum(linesigmas[EMFit.isBroad], max_sigma)
 
 
             # Build the best-fitting model and estimate the S/N of each line.
@@ -589,9 +591,10 @@ class LineMasker(object):
                 # mask, so adopt the width of the best-detected line, but not
                 # one smaller than the initial width: if the mask is too narrow
                 # for any of the lines, their wings are absorbed by the smooth
-                # continuum. For the same reason, do not shift the mask.
+                # continuum. For the same reason, do not shift the mask. The
+                # maximum width is so that one bad fit cannot mask everything.
                 best = np.where(isBroad)[0][np.argmax(linesnrs[isBroad])]
-                linesigma_broad = max(linesigmas[best], initsigma_broad)
+                linesigma_broad = max(min(linesigmas[best], max_sigma), initsigma_broad)
                 linevshift_broad = initvshift_broad
                 maxsnr_broad = linesnrs[best]
             else:
@@ -641,7 +644,7 @@ class LineMasker(object):
                     continue
                 best = I[np.argmax(linesnrs[I])]
                 if EMFit.isBroad[best]:
-                    group_kinematics[gname] = (initvshift, max(linesigmas[best], initsigma))
+                    group_kinematics[gname] = (initvshift, max(min(linesigmas[best], max_sigma), initsigma))
                 else:
                     group_kinematics[gname] = (linevshifts[best], linesigmas[best])
                 log.debug(f'{gname}: S/N={linesnrs[best]:.1f}, (sigma,dv)=({group_kinematics[gname][1]:.0f},'

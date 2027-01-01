@@ -10,6 +10,11 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.2.0 (not released yet)
 ------------------------
 
+* Update the priors and limits of the UV lines, and tie HeII 4686 to the other narrow
+  lines. In ``fastqso``, also measure the narrow-line widths without the narrow Balmer
+  lines, which are no longer fit if the others are broader than 500 km/s, and remove
+  the broad HeII 4686 component; see :ref:`fastqso lines` [`PR #365`_].
+
 * Improve the continuum model of ``fastqso``: add the host galaxy, fit the UV and
   optical iron separately, and use a new iron template measured from DESI quasars; see
   :ref:`iron templates`. Use version 4.2.0 of the templates by default, which does not
@@ -41,6 +46,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #361`: https://github.com/desihub/fastspecfit/pull/361
 .. _`PR #363`: https://github.com/desihub/fastspecfit/pull/363
 .. _`PR #364`: https://github.com/desihub/fastspecfit/pull/364
+.. _`PR #365`: https://github.com/desihub/fastspecfit/pull/365
 
 4.1.0 (2026-12-29)
 ------------------

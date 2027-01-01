@@ -93,13 +93,13 @@ class TestLoading:
         assert gfp['narrow_broad.broad_balmer']['free_sigma']  is False
 
         # global groups stay fully tied
-        assert gfp['global.heii_4686']['free_vshift'] is False
+        assert gfp['global.civ_1549']['free_vshift'] is False
         assert gfp['global.mgii_pair']['free_vshift']  is False
         assert gfp['global.lya_nv']['free_vshift'] is False
         assert gfp['global.lya_nv']['free_sigma']  is False
 
         # delta bounds: narrow groups use 100/100, broad groups use 500/1000
-        assert gfp['global.heii_4686']['delta_sigma_max'] == 100.0
+        assert gfp['global.civ_1549']['delta_sigma_max'] == 1000.0
         assert gfp['narrow_broad.narrow_all']['delta_vshift_max']  == 100.0
         assert gfp['narrow_broad.narrow_all']['delta_sigma_max']   == 100.0
         assert gfp['narrow_broad.broad_balmer']['delta_vshift_max'] == 500.0
@@ -210,10 +210,17 @@ class TestConsistencyCheck:
         group, = [g for g in raw['profiles'][profile]['kinematic_groups'] if g['name'] == name]
         return group
 
+    @staticmethod
+    def _free_civ(raw):
+        """Move CIV from its own group to free_lines, which use the default role and priors."""
+        raw['global']['kinematic_groups'] = [g for g in raw['global']['kinematic_groups'] if g['name'] != 'civ_1549']
+        raw['global']['free_lines'] = ['civ_1549']
+        return raw['global']
+
     @pytest.mark.parametrize('edit, match', [
         (lambda raw, group: group(raw, 'forbidden').pop('role'), 'must have a role'),
         (lambda raw, group: group(raw, 'forbidden').update(role='wide'), 'must have a role'),
-        (lambda raw, group: raw['global'].pop('default_role'), 'default_role'),
+        (lambda raw, group: TestConsistencyCheck._free_civ(raw).pop('default_role'), 'default_role'),
         (lambda raw, group: group(raw, 'forbidden').update(role='broad'), 'same role and bounds'),
         (lambda raw, group: group(raw, 'forbidden')['bounds']['sigma'].update(max=500.), 'same role and bounds'),
         (lambda raw, group: group(raw, 'forbidden')['bounds']['sigma'].update(min=800.), 'sigma bounds'),
@@ -224,6 +231,12 @@ class TestConsistencyCheck:
         (lambda raw, group: [raw['profiles'][p]['fixed_lines'].append('pa9') for p in raw['profiles']], 'not fit in any'),
         (lambda raw, group: raw.update(moments=[{'label': 'PA9', 'lines': ['pa9']}]), 'moment group'),
         (lambda raw, group: raw['amplitude_constraints']['fixed'][0].update(ref='pa9'), "amplitude constraint of 'nii_6548'"),
+        (lambda raw, group: raw['global'].update(max_mask_sigma=-1.), 'max_mask_sigma'),
+        (lambda raw, group: raw['profiles']['narrow_only'].update(followers=['hbeta']), 'only the narrow_broad profile'),
+        (lambda raw, group: raw['profiles']['narrow_broad'].update(followers=['pa9']), 'not members'),
+        (lambda raw, group: raw['profiles']['narrow_broad'].update(followers=['nii_6584']), 'all the lines of a doublet'),
+        (lambda raw, group: raw['profiles']['narrow_broad'].update(
+            optional_lines={'narrow_balmer': {'lines': ['halpha'], 'test': {'max_sigma': -1.}}}), 'max_sigma'),
     ])
     def test_rules(self, ec, tmp_path, edit, match):
         """The rules listed at the top of the constraints file are enforced."""
@@ -245,6 +258,8 @@ class TestConsistencyCheck:
         (lambda raw, wing: wing['initial'].update(sigma=2000.), 'outside its bounds'),
         (lambda raw, wing: wing['test'].update(snr=3.), 'can only have'),
         (lambda raw, wing: wing['test'].update(min_core_snr=-1.), 'min_core_snr'),
+        (lambda raw, wing: wing.update(narrow_core=1), 'narrow_core'),
+        (lambda raw, wing: raw['global']['kinematic_groups'][0].update(tie_core=True), 'tie_core'), # no components
         (lambda raw, wing: raw['profiles']['narrow_only']['kinematic_groups'][0].update(test={}), "'global' section"),
         (lambda raw, wing: raw['combined'][0]['lines'].append('hbeta'), 'different wavelengths'),
         (lambda raw, wing: None, None), # no errors
@@ -415,12 +430,13 @@ class TestLineBounds:
         assert vshift_max >= 2000.
 
     def test_global_micro_group_line(self, ec):
-        # nv_1240 is tied to lyalpha, with the same bounds as the free UV lines.
-        assert ec.line_bounds('nv_1240') == ec.line_bounds('lyalpha') == ec.line_bounds('civ_1549')
+        # nv_1240 is tied to lyalpha; civ_1549 is in its own group, and can be more shifted.
+        assert ec.line_bounds('nv_1240') == ec.line_bounds('lyalpha') == (1., 6000., 2500.)
+        assert ec.line_bounds('civ_1549') == (1., 6000., 4000.)
         # mgii_2796 is a member of the global mgii_pair kinematic pair.
         sigma_min, sigma_max, vshift_max = ec.line_bounds('mgii_2796')
         assert sigma_max > 1000.
-        # heii_4686 is narrow, but in its own group.
+        # heii_4686 is tied to the other narrow lines.
         assert ec.line_bounds('heii_4686') == ec.line_bounds('hbeta')
 
     def test_fixed_in_one_profile_gets_real_bounds(self, ec):
@@ -552,7 +568,7 @@ class TestAmplitudeConstraints:
         def _write(prior):
             with open(ec.file) as fh:
                 raw = yaml.safe_load(fh)
-            raw['global']['default_prior'] = prior
+            TestConsistencyCheck._free_civ(raw)['default_prior'] = prior
             outfile = str(tmp_path / 'constraints_prior.yaml')
             with open(outfile, 'w') as fh:
                 yaml.safe_dump(raw, fh)
@@ -576,8 +592,9 @@ class TestAmplitudeConstraints:
         _, vshift, sigma = emfit.line_table['params'][emfit.line_map['civ_1549']]
         assert linemodel['prior_sigma'][sigma] == 900.
         assert prior_mean[sigma] == 2000.
-        # the MgII doublet and Lya+NV have their own prior centers
-        others = np.array([gname not in ('', 'global.lya_nv', 'global.mgii_pair') for gname in linemodel['group_name']])
+        # the UV lines have their own prior centers
+        uv = ('', 'global.lya_nv', 'global.mgii_pair', 'global.siliv_oiv_1399', 'global.aliii_1857', 'global.ciii_siliii_1908')
+        others = np.array([gname not in uv for gname in linemodel['group_name']])
         assert np.array_equal(prior_mean[others], initials[others])
         assert prior_mean[vshift] == initials[vshift]
 
@@ -644,15 +661,17 @@ class TestEMFitToolsIntegration:
         actual   = set(emfit.param_table['name'][emfit.doublet_idx])
         assert actual == expected
 
-    def test_no_bound_violations_after_initial_guesses(self, emfit):
+    @pytest.mark.parametrize('kwargs', [{}, {'initial_linesigma_broad': 5000., 'initial_linevshift_broad': -2000.}])
+    def test_no_bound_violations_after_initial_guesses(self, emfit, kwargs):
         """_initial_guesses_and_bounds must produce no out-of-bounds initials.
 
-        Regression: hgamma_broad_sigma had initial=1000 but bound=(0, 0).
+        Regressions: hgamma_broad_sigma had initial=1000 but bound=(0, 0), and the
+        width of the line mask can be larger than the maximum of one line (AlIII 1857).
         """
         dummy_linepix = {}
         dummy_flux    = np.ones(1000)
         initials, bounds = emfit._initial_guesses_and_bounds(
-            dummy_linepix, dummy_flux)
+            dummy_linepix, dummy_flux, **kwargs)
 
         violations = []
         for i, (iv, (lb, ub)) in enumerate(zip(initials, bounds)):

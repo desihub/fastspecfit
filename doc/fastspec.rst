@@ -609,10 +609,9 @@ broad lines), or to assume a different width, use
 
 **Uncertainties.** The inverse variances include the noise in the spectrum, but not
 errors in the continuum model. For most undetected lines, these errors increase the
-scatter in the flux by only about 10%. The exception is HEII_4686, whose
-uncertainties are too small by about 50%. In galaxies, it has more significantly
-negative measurements than positive ones, so inspect the spectra of any detections.
-They also do not include the :ref:`flux-calibration uncertainty<flux calibration notes>`,
+scatter in the flux by only about 10%. In galaxies, HEII_4686 has more significantly
+negative measurements (below -5 sigma) than positive ones, so inspect the spectra of any
+detections. The uncertainties also do not include the :ref:`flux-calibration uncertainty<flux calibration notes>`,
 which is important for the ratios of widely separated lines.
 
 **Negative lines.** Amplitudes, fluxes, and equivalent widths can be negative, so
@@ -653,7 +652,8 @@ Multiple Components
 
 The [OIII] 4959,5007 doublet can have a second, optional component, or *wing*, to model
 the asymmetric profiles of galaxies with outflows. The wing can be on either side of the
-original component, or *core*, and does not have to be broader. First we choose whether
+original component, or *core*. The narrower of the two components in the test is always
+the core, although their widths can still change in the final fit. First we choose whether
 the object has broad Balmer lines, so the wing cannot change that decision. We then test
 the wing by fitting only the doublet, if the signal-to-noise ratio of the core is larger
 than 2.5. It is only kept if it improves the fit at 4 sigma and its own signal-to-noise
@@ -931,6 +931,9 @@ Differences from Earlier Versions
 Before version 4.2.0:
 
 * There were no [OIII] wings, so ``OIII_5007_FLUX`` was the total flux.
+* HEII_4686 had its own velocity shift and width, instead of sharing those of the other
+  narrow lines, and its uncertainties were too small by about 50%. The maximum width (sigma) of the broad UV lines was 10,000 km/s, instead
+  of 4500 km/s for ALIII_1857 and 6000 km/s for the others, and the priors were broader.
 * Broad Balmer lines were kept if DELTA_LINECHI2 was larger than DELTA_LINENDOF, i.e.,
   only 0.8 sigma. Some of these were not real, especially broad lines which cancel the
   narrow ones. To apply the current limit to these catalogs, see the

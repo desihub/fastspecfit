@@ -91,7 +91,7 @@ When using the results, note that:
   underestimated.
 * **Broad H-delta, H-epsilon, and H8.** The smooth continuum absorbs part of these lines,
   which are blended with each other, so their fluxes are too low and can be significantly
-  negative (e.g., H8 in about a third of luminous quasars at z = 0.6-0.95). Do not use them to
+  negative (e.g., H8 in about 30% of luminous quasars at z = 0.6-0.95). Do not use them to
   measure Balmer decrements.
 
 .. _fastqso specphot:
@@ -155,17 +155,19 @@ The lines are the same as :ref:`in fastspec<emission line notes>`, including the
 [OIII] wings, with these differences:
 
 * **OI_1304** and **HEII_1640**. OI 1304 is weak and often affected by absorption, so inspect
-  any detections.
+  any detections. It is not masked when fitting the continuum, because there are few other
+  pixels between Lya and CIV, so the smooth continuum can absorb part of its flux.
+* **Broad UV lines** have priors on their velocity shift and width which are centered on
+  typical values for quasars, and narrower limits for the weak lines. HEII_1640 and ALIII_1857
+  are blended with CIV and CIII], and are often at one of their limits (57% and 38% of the
+  lines detected at 5 sigma in a test sample), so check their widths and velocity shifts.
 * **CIV_1549_WING**, an optional second component of CIV 1549, because the line is often
   asymmetric or more peaked than a Gaussian. It is tested like the :ref:`[OIII]
   wings<multiple components notes>`; the results are in ``DELTA_CIV_WINGCHI2``,
   ``DELTA_CIV_WINGNDOF``, and ``CIV_WING_SNR``. The wing can be on either side of the
   line, and be narrower or broader.
-* **HEII_4686** has the same velocity and width as the narrow Balmer lines, and
-  **HEII_4686_BROAD** is an optional broad component. It is only kept if it improves the fit at
-  5 sigma and has a signal-to-noise ratio per pixel of at least 1; the results are in ``DELTA_HEII_BROADCHI2``,
-  ``DELTA_HEII_BROADNDOF``, and ``HEII_BROAD_SNR``. It is next to strong iron emission, so inspect
-  any detections.
+* **HEII_4686** is a single narrow line, as in ``fastspec``. It is next to strong iron emission,
+  so inspect any detections, including negative ones.
 * **Weak lines.** HeI 4471, 6678, and 7065, [NII] 5755, [SIII] 6312, 9069, and 9532, [ArIII] 7135
   and 7751, and [OII] 7320 and 7330 are not fit, because they are rarely detected in quasars.
 * **Broad Balmer lines** are always fit, unlike in ``fastspec``, so use their signal-to-noise
@@ -173,9 +175,14 @@ The lines are the same as :ref:`in fastspec<emission line notes>`, including the
   FWHM of 1000 km/s. ``DELTA_LINECHI2``, ``DELTA_LINENDOF``, and ``BROAD_SNR`` are still
   relative to a model with only narrow lines, but only at H-alpha, H-beta, and H-gamma, so
   they are zero if none of these is in the spectrum.
-* **Narrow lines** (including [OIII], unless it has a wing) all have the same velocity and width.
-* **Narrow Balmer lines** cannot be negative, and are only kept if they improve the fit at 4 sigma.
-  Otherwise, their amplitudes and fluxes are zero, and the inverse variances of the fluxes (e.g.,
+* **Narrow lines** all have the same velocity and width, including the core of [OIII] if it has a
+  wing. These are measured from the forbidden lines (but not [NII] or [OIII] 4363), and are then
+  held fixed to fit the lines which are blended with broad lines or iron: narrow Balmer, HeI
+  5876, HeII 4686, [NII], and [OIII] 4363. If they were fit together, the narrow Balmer lines
+  would become broader to fit the peak of the broad lines, which are not exactly Gaussian.
+* **Narrow Balmer lines** cannot be negative, and are only kept if they improve the fit at 4 sigma
+  and if the width (sigma) of the forbidden lines is less than 500 km/s; if these are broader,
+  e.g., from an outflow, the two Balmer components cannot be separated. Otherwise, their amplitudes and fluxes are zero, and the inverse variances of the fluxes (e.g.,
   HBETA_FLUX_IVAR) are for a line with the same width as the other narrow lines, for upper
   limits. These do not include the uncertainty of the broad lines. The decrease in chi-squared,
   the number of additional parameters, and the signal-to-noise ratio per pixel are in

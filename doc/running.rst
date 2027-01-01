@@ -291,8 +291,24 @@ above are used if there is no ``test``. To not fit these lines at all, use
 ``--no-broadlinefit``.
 
 To always fit them, add ``required: true`` to this group. You can then drop the narrow Balmer
-lines if they are not needed, by adding ``optional_lines`` to the ``narrow_broad`` profile. The
-line list of ``fastqso``, ``emline-constraints-qso.yaml``, uses both of these settings.
+lines if they are not needed, by adding ``optional_lines`` to the ``narrow_broad`` profile. Its
+``test`` can have a ``max_sigma``, the maximum width (in km/s) of these lines.
+
+**Narrow lines on top of broad ones.** To keep the narrow Balmer lines from fitting the peak of
+a much brighter broad line, list them as ``followers`` of the ``narrow_broad`` profile. The
+velocity shift and width of their kinematic group are then measured without them, and held
+fixed when they are added:
+
+.. code-block:: yaml
+
+    followers: [halpha, hbeta, hgamma, hdelta, hepsilon, h8]
+
+If one line of a doublet is in this list, the other one must be too. The line list of
+``fastqso``, ``emline-constraints-qso.yaml``, uses all of these settings.
+
+**Line mask.** ``max_mask_sigma``, in the ``global`` section, is the maximum width (in km/s)
+used to mask the broad UV lines when fitting the continuum, so that one bad fit cannot mask
+most of the spectrum.
 
 **Additional components.** Each line is one Gaussian, but you can add any number of
 components. The default file has one, for the wings of [OIII] 4959,5007 in galaxies
@@ -335,6 +351,11 @@ velocity shift and width, by adding this to the ``kinematic_groups`` list in the
   the original lines is above ``min_core_snr``, and only kept if it improves the fit by
   at least ``nsigma`` and its own signal-to-noise ratio is above ``min_snr``. You can
   also set ``min_sigma``, the minimum width. Without ``test``, the group is always fit.
+* ``narrow_core: true`` (optional) makes the narrower of the two components in the test
+  the original line, and the broader one the new component.
+* ``tie_core: true`` (optional) keeps the original lines tied to the other lines of their
+  kinematic group if the new component is needed. Otherwise, they get their own velocity
+  shift and width.
 
 The test only fits these lines, with their own velocity shift and width, so it takes
 little time. The other lines are held fixed, so be careful with blended lines, such as
