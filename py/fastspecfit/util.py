@@ -687,7 +687,8 @@ def percentile_sigma(values):
         return 0.
 
     lo, hi = quantile(values, (0.158655, 0.841345))
-    if lo == np.min(values) or hi == np.max(values):
+    tol = 1e-10 * np.max(np.abs(values)) # round-off
+    if lo - np.min(values) <= tol or np.max(values) - hi <= tol:
         return np.std(values)
     return 0.5 * (hi - lo)
 
@@ -735,6 +736,35 @@ def trapz(y, x):
     for i in range(len(x) - 1):
         res += (x[i+1] - x[i]) * (y[i+1] + y[i])
     return 0.5 * res
+
+
+@jit(nopython=True, nogil=True, cache=True)
+def simpson(y, x):
+    """Integrate ``y`` over the irregular grid ``x`` with Simpson's rule.
+
+    Same algorithm as :func:`scipy.integrate.simpson`, which has a large overhead
+    for short arrays.
+
+    """
+    n = len(x)
+    if n < 2:
+        return 0.
+    if n == 2:
+        return 0.5 * (x[1] - x[0]) * (y[0] + y[1])
+
+    res = 0.
+    for i in range(0, n - 2, 2):
+        h0, h1 = x[i+1] - x[i], x[i+2] - x[i+1]
+        hsum = h0 + h1
+        res += hsum / 6. * (y[i] * (2. - h1 / h0) + y[i+1] * hsum**2 / (h0 * h1) +
+                            y[i+2] * (2. - h0 / h1))
+    if n % 2 == 0:
+        # correction for the last interval (Cartwright 2017)
+        h0, h1 = x[n-2] - x[n-3], x[n-1] - x[n-2]
+        res += (y[n-1] * (2. * h1**2 + 3. * h0 * h1) / (6. * (h0 + h1)) +
+                y[n-2] * (h1**2 + 3. * h0 * h1) / (6. * h0) -
+                y[n-3] * h1**3 / (6. * h0 * (h0 + h1)))
+    return res
 
 
 def trapz_rebin(src_x, src_y, bin_centers, out=None, pre=None):

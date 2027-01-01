@@ -20,7 +20,7 @@ from fastspecfit.util import (
     C_LIGHT, F32MAX, FLUXCAL_UNCERTAINTY, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
     SMOOTH_KNOT_SPACING,
     quantile, median, percentile_sigma, monte_ivar, var2ivar, trapz_rebin, trapz_rebin_pre,
-    _trapz_rebin_batch, fsftime, _uid)
+    _trapz_rebin_batch, sigmaclip, fsftime, _uid)
 from fastspecfit.varpro import Parameter, VarProSolver, exponential_nodes, solve_nonnegative
 
 
@@ -193,6 +193,32 @@ def whiten_fluxcal(arr, calvec):
     if s > 0.:
         gamma = (1. - 1. / np.sqrt(1. + s)) / s
         arr -= np.multiply.outer(gamma * calvec, calvec.dot(arr))
+
+
+@jit(nopython=True, nogil=True, cache=True)
+def local_continuum(wave, flux, cwave, width1, width2, ignore_core):
+    """Fit a line to the sigma-clipped flux within ``width2`` of ``cwave``, excluding
+    the pixels within ``width1`` if ``ignore_core``.
+
+    Returns the flux at ``cwave`` and the slope.
+
+    """
+    lo2 = np.searchsorted(wave, cwave - width2, 'right')
+    hi2 = np.searchsorted(wave, cwave + width2, 'left')
+    if ignore_core:
+        lo = np.searchsorted(wave, cwave - width1, 'right')
+        hi = np.searchsorted(wave, cwave + width1, 'left')
+        ylo, lomask = sigmaclip(flux[lo2:lo], 2., 2.)
+        yhi, himask = sigmaclip(flux[hi:hi2], 2., 2.)
+        x = np.concatenate((wave[lo2:lo][lomask], wave[hi:hi2][himask])) - cwave
+        y = np.concatenate((ylo, yhi))
+    else:
+        y, mask = sigmaclip(flux[lo2:hi2], 2., 2.)
+        x = wave[lo2:hi2][mask] - cwave
+
+    xmean, ymean = np.mean(x), np.mean(y)
+    slope = np.sum((x - xmean) * (y - ymean)) / np.sum((x - xmean)**2)
+    return ymean - slope * xmean, slope
 
 
 class ContinuumTools(object):
@@ -842,39 +868,6 @@ class ContinuumTools(object):
             :func:`cfluxes_keys`.
 
         """
-        from fastspecfit.util import sigmaclip
-
-        def _get_cflux(cwave, linear_fit=False, siglo=2., sighi=2.,
-                       ignore_core=False, return_slope=False):
-            # continuum flux in 10**-17 erg/s/cm2/A
-
-            lo = np.searchsorted(templatewave, cwave - width1, 'right')
-            hi = np.searchsorted(templatewave, cwave + width1, 'left')
-            lo2 = np.searchsorted(templatewave, cwave - width2, 'right')
-            hi2 = np.searchsorted(templatewave, cwave + width2, 'left')
-
-            if ignore_core:
-                ylo, lomask = sigmaclip(continuum[lo2:lo], low=siglo, high=sighi)
-                yhi, himask = sigmaclip(continuum[hi:hi2], low=siglo, high=sighi)
-                xlo = templatewave[lo2:lo][lomask]
-                xhi = templatewave[hi:hi2][himask]
-                xfit = np.hstack((xlo, xhi))
-                yfit = np.hstack((ylo, yhi))
-            else:
-                yfit, mask = sigmaclip(continuum[lo2:hi2], low=siglo, high=sighi)
-                xfit = templatewave[lo2:hi2][mask]
-
-            if linear_fit:
-                slope, cflux = np.polyfit(xfit - cwave, yfit, 1)
-            else:
-                slope = None
-                cflux = median(yfit)
-
-            if return_slope:
-                return cflux, slope
-            else:
-                return cflux
-
         llabels, lcwaves = self.lums_keys()
         flabels, fcwaves = self.cfluxes_keys()
 
@@ -895,7 +888,7 @@ class ContinuumTools(object):
         dfactor = (1. + redshift) * 4. * np.pi * (3.08567758e24 * dlum)**2 / self.fluxnorm
 
         for ilum, (cwave, label) in enumerate(zip(lcwaves, llabels)):
-            cflux = _get_cflux(cwave, linear_fit=True) * dfactor # [monochromatic luminosity in erg/s/A]
+            cflux = local_continuum(templatewave, continuum, cwave, width1, width2, False)[0] * dfactor # [monochromatic luminosity in erg/s/A]
 
             if 'LOGL_' in label:
                 norm = 1e10
@@ -915,7 +908,7 @@ class ContinuumTools(object):
                 ignore_core = True
             else:
                 ignore_core = False
-            cfluxes[icflux] = _get_cflux(cwave, linear_fit=True, ignore_core=ignore_core)
+            cfluxes[icflux], _ = local_continuum(templatewave, continuum, cwave, width1, width2, ignore_core)
 
         # simple QA
         if debug_plots:
@@ -929,15 +922,13 @@ class ContinuumTools(object):
 
             labels = np.hstack((llabels, flabels))
             cwaves = np.hstack((lcwaves, fcwaves))
-            #linear_fits = np.hstack(([True] * len(lcwaves), [False] * len(fcwaves)))
-            linear_fits = [True] * len(labels)
             ncwaves = len(cwaves)
 
             ncols = 3
             nrows = int(np.ceil(ncwaves / ncols))
 
             fig, ax = plt.subplots(nrows, ncols, figsize=(3*ncols, 2*nrows))
-            for iwave, (cwave, label, linear_fit, xx) in enumerate(zip(cwaves, labels, linear_fits, ax.flat)):
+            for iwave, (cwave, label, xx) in enumerate(zip(cwaves, labels, ax.flat)):
                 lo = np.searchsorted(templatewave, cwave - width1, 'right')
                 hi = np.searchsorted(templatewave, cwave + width1, 'left')
                 lo2 = np.searchsorted(templatewave, cwave - width2, 'right')
@@ -949,13 +940,11 @@ class ContinuumTools(object):
                     ignore_core = True
                 else:
                     ignore_core = False
-                cflux, slope = _get_cflux(cwave, linear_fit=linear_fit, return_slope=True,
-                                          ignore_core=ignore_core)
+                cflux, slope = local_continuum(templatewave, continuum, cwave, width1, width2, ignore_core)
 
                 xx.plot(templatewave[lo3:hi3] / 1e4, continuum[lo3:hi3])
-                if slope is not None:
-                    xx.plot(templatewave[lo2:hi2] / 1e4, cflux + slope * (templatewave[lo2:hi2] - cwave),
-                            color='k', lw=2, ls='-')
+                xx.plot(templatewave[lo2:hi2] / 1e4, cflux + slope * (templatewave[lo2:hi2] - cwave),
+                        color='k', lw=2, ls='-')
                 xx.axvline(x=(cwave - width1)  / 1e4, lw=1, ls='--', color='k')
                 xx.axvline(x=(cwave + width1) / 1e4, lw=1, ls='--', color='k')
                 xx.axvline(x=(cwave - width2)  / 1e4, lw=1, ls='-', color='k')
@@ -3259,25 +3248,27 @@ def _write_stellar_properties(specphot, fit, CTools, debug_plots=False):
     nmonte = 0 if fit.coeff_monte is None else len(fit.coeff_monte)
 
     # get the SPS properties
+    tinfo = templates.info[CTools.agekeep]
+    mstars = tinfo['mstar'].value # [current mass in stars, Msun]
+    mstars_zzsun = mstars * 10.**tinfo['zzsun'].value
+    agelum = templates.agelum[CTools.agekeep] # [flux density near 5500 A]
+    agelum_age = agelum * tinfo['age'].value
+    if 'dt' in tinfo.colnames:
+        sfr_dt = 100e6  # [yr]
+        tage, dt = tinfo['age'].value, tinfo['dt'].value
+        sfrs = np.clip((np.minimum(tage + dt / 2., sfr_dt) - (tage - dt / 2.)) / dt, 0., 1.) / sfr_dt # averaged over 100 Myr
+    else:
+        # old templates (<v2.1.0) lack dt; fall back to sp.sfr-based estimate (~30 Myr)
+        sfrs = tinfo['sfr'].value
+
     def _get_sps_properties(coeff):
-        tinfo = templates.info[CTools.agekeep]
-        mstars = tinfo['mstar'] # [current mass in stars, Msun]
-        agelum = templates.agelum[CTools.agekeep] # [flux density near 5500 A]
         masstot = coeff.dot(mstars)
         coefftot = np.sum(coeff)
         if masstot > 0. and coefftot > 0.:
             logmstar = np.log10(CTools.massnorm * masstot)
-            zzsun = np.log10(coeff.dot(mstars * 10.**tinfo['zzsun']) / masstot) # mass-weighted
-            age = coeff.dot(agelum * tinfo['age']) / coeff.dot(agelum) / 1e9 # light-weighted at 5500 A [Gyr]
-            #age = coeff.dot(mstars * tinfo['age']) / masstot / 1e9  # mass-weighted [Gyr]
-            if 'dt' in tinfo.colnames:
-                sfr_dt = 100e6  # [yr]
-                t_near = tinfo['age'] - tinfo['dt'] / 2.
-                frac = np.clip((np.minimum(tinfo['age'] + tinfo['dt'] / 2., sfr_dt) - t_near) / tinfo['dt'], 0., 1.)
-                sfr = CTools.massnorm * coeff.dot(frac) / sfr_dt     # [Msun/yr], averaged over 100 Myr
-            else:
-                # old templates (<v2.1.0) lack dt; fall back to sp.sfr-based estimate (~30 Myr)
-                sfr = CTools.massnorm * coeff.dot(tinfo['sfr'])      # [Msun/yr]
+            zzsun = np.log10(coeff.dot(mstars_zzsun) / masstot) # mass-weighted
+            age = coeff.dot(agelum_age) / coeff.dot(agelum) / 1e9 # light-weighted at 5500 A [Gyr]
+            sfr = CTools.massnorm * coeff.dot(sfrs) # [Msun/yr]
         else:
             logmstar, zzsun, age, sfr = 0., 0., 0., 0.
         return age, zzsun, logmstar, sfr
@@ -3528,17 +3519,10 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
     # Compute K-corrections, rest-frame quantities, and physical properties.
     if not np.all(fit.coeff == 0.):
 
-        def do_kcorr(sedmodel, sedmodel_nolines, lumsmodel=None, debug_plots=False):
+        def synthesize(sedmodel, sedmodel_nolines, lumsmodel=None, debug_plots=False):
             synth_absmag, synth_maggies_rest = phot.synth_absmag(
                 redshift, data['dmodulus'], CTools.ztemplatewave,
                 sedmodel)
-
-            kcorr, absmag, ivarabsmag, synth_bestmaggies, obsband = phot.kcorr_and_absmag(
-                data['photometry']['nanomaggies'].value,
-                data['photometry']['nanomaggies_ivar'].value,
-                redshift, data['dmodulus'], data['photsys'],
-                CTools.ztemplatewave, sedmodel, synth_absmag,
-                synth_maggies_rest, bands_to_fit=data['bands_to_fit'])
 
             lums, cfluxes = CTools.continuum_fluxes(
                 sedmodel_nolines, uniqueid=data['uniqueid'],
@@ -3546,11 +3530,17 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
             if lumsmodel is not None:
                 lums, _ = CTools.continuum_fluxes(lumsmodel, uniqueid=data['uniqueid'])
 
-            return (synth_absmag, synth_maggies_rest, kcorr, absmag,
-                    ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes)
+            return synth_absmag, synth_maggies_rest, lums, cfluxes
 
-        (synth_absmag, synth_maggies_rest, kcorr, absmag, ivarabsmag, synth_bestmaggies, obsband, lums, cfluxes) = \
-            do_kcorr(fit.sedmodel, fit.sedmodel_nolines, fit.lumsmodel, debug_plots=debug_plots)
+        synth_absmag, synth_maggies_rest, lums, cfluxes = synthesize(
+            fit.sedmodel, fit.sedmodel_nolines, fit.lumsmodel, debug_plots=debug_plots)
+
+        kcorr, absmag, ivarabsmag, synth_bestmaggies, obsband = phot.kcorr_and_absmag(
+            data['photometry']['nanomaggies'].value,
+            data['photometry']['nanomaggies_ivar'].value,
+            redshift, data['dmodulus'], data['photsys'],
+            CTools.ztemplatewave, fit.sedmodel, synth_absmag,
+            synth_maggies_rest, bands_to_fit=data['bands_to_fit'])
 
         for iband, (band, shift) in enumerate(zip(phot.absmag_bands, phot.band_shift)):
             band = band.upper()
@@ -3575,9 +3565,9 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         # Get the inverse variances via Monte Carlo.
         if fit.sedmodel_monte is not None:
             lumsmodel_monte = [None] * nmonte if fit.lumsmodel_monte is None else fit.lumsmodel_monte
-            res = [do_kcorr(*models) for models in
+            res = [synthesize(*models) for models in
                    zip(fit.sedmodel_monte, fit.sedmodel_nolines_monte, lumsmodel_monte)]
-            (synth_absmag_monte, _, _, _, _, _, _, lums_monte, cfluxes_monte) = tuple(zip(*res))
+            synth_absmag_monte, _, lums_monte, cfluxes_monte = tuple(zip(*res))
 
             for band, shift, ivar in zip(phot.absmag_bands, phot.band_shift, monte_ivar(synth_absmag_monte)):
                 if 0. < ivar < F32MAX:
