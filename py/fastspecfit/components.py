@@ -249,8 +249,9 @@ class QuasarContinuum(object):
       Only old stars are used by default, because younger ones are degenerate with
       the power law. The coefficient is the flux density at 4200 A (rest); and
     * ``HOT`` and ``WARM``, dust emission which is modeled as two blackbodies, with
-      the median temperatures of luminous quasars (Hernan-Caballero et al.
-      2016). The coefficients are the bolometric fluxes.
+      the median temperatures, and typical ratio, of luminous quasars
+      (Hernan-Caballero et al. 2016, https://arxiv.org/abs/1605.04867). The
+      coefficients are the bolometric fluxes.
 
     All the coefficients are observed-frame fluxes, before absorption by the
     intergalactic medium and dust. The dust attenuates everything but its own
@@ -306,9 +307,11 @@ class QuasarContinuum(object):
     # density of the narrow-line region, the lines would not reach the continuum.
     BALMER_NMIN, BALMER_NMAX = 9, 400
     BALMER_LINES = (0.853, 0.909, 0.943, 0.963, 0.975, 0.983, 0.988, 0.991, 0.993, 0.994, 0.996)
+    # Section 6.2 of Hernan-Caballero et al. (2016): the median temperatures are 1190 and
+    # 415 K, and the median ratio of the hot and warm luminosities is 1.54.
     HOT_TEMP = 1200.      # [K]
     WARM_TEMP = 400.      # [K]
-    WARM_HOT_RATIO = 0.65 # typical ratio of the luminosities
+    WARM_HOT_RATIO = 0.65 # typical ratio of the bolometric luminosities
 
     MIN_PHOTWAVE = 2e4 # shortest effective wavelength of the photometry to fit [Angstrom]
 

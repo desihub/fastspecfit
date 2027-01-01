@@ -52,7 +52,8 @@ The continuum is the sum of these components, none of which can be negative:
   are fixed, and are from `PyNeb`_ at a density of 10\ :sup:`10` cm\ :sup:`-3`. It is only
   fit if the spectrum extends redward of these lines (z < 1.5, approximately), because
   otherwise it is degenerate with the power law.
-* **Hot and warm dust**, modeled as blackbodies with temperatures of 1200 K and 400 K.
+* **Hot and warm dust**, modeled as blackbodies with temperatures of 1200 K and 400 K, which
+  are approximately the median values of luminous quasars (`Hernán-Caballero et al. 2016`_).
 
 As in ``fastspec``, a smooth continuum is then fit to the residuals, separately in each
 camera. If an emission line or a trough covers the end of a camera, then the smooth continuum
@@ -65,7 +66,8 @@ When using the results, note that:
 * **Photometry.** The optical photometry only sets the aperture correction, because quasars
   vary and their emission lines affect the colors. The infrared photometry (*W1-W4*) mostly
   constrains the dust. *W1* and *W2* alone cannot constrain both blackbodies, so there is a
-  broad prior on their ratio.
+  broad prior on their ratio. It is centered on a warm-to-hot luminosity ratio of 0.65, from
+  the median of the same quasars.
 * **Lyman-alpha forest.** Pixels blueward of Lyman-alpha are not used to fit the
   continuum. The model there is the power law, multiplied by the mean transmission of the
   intergalactic medium. The smooth continuum is also added, but it is an extrapolation.
@@ -224,6 +226,7 @@ When using the results, note that:
 * **Forest.** The emission lines are only fit redward of 1205 Angstroms in the rest frame. The
   Lyman-alpha forest is not in this table.
 
+.. _`Hernán-Caballero et al. 2016`: https://arxiv.org/abs/1605.04867
 .. _`Kovačević et al. 2014`: https://scixplorer.org/abs/2014AdSpR..54.1347K/abstract
 .. _`PyNeb`: https://github.com/Morisset/PyNeb_devel
 .. _`issue #360`: https://github.com/desihub/fastspecfit/issues/360
