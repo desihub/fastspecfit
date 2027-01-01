@@ -207,7 +207,7 @@ def plan_merge(outdir, outprefix, coadd_type, survey, program, healpix,
     """Build the list of output files to be merged."""
     redrockfiles = None
     if sample is not None: # special case of an input catalog
-        outfiles, _ = findfiles(outdir, prefix=outprefix, sample=sample)
+        outfiles, _ = findfiles(outdir, prefix=outprefix, sample=sample, gzip=gzip)
     else:
         outfiles = findfiles(outdir, prefix=outprefix, coadd_type=coadd_type,
                              survey=survey, program=program, healpix=healpix,
@@ -218,17 +218,22 @@ def plan_merge(outdir, outprefix, coadd_type, survey, program, healpix,
 
 def plan_makeqa(outdir, htmldir, outprefix, coadd_type, survey, program,
                 healpix, tile, night, sample=None, gzip=False, nthreads=1):
-    """Build the list of output files and HTML directories for QA generation."""
-    outfiles = findfiles(outdir, prefix=outprefix, coadd_type=coadd_type,
-                         survey=survey, program=program, healpix=healpix,
-                         tile=tile, night=night, gzip=gzip, nthreads=nthreads)
+    """Build the list of output files and HTML directories for QA generation, and the
+    number of targets in each file (or ``None`` without a sample)."""
+    if sample is not None: # special case of an input catalog
+        outfiles, ntargets = findfiles(outdir, prefix=outprefix, sample=sample, gzip=gzip)
+    else:
+        outfiles = findfiles(outdir, prefix=outprefix, coadd_type=coadd_type,
+                             survey=survey, program=program, healpix=healpix,
+                             tile=tile, night=night, gzip=gzip, nthreads=nthreads)
+        ntargets = None
     log.info(f'Found {len(outfiles)} {outprefix} files for QA.')
 
     #  Hack!--build the output directories and pass them in the 'redrockfiles'
     #  position! for coadd_type=='cumulative', strip out the 'lastnight'
     #  argument.
     if len(outfiles) == 0:
-        return _, outfiles
+        return [], outfiles, ntargets
 
     if coadd_type == 'cumulative':
         redrockfiles = np.array([os.path.dirname(os.path.dirname(outfile)).replace(outdir, htmldir)
@@ -237,7 +242,7 @@ def plan_makeqa(outdir, htmldir, outprefix, coadd_type, survey, program,
         redrockfiles = np.array([os.path.dirname(outfile).replace(outdir, htmldir)
                                  for outfile in outfiles])
 
-    return redrockfiles, outfiles
+    return redrockfiles, outfiles, ntargets
 
 
 def plan(comm=None, specprod=None, specprod_dir=None, coadd_type='healpix',
@@ -355,12 +360,10 @@ def plan(comm=None, specprod=None, specprod_dir=None, coadd_type='healpix',
                 return '', list(), list(), None
             return outdir, redrockfiles, outfiles, None
         elif makeqa:
-            redrockfiles, outfiles = plan_makeqa(
+            redrockfiles, outfiles, ntargets = plan_makeqa(
                 outdir, htmldir, outprefix, coadd_type, survey, program,
                 healpix, tile, night, sample=sample, gzip=gzip, nthreads=nthreads)
-            if len(outfiles) == 0:
-                log.debug(f'No {outprefix} files in {outdir} left to do!')
-                return '', list(), list(), None
+            # do not return if there are no files, since the other ranks are waiting
             ntargs = [(outfile, htmldir, outdir, coadd_type, True, overwrite, mode)
                       for outfile in outfiles]
         else:
@@ -623,7 +626,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
              mergefile=None, mode='fastspec', nside=None, mp=1):
     """Read and concatenate a set of per-healpix/tile output files into one
     catalog, which is HDF5 or FITS depending on the name of ``mergefile``."""
-    from fastspecfit.hdf5 import is_hdf5
+    from fastspecfit.hdf5 import is_hdf5, match_targeting_columns
     from fastspecfit.io import write_fastspecfit
 
     if is_hdf5(mergefile):
@@ -662,7 +665,7 @@ def _domerge(outfiles, outprefix=None, specprod=None, coadd_type=None,
     t1 = time.time()
     log.info(f'Read {nfiles:,d} files in {(t1-t0)/60.:.1f} min; stacking the tables.')
 
-    meta = vstack(out[0])
+    meta = vstack(match_targeting_columns(out[0]))
     specphot = vstack(out[1])
     if mode.hdu is not None:
         fastfit = vstack(out[2])
@@ -814,8 +817,17 @@ def merge_fastspecfit(specprod=None, coadd_type=None, survey=None, program=None,
 # per-file worker (_perfile_run) can call it from the fastspecfit.mpi module.
 # ---------------------------------------------------------------------------
 
+def _select_sample(sample, filename):
+    """Select the objects of a sample which are in one file, given its name."""
+    _, survey, program, pixnum = os.path.basename(filename).split('-')
+    pixnum = int(pixnum.split('.')[0])
+    pixcol = 'UNIQPIX' if 'UNIQPIX' in sample.colnames else 'HEALPIX'
+    return sample[(sample['SURVEY'] == survey) & (sample['PROGRAM'] == program) &
+                  (sample[pixcol] == pixnum)]
+
+
 def build_cmdargs(args, redrockfile, outfile, sample=None, mode='fastspec',
-                  input_redshifts=False):
+                  input_redshifts=False, input_seeds=False):
     """Build the command-line argument string for a fitting mode or fastqa.
 
     Parameters
@@ -833,6 +845,8 @@ def build_cmdargs(args, redrockfile, outfile, sample=None, mode='fastspec',
         Fitting mode. Defaults to ``'fastspec'``.
     input_redshifts : :class:`bool`, optional
         If ``True``, include input redshifts from ``sample['Z']``.
+    input_seeds : :class:`bool`, optional
+        If ``True``, include input random seeds from ``sample['SEED']``.
 
     Returns
     -------
@@ -848,6 +862,10 @@ def build_cmdargs(args, redrockfile, outfile, sample=None, mode='fastspec',
         cmd = 'fastqa'
         cmdargs = f'{outfile} -o={redrockfile} --mp={args.mp}'
 
+        if sample is not None:
+            targetids = ','.join(_select_sample(sample, outfile)['TARGETID'].astype(str))
+            cmdargs += f' --targetids={targetids}'
+
         options = format_options(args, add_model_options)
     else:
         cmd = get_mode(mode).name
@@ -856,16 +874,15 @@ def build_cmdargs(args, redrockfile, outfile, sample=None, mode='fastspec',
         options = format_options(args, add_fitting_options)
 
         if sample is not None:
-            _, survey, program, pixnum = os.path.basename(redrockfile).split('-')
-            pixnum = int(pixnum.split('.')[0])
-            pixcol = 'UNIQPIX' if 'UNIQPIX' in sample.colnames else 'HEALPIX'
-            I = ((sample['SURVEY'] == survey) * (sample['PROGRAM'] == program) *
-                 (sample[pixcol] == pixnum))
-            targetids = ','.join(sample[I]['TARGETID'].astype(str))
+            sample1 = _select_sample(sample, redrockfile)
+            targetids = ','.join(sample1['TARGETID'].astype(str))
             cmdargs += f' --targetids={targetids}'
             if input_redshifts:
-                inputz = ','.join(sample[I]['Z'].astype(str))
+                inputz = ','.join(sample1['Z'].astype(str))
                 cmdargs += f' --input-redshifts={inputz}'
+            if input_seeds:
+                seeds = ','.join(sample1['SEED'].astype(str))
+                cmdargs += f' --input-seeds={seeds}'
         else:
             if args.targetids is not None:
                 cmdargs += f' --targetids={args.targetids}'
@@ -901,22 +918,24 @@ _perfile_sample = None
 _perfile_rank = None
 _perfile_mode = 'fastspec'
 _perfile_input_redshifts = False
+_perfile_input_seeds = False
 
 
-def _perfile_init(init_sc_args, sample, rank, mode, input_redshifts):
+def _perfile_init(init_sc_args, sample, rank, mode, input_redshifts, input_seeds):
     """Pool initializer for --mp-per-file mode.
 
     Loads sc_data once per worker process and stores per-run state in
     module-level globals so that _perfile_run() can access them without
     per-task pickling overhead.
     """
-    global _perfile_sample, _perfile_rank, _perfile_mode, _perfile_input_redshifts
+    global _perfile_sample, _perfile_rank, _perfile_mode, _perfile_input_redshifts, _perfile_input_seeds
     from fastspecfit.singlecopy import sc_data
     sc_data.initialize(**init_sc_args)
     _perfile_sample = sample
     _perfile_rank = rank
     _perfile_mode = mode
     _perfile_input_redshifts = input_redshifts
+    _perfile_input_seeds = input_seeds
 
 
 def _perfile_run(redrockfile, outfile, ntarget, args):
@@ -930,7 +949,8 @@ def _perfile_run(redrockfile, outfile, ntarget, args):
     import fastspecfit.mpi as _mpi
     from desispec.parallel import stdouterr_redirected
 
-    fast = get_mode(_mpi._perfile_mode).get_driver()
+    fitmode = get_mode(_mpi._perfile_mode)
+    fast = fitmode.get_qa() if args.makeqa else fitmode.get_driver()
 
     # Force mp=1: all parallelism is at the file level; no inner pool needed.
     args_inner = copy.copy(args)
@@ -941,6 +961,7 @@ def _perfile_run(redrockfile, outfile, ntarget, args):
         sample=_mpi._perfile_sample,
         mode=_mpi._perfile_mode,
         input_redshifts=_mpi._perfile_input_redshifts,
+        input_seeds=_mpi._perfile_input_seeds,
     )
 
     if _mpi._perfile_rank == 0:

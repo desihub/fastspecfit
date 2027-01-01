@@ -178,7 +178,6 @@ def add_fitting_options(parser):
 
     group = parser.add_argument_group('Monte Carlo')
     group.add_argument('--seed', type=int, default=1, help='Random seed for Monte Carlo reproducibility; ignored if --input-seeds is passed.')
-    group.add_argument('--input-seeds', type=str, default=None, help='Comma-separated list of input random-number seeds corresponding to the (required) --targetids input.')
     group.add_argument('--nmonte', type=int, default=NMONTE_DEFAULT, help='Number of Monte Carlo realizations.')
 
     group = parser.add_argument_group('Fitting options')
@@ -271,7 +270,7 @@ def check_fitting_options(args):
     Parameters
     ----------
     args : :class:`argparse.Namespace`
-        Parsed options, including ``targetids``.
+        Parsed options.
 
     """
     errmsg = None
@@ -285,8 +284,6 @@ def check_fitting_options(args):
         errmsg = f'smooth_knot_spacing must be positive; got {args.smooth_knot_spacing}'
     elif args.fluxcal_uncertainty is not None and args.fluxcal_uncertainty < 0.:
         errmsg = f'fluxcal_uncertainty must not be negative; got {args.fluxcal_uncertainty}'
-    elif args.input_seeds is not None and args.targetids is None:
-        errmsg = 'input_seeds requires targetids.'
 
     if errmsg is not None:
         log.critical(errmsg)

@@ -1150,39 +1150,6 @@ class EMFitTools(object):
         return np.where(np.isfinite(center), center, initials)
 
 
-    def summarize_linemodel(self, linemodel):
-        """Simple function to summarize an input linemodel."""
-
-        def _print(line_mask):
-            for line in np.where(line_mask)[0]:
-                line_name   = self.line_table['name'][line]
-                line_params = self.line_table['params'][line]
-
-                for param in line_params:
-                    param_name    = self.param_table['name'][param]
-                    param_isfixed = linemodel['fixed'][param]
-                    tiedtoparam   = linemodel['tiedtoparam'][param]
-
-                    if tiedtoparam == -1: # not tied
-                        print(f'{param_name:25s} ', end='')
-                        print('FIXED' if param_isfixed else 'free')
-                    else:
-                        source_name = self.param_table['name'][tiedtoparam]
-                        tiedfactor  = linemodel['tiedfactor'][param]
-                        print(f'{param_name:25s} tied to {source_name:25s} '
-                              f'with factor {tiedfactor:.4f}', end='')
-                        print(' and FIXED' if param_isfixed else '')
-
-        for title, line_mask in (('UV/QSO (broad) lines:', self.isBroad),
-                                 ('Broad Balmer lines:', self.isBalmerBroad),
-                                 ('Narrow lines:', self.isNarrow)):
-            print('-' * len(title))
-            print(title)
-            print('-' * len(title))
-            _print(line_mask)
-            print()
-
-
     def _initial_guesses_and_bounds(self, linepix, coadd_flux, contpix=None,
                                     initial_linesigma_broad=3000.,
                                     initial_linesigma_narrow=150.,
