@@ -54,6 +54,13 @@ define a sample for another production, use::
 
   build-mini-specprod --specprod loa --select validation-sample-loa.ecsv
 
+Loa does not have any of the ``bright1b`` and ``dark1b`` tiles, so there is a
+second, smaller sample of approximately 22,000 targets from Nevis, in
+``etc/validation-sample-nevis.ecsv``. It has six ``dark`` and six ``bright`` pixels
+which are in two or more 1b tiles, spanning the range of declination and Galactic
+extinction, and one pixel near M31, whose targets do not have Legacy Surveys
+photometry. Olympus has the same tiles, so the same pixels can be used.
+
 Step 1: Fit the Sample
 ----------------------
 
@@ -77,14 +84,21 @@ optionally, refit the ``main`` subset using DR11 instead of DR9 photometry::
   sbatch fastspecfit-validation.slurm
   sbatch fastspecfit-validation.slurm dr11
 
+To fit the sample of 1b tiles, specify the photometry and, optionally, the fitting
+mode::
+
+  sbatch fastspecfit-validation-nevis.slurm dr9
+  sbatch fastspecfit-validation-nevis.slurm dr11
+  sbatch fastspecfit-validation-nevis.slurm dr11 fastqso
+
 The results are written to ``data-dr9`` and ``data-dr11`` (and the test to
 ``data-dr9-test``). If a job runs out of time, just submit it again; it only fits
 the files which are missing.
 
 .. note::
 
-   The job script has the account and email address of the lead developer. Change
-   the ``#SBATCH`` lines at the top before using it yourself.
+   The job scripts have the account and email address of the lead developer. Change
+   the ``#SBATCH`` lines at the top before using them yourself.
 
 Step 2: Did It Run?
 -------------------
@@ -140,6 +154,13 @@ Here, we specified two directories, so it compares all the files which are in bo
 of them. You can also specify two catalogs. Either way, measurements from before
 version 4.0.0 are first converted to the current definitions (e.g., of the
 velocity shift), so that only real differences remain.
+
+To compare two directories, they must have ``healpix`` coadds. For the sample from
+Nevis, compare the merged catalogs, e.g., of DR11 and DR9 photometry::
+
+  compare-fast-vacs data-dr11/nevis/catalogs/fastspec-nevis-main-dark.h5 \
+    data-dr9/nevis/catalogs/fastspec-nevis-main-dark.h5 \
+    --label-new DR11 --label-ref DR9 --outprefix nevis-dark-dr11-dr9
 
 It writes four files:
 

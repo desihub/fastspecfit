@@ -1,5 +1,5 @@
 #!/bin/bash
-# Set up a directory for fitting the validation sample with the latest commit of
+# Set up a directory for fitting the validation samples with the latest commit of
 # this checkout. Run it on a login node.
 #
 # Usage:
@@ -10,8 +10,9 @@
 #   code/                           clone of FastSpecFit, which does not change
 #                                   if the original checkout does
 #   fastspecfit-env.sh              environment, which uses code/
-#   fastspecfit-validation.slurm    job script; see the instructions there
-#   validation-sample-loa.ecsv      pixels to fit
+#   fastspecfit-validation.slurm    job script for Loa; see the instructions there
+#   fastspecfit-validation-nevis.slurm    the same, for the 1b tiles in Nevis
+#   validation-sample-{loa,nevis}.ecsv    pixels to fit
 #
 # Before running this script, update the versions of the DESI software in
 # etc/fastspecfit-env.sh, and commit the changes.
@@ -35,7 +36,7 @@ cd "${RUNDIR}"
 RUNDIR=$(pwd)
 
 git clone --quiet "${REPO}" code
-cp code/etc/{fastspecfit-env.sh,fastspecfit-validation.slurm,validation-sample-loa.ecsv} .
+cp code/etc/{fastspecfit-env.sh,fastspecfit-validation{,-nevis}.slurm,validation-sample-{loa,nevis}.ecsv} .
 
 cat >> fastspecfit-env.sh <<EOT
 
@@ -53,6 +54,7 @@ source fastspecfit-env.sh "" > /dev/null 2>&1
 cd code
 VERSION=$(python -m setuptools_scm --force-write-version-files)
 
-echo "Cloned FastSpecFit ${VERSION}. To fit the validation sample:"
+echo "Cloned FastSpecFit ${VERSION}. To fit the validation samples:"
 echo "  cd ${RUNDIR}"
 echo "  sbatch fastspecfit-validation.slurm"
+echo "  sbatch fastspecfit-validation-nevis.slurm dr11"
