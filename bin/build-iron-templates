@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Measure the iron emission template of quasars from DESI spectra.
 
-This makes ``fetemplate-desi-1.0.fits``, which is an input of ``build-templates``.
+This makes ``fetemplate-desi-2.0.fits``, which is an input of ``build-templates``.
 There are four steps, and each one writes a file which is the input of the next:
 
 1. ``--select`` chooses luminous quasars. A random half (``HOLDOUT``) is only used to
@@ -9,14 +9,14 @@ There are four steps, and each one writes a file which is the input of the next:
 
    * ``mid`` (default), at z=0.6-0.95, where DESI covers at least 2260-5080 A (rest),
      i.e., both the UV and optical iron, the Balmer continuum, and H-beta;
-   * ``low``, at z=0.2-0.6, to extend the template to 7000 A; and
-   * ``high``, at z=1.0-2.2, to extend it to 1250 A.
+   * ``low``, at z=0.2-0.6, to extend the template to 6290 A; and
+   * ``high``, at z=1.0-2.2, to extend it to 1350 A.
 
 2. ``mpi-fastspecfit --mode fastqso`` fits them, to get the emission lines.
 3. ``--extract`` subtracts the emission lines, masks the absorption, moves the
    spectra to the rest frame, and rejects the ones with, e.g., broad absorption lines or
    CaII K from the host galaxy.
-4. ``--derive`` fits all the spectra at once (only the ``mid`` sample, for now). Every quasar has its own power law, UV
+4. ``--derive`` fits all the ``mid`` spectra at once. Every quasar has its own power law, UV
    and optical iron (split at 4000 A), Balmer continuum, and host galaxy, and they
    share the shape of the iron emission and the relative fluxes of the broad
    H-delta, H-epsilon, and H8 lines, which are blended with each other and the iron.
@@ -24,6 +24,9 @@ There are four steps, and each one writes a file which is the input of the next:
 There is no smooth continuum, which would otherwise absorb some of the iron. The
 lines of the template have the average width of the lines in these quasars, about
 2000 km/s (sigma), so it cannot be used for narrower lines.
+
+With ``--extend``, ``--derive`` uses the ``low`` or ``high`` sample to extend the template to
+5000-6290 or 1350-2450 A, without changing the rest of it.
 
 The smooth part of the iron emission is nearly degenerate with the power law, so it
 depends on the starting point, ``COMBINED``. With many more iterations, it changes by
@@ -46,6 +49,10 @@ build-iron-templates --extract spectra.fits --catalog data/loa/catalogs/fastqso-
 
 # about 1 minute
 build-iron-templates --derive fetemplate-desi-1.0.fits --spectra spectra.fits --png qa.png
+
+# select, fit, and extract the other samples in the same way, and then (about 1 minute)
+build-iron-templates --derive tmp.fits --extend fetemplate-desi-1.0.fits --spectra spectra-low.fits
+build-iron-templates --derive fetemplate-desi-2.0.fits --extend tmp.fits --spectra spectra-high.fits
 
 """
 import os
@@ -92,12 +99,22 @@ SAMPLES = {
         'wavelim': (2260., 7050.), 'quality': (3400., 4100.), 'norm': (3000., 5100.),
         'minlum': 43.7, 'minslope': -2., 'balmer': True, 'maxabsorbed': 150,
         'broad_absorption': True, 'host': True,
+        # only used by extend_template, including the range where it changes the template
+        'range': (5000., 6290.), 'fit_host': True, 'derive_minlum': 44.,
+        # HeI 5876 + NaD, and H-alpha + [NII] + [SII]
+        'masked': ((5740., 5770.), (5800., 5960.), (6290., 6325.), (6350., 6800.)),
     },
     'high': {
         'redshift': (1., 2.2), 'rmag': 19.5, 'minlum_phot': 45., 'maxnum': 2000,
         'wavelim': (1230., 4050.), 'quality': (2000., 2900.), 'norm': (2600., 3050.),
         'minlum': 44.7, 'minslope': -1.5, 'balmer': False, 'maxabsorbed': 150,
         'broad_absorption': False, 'host': False,
+        # only used by extend_template; the host is negligible
+        'range': (1350., 2450.), 'fit_host': False, 'derive_minlum': 45.,
+        # NV to CII 1335, SiIV + OIV], NIV] 1486 + CIV + HeII 1640 + OIII] 1663, NIII] 1750,
+        # AlIII + SiIII] + CIII], and H8 and H-epsilon
+        'masked': ((1230., 1350.), (1375., 1425.), (1470., 1690.), (1735., 1762.), (1835., 1935.),
+                   (3840., 4050.)),
     },
 }
 
@@ -108,6 +125,11 @@ ABSORPTION_MINWAVE = 1260. # [Angstrom]
 # Broad lines with shared fluxes relative to H-beta, and initial values of the ratios.
 HBETA_WAVE = 4862.71
 BLENDED = {'HDELTA': (4102.90, 0.19), 'HEPSILON': (3971.20, 0.13), 'H8': (3890.17, 0.12)}
+
+# Keep this range when extending the template with the other samples [Angstrom].
+FIXED = (2450., 5000.)
+# where it is joined to the literature or to its extensions [Angstrom]
+JOIN = (2350., 2450.), (5000., 5070.)
 
 # Do not use the pixels near narrow lines, MgII, H-beta, and lines which are not fit
 # by fastqso (CII] 2326, [NeIV] 2423, and OIII 3133).
@@ -309,7 +331,8 @@ def extract_spectra(catalog, samplefile, outfile, templates=None, mp=1):
     cat = read_fastspecfit(catalog)
     meta, specphot, fastfit = cat.meta, cat.specphot, cat.fastfit
     sample = Table.read(samplefile)
-    config = SAMPLES[sample.meta.get('SAMPLE', 'mid')]
+    name = sample.meta.get('SAMPLE', 'mid')
+    config = SAMPLES[name]
     redux = os.path.join(os.environ['DESI_SPECTRO_REDUX'], cat.header['SPECPROD'].strip())
 
     groups = {}
@@ -352,16 +375,18 @@ def extract_spectra(catalog, samplefile, outfile, templates=None, mp=1):
         log.info(f'{np.count_nonzero(keep):6,d} quasars after requiring {label}')
 
     write_spectra(outfile, table[keep], [result for result, good in zip(results, keep) if good],
-                  wavelim=config['wavelim'])
+                  name=name)
 
 
-def write_spectra(outfile, table, results, wavelim=SAMPLES['mid']['wavelim']):
-    """Write the output of :func:`extract_spectra`, at the wavelengths of the template."""
+def write_spectra(outfile, table, results, name='mid'):
+    """Write the output of :func:`extract_spectra`, at the wavelengths of the sample."""
+    wavelim = SAMPLES[name]['wavelim']
     wave = np.mean(GRID.reshape(-1, NBIN), axis=1)
     I = (wave > wavelim[0]) & (wave < wavelim[1])
     flux, ivar = [np.array([result[key][I] for result in results], dtype='f4') for key in ('FLUX', 'IVAR')]
     hdus = [fits.PrimaryHDU(), fits.BinTableHDU(table, name='METADATA'), fits.ImageHDU(wave[I], name='WAVE'),
             fits.ImageHDU(flux, name='FLUX'), fits.ImageHDU(ivar, name='IVAR')]
+    hdus[1].header['SAMPLE'] = name
     fits.HDUList(hdus).writeto(outfile)
     log.info(f'Wrote {len(table):,d} spectra to {outfile}')
 
@@ -384,6 +409,13 @@ class IronFit(object):
         Profiles of the ``BLENDED`` lines, with the flux of H-beta.
     component : :class:`fastspecfit.components.QuasarContinuum`
         Continuum components at ``wave``, in the rest frame.
+    balmer_prior : bool, optional
+        Use a prior on the Balmer continuum, for spectra which do not cover its edge.
+    free : :class:`numpy.ndarray` [nwave] of bool or None, optional
+        Wavelengths where the template can change, and cannot be negative. Defaults to
+        all of them, without the limit.
+    fit_host : bool, optional
+        Fit the host galaxy.
 
     """
     HOST_PRIOR = 0.2      # width of the prior on the host galaxy, centered on zero
@@ -391,11 +423,14 @@ class IronFit(object):
     TEMPLATE_SMOOTH = 0.3 # the larger, the smoother
     SLOPE_BOUNDS = (-3., 2.)
     CLIP = 5. # [sigma]
+    BALMER_PRIOR = 0.1, 0.05 # center and width of the prior, if any, on the Balmer continuum at 3000 A
 
-    def __init__(self, wave, flux, ivar, slope, lines, component):
+    def __init__(self, wave, flux, ivar, slope, lines, component, free=None,
+                 fit_host=True, balmer_prior=False):
         self.wave, self.flux, self.ivar, self.slope, self.lines = wave, flux, ivar, slope, lines
         self.balmer, self.host = component.fixed()[:2]
         self.optical = wave >= component.FE_EDGE
+        self.free, self.fit_host, self.balmer_prior = free, fit_host, balmer_prior
         self.logwave = np.log(wave / component.PL_WAVE)
         # add the uncertainty of the model
         self.weight = np.where(ivar > 0., 1. / (1. / np.where(ivar > 0., ivar, 1.) + FLOOR**2), 0.)
@@ -415,7 +450,7 @@ class IronFit(object):
 
         Returns
         -------
-        coeff : :class:`numpy.ndarray` [nobj, 6]
+        coeff : :class:`numpy.ndarray` [nobj, ncoeff]
             Power law and its derivative, UV and optical iron, Balmer continuum, and host.
         slope : :class:`numpy.ndarray` [nobj]
             Updated slopes.
@@ -424,7 +459,7 @@ class IronFit(object):
 
         """
         target = self.flux - np.einsum('k,nkm->nm', ratios, self.lines)
-        fixed = np.array([iron * ~self.optical, iron * self.optical, self.balmer, self.host])
+        fixed = np.array([iron * ~self.optical, iron * self.optical, self.balmer] + [self.host] * self.fit_host)
         for _ in range(niter):
             powerlaw = np.exp((-2. - slope)[:, np.newaxis] * self.logwave)
             design = np.concatenate((np.stack((powerlaw, powerlaw * self.logwave), axis=1),
@@ -433,8 +468,14 @@ class IronFit(object):
             gram = wdesign @ design.transpose(0, 2, 1)
             diag = np.arange(design.shape[1])
             gram[:, diag, diag] += 1e-6
-            gram[:, -1, -1] += 1. / self.HOST_PRIOR**2
-            coeff = np.linalg.solve(gram, wdesign @ target[:, :, np.newaxis])[:, :, 0]
+            if self.fit_host:
+                gram[:, -1, -1] += 1. / self.HOST_PRIOR**2
+            vector = wdesign @ target[:, :, np.newaxis]
+            if self.balmer_prior:
+                center, width = self.BALMER_PRIOR
+                gram[:, 4, 4] += 1. / width**2
+                vector[:, 4] += center / width**2
+            coeff = np.linalg.solve(gram, vector)[:, :, 0]
             change = -coeff[:, 1] / np.maximum(coeff[:, 0], 0.05)
             slope = np.clip(slope + np.clip(change, -0.5, 0.5), *self.SLOPE_BOUNDS)
         return coeff, slope, target - np.einsum('ni,nim->nm', coeff, design)
@@ -470,6 +511,8 @@ class IronFit(object):
             matrix, vector = np.zeros((nwave + nline, nwave + nline)), np.zeros(nwave + nline)
             matrix[:nwave, :nwave] = self.TEMPLATE_SMOOTH**2 * np.median(info[info > 0.]) * curvature
             matrix[diag, diag] += info + 1. / self.TEMPLATE_PRIOR**2
+            if self.free is not None:
+                matrix[diag, diag] += np.where(self.free, 0., 1e6 * np.max(info))
             matrix[:nwave, nwave:] = np.einsum('nm,nkm->mk', wamp, self.lines)
             matrix[nwave:, :nwave] = matrix[:nwave, nwave:].T
             matrix[nwave:, nwave:] = np.einsum('nkm,njm->kj', wlines, self.lines)
@@ -477,6 +520,8 @@ class IronFit(object):
             vector[nwave:] = np.einsum('nkm,nm->k', wlines, target)
             solution = np.linalg.solve(matrix, vector)
             change, ratios = solution[:nwave], solution[nwave:]
+            if self.free is not None:
+                change = np.maximum(change, -iron0)
 
         return iron0 + change, ratios
 
@@ -490,6 +535,39 @@ class IronFit(object):
         good = np.any(self.ivar > 0., axis=0)
         median[good] = np.nanmedian(np.where(self.ivar > 0., resid, np.nan)[:, good], axis=0)
         return rchi2, median
+
+
+def read_spectra_file(spectra, minlum):
+    """Read the luminous quasars in the output of :func:`extract_spectra`."""
+    with fits.open(spectra) as hdus:
+        meta = Table(hdus['METADATA'].data)
+        name = hdus['METADATA'].header.get('SAMPLE', 'mid')
+        wave = hdus['WAVE'].data.astype('f8')
+        I = meta['LOGL5100'] > minlum
+        meta, flux, ivar = meta[I], hdus['FLUX'].data[I].astype('f8'), hdus['IVAR'].data[I].astype('f8')
+    return name, meta, wave, flux, ivar
+
+
+def get_masked(wave, masked):
+    """Pixels near narrow lines or in any of the wavelength intervals."""
+    return np.any([np.abs(wave / linewave - 1.) * C_LIGHT < NARROW_WIDTH for linewave in NARROW_LINES] +
+                  [(wave > lo) & (wave < hi) for lo, hi in masked], axis=0)
+
+
+def get_lines(wave, meta):
+    """Profiles of the ``BLENDED`` lines, with the flux of H-beta."""
+    vshift, sigma = [np.asarray(meta[f'HBETA_{col}'], 'f8') for col in ('VSHIFT', 'SIGMA')]
+    hbeta = np.asarray(meta['HBETA_MODELAMP'] / meta['NORM'], 'f8') * HBETA_WAVE
+    return np.stack([hbeta[:, np.newaxis] * broad_line(wave, linewave, vshift, sigma) / linewave
+                     for linewave, _ in BLENDED.values()], axis=1)
+
+
+def get_component(wave, T, name):
+    """Continuum components in the rest frame, with one of the iron templates."""
+    hostflux, hostweights = get_host_templates(T)
+    return QuasarContinuum(wave, 0., np.ones_like(wave), T.fewave, T.fe[name],
+                           fe_fwhm=T.fe_fwhm[name], hostweights=hostweights,
+                           hostflux=np.array([np.interp(wave, T.wave, spec) for spec in hostflux]))
 
 
 def derive_template(spectra, outfile, templates=None, minlum=44.7, png=None):
@@ -513,31 +591,21 @@ def derive_template(spectra, outfile, templates=None, minlum=44.7, png=None):
         Make a figure.
 
     """
-    with fits.open(spectra) as hdus:
-        meta = Table(hdus['METADATA'].data)
-        wave = hdus['WAVE'].data.astype('f8')
-        I = meta['LOGL5100'] > minlum
-        meta, flux, ivar = meta[I], hdus['FLUX'].data[I].astype('f8'), hdus['IVAR'].data[I].astype('f8')
-
-    masked = np.any([np.abs(wave / linewave - 1.) * C_LIGHT < NARROW_WIDTH for linewave in NARROW_LINES] +
-                    [(wave > lo) & (wave < hi) for lo, hi in MASKED], axis=0)
+    name, meta, wave, flux, ivar = read_spectra_file(spectra, minlum)
+    if name != 'mid':
+        raise ValueError(f'The spectra are from the {name} sample; use --extend.')
+    masked = get_masked(wave, MASKED)
     ivar[:, masked] = 0.
 
     T = Templates(template_file=templates, iron_template='COMBINED')
-    hostflux, hostweights = get_host_templates(T)
-    component = QuasarContinuum(wave, 0., np.ones_like(wave), T.fewave, T.fe['COMBINED'],
-                                fe_fwhm=T.fe_fwhm['COMBINED'], hostweights=hostweights,
-                                hostflux=np.array([np.interp(wave, T.wave, spec) for spec in hostflux]))
+    component = get_component(wave, T, 'COMBINED')
     # The coefficients are easier to interpret, and the priors are in the right units,
     # if the template is about one in the UV.
     iron0 = np.array([1., component.fe_ratio]) @ component.iron(QuasarContinuum.FE_SIGMA)
     norm = np.mean(iron0[wave < 2650.])
     iron0 /= norm
 
-    vshift, sigma = [np.asarray(meta[f'HBETA_{col}'], 'f8') for col in ('VSHIFT', 'SIGMA')]
-    hbeta = np.asarray(meta['HBETA_MODELAMP'] / meta['NORM'], 'f8') * HBETA_WAVE
-    lines = np.stack([hbeta[:, np.newaxis] * broad_line(wave, linewave, vshift, sigma) / linewave
-                      for linewave, _ in BLENDED.values()], axis=1)
+    lines = get_lines(wave, meta)
     ratios0 = np.array([ratio for _, ratio in BLENDED.values()])
 
     sample = IronFit(wave, flux, ivar, np.asarray(meta['PL_SLOPE'], 'f8'), lines, component)
@@ -603,6 +671,154 @@ def derive_template(spectra, outfile, templates=None, minlum=44.7, png=None):
         plt.close(fig)
 
 
+def fill_masked(wave, iron, iron0, intervals, good, width=50.):
+    """Replace the template in masked intervals with the initial one, multiplied by the
+    ratio of the two on either side (within ``width``, in Angstroms), which is interpolated."""
+    iron = iron.copy()
+    for lo, hi in intervals:
+        sides = [(center, good & (wave > wmin) & (wave < wmax)) for center, wmin, wmax in
+                 ((lo, lo - width, lo), (hi, hi, hi + width))]
+        sides = [(center, np.sum(iron[I]) / np.sum(iron0[I])) for center, I in sides if np.sum(iron0[I]) > 0.]
+        if sides:
+            I = (wave >= lo) & (wave <= hi)
+            iron[I] = iron0[I] * np.interp(wave[I], *np.transpose(sides))
+    return iron
+
+
+def extend_template(spectra, base, outfile, templates=None, minlum=None, png=None):
+    """Extend the iron template with the ``low`` or ``high`` sample.
+
+    The template does not change in the ``FIXED`` range, which sets the amplitudes of the
+    iron. Outside of it, the starting point is ``COMBINED``, i.e., the literature, and the
+    template only changes in the ``range`` of the sample, where it cannot be negative. In
+    the ``masked`` wavelengths of the sample, it is the literature, scaled to match both
+    sides; see :func:`fill_masked`.
+
+    Parameters
+    ----------
+    spectra : :class:`str`
+        Output of :func:`extract_spectra`.
+    base : :class:`str`
+        Output of :func:`derive_template`, or of this function for the other sample.
+    outfile : :class:`str`
+        Output file, with the same format as ``base``.
+    templates : :class:`str` or None, optional
+        Template file with the ``COMBINED`` template. Defaults to the current one.
+    minlum : :class:`float` or None, optional
+        Minimum log10 luminosity at 5100 A. Defaults to the one of the sample.
+    png : :class:`str` or None, optional
+        Make a figure.
+
+    """
+    name = fits.getheader(spectra, 'METADATA').get('SAMPLE', 'mid')
+    if name == 'mid':
+        raise ValueError('The mid sample cannot extend the template.')
+    config = SAMPLES[name]
+    minlum = minlum or config['derive_minlum']
+    _, meta, wave, flux, ivar = read_spectra_file(spectra, minlum)
+    masked = get_masked(wave, MASKED + config['masked'])
+    ivar[:, masked] = 0.
+
+    with fits.open(base) as hdus:
+        header = hdus[1].header
+        basewave, baseflux = hdus[1].data['WAVE'].astype('f8'), hdus[1].data['FLUX'].astype('f8')
+
+    # Join the templates as in build-templates, which scales the red part.
+    T = Templates(template_file=templates, iron_template='COMBINED')
+    component = get_component(wave, T, 'COMBINED')
+    kernel = np.sqrt(QuasarContinuum.FE_SIGMA**2 - T.fe_fwhm['COMBINED']**2 / (8. * np.log(2.)))
+    broad = gaussian_filter1d(T.fe['COMBINED'], kernel / T.FE_PIXKMS)
+    I = (T.fewave > 4434.) & (T.fewave < 4684.)
+    scale = np.sum(np.interp(T.fewave[I], basewave, baseflux)) / np.sum(broad[I])
+    blue, red = np.interp(wave, JOIN[0], (1., 0.)), np.interp(wave, JOIN[1], (0., 1.))
+    iron0 = ((1. - blue - red) * np.interp(wave, basewave, baseflux) +
+             (blue + red * scale) * np.interp(wave, T.fewave, broad))
+    norm = np.mean(iron0[(wave > 2260.) & (wave < 2650.)])
+    iron0 /= norm
+
+    lines, ratios = np.zeros((len(meta), 0, len(wave))), np.zeros(0)
+    if config['balmer']:
+        lines = get_lines(wave, meta)
+        ratios = np.array([header[f'{line[:6]}_R'] for line in BLENDED])
+
+    free = (wave > config['range'][0]) & (wave < config['range'][1])
+    fixed = (wave > FIXED[0]) & (wave < FIXED[1])
+    sample = IronFit(wave, flux, ivar, np.asarray(meta['PL_SLOPE'], 'f8'), lines, component, free=free,
+                     fit_host=config['fit_host'], balmer_prior=True)
+    del flux, ivar
+    holdout = np.asarray(meta['HOLDOUT']).astype(bool)
+    train, test = np.flatnonzero(~holdout), np.flatnonzero(holdout)
+    log.info(f'Using {len(train):,d} quasars with log L(5100) > {minlum}, and {len(test):,d} to test the template.')
+
+    # Lines cannot have structure which is much narrower than their width.
+    pixkms = np.median(np.diff(np.log(wave))) * C_LIGHT
+    def solve(I, niter=25):
+        iron, ratios1 = sample[I].solve(iron0, ratios, niter=niter)
+        intervals = [(lo, hi) for lo, hi in config['masked'] if lo > config['range'][0] and hi < config['range'][1]]
+        iron = fill_masked(wave, iron, iron0, intervals, free & ~masked)
+        # the change has to vanish smoothly at the edge of the fixed range
+        change = gaussian_filter1d(iron - iron0, SMOOTHING / pixkms) * np.maximum(blue, red)
+        iron = np.where(free, np.maximum(iron0 + change, 0.), iron0)
+        return iron, ratios1
+
+    iron, ratios = solve(train)
+    shuffled = np.random.default_rng(SEED).permutation(train)
+    halves = [solve(half, niter=12) for half in (shuffled[::2], shuffled[1::2])]
+    log.info(f'The rms difference of two halves is {np.std((halves[0][0] - halves[1][0])[free]):.4f} of the mean '
+             f'UV iron. The mean of the template is {np.mean(iron[free]):.4f}, and was {np.mean(iron0[free]):.4f}.')
+
+    results, fit = {}, sample[test]
+    for label, template in (('before', iron0), ('after', iron)):
+        _, results[label] = fit.test(template, ratios)
+        for region, I in (('new range', free & ~masked), ('fixed range', fixed & ~masked)):
+            _, _, resid = fit.fit_quasars(template, ratios, fit.weight, fit.slope, niter=3)
+            good = (fit.ivar[:, I] > 0.) & (resid[:, I]**2 * fit.ivar[:, I] < 50.)
+            npix = np.sum(good, axis=1)
+            rchi2 = np.sum(fit.ivar[:, I] * resid[:, I]**2 * good, axis=1)[npix > 20] / npix[npix > 20]
+            log.info(f'{label}, {region}: median reduced chi2={np.median(rchi2):.3f}, rms of the median '
+                     f'residual={np.sqrt(np.mean(results[label][I]**2)):.4f}')
+
+    # put it on the scale of the input file, and keep the rest of that file
+    final = iron * norm
+    other = basewave > wave[free][-1] if name == 'high' else basewave < wave[free][0]
+    outwave = np.hstack((wave[free], basewave[other]))
+    outflux = np.hstack((final[free], baseflux[other]))
+    srt = np.argsort(outwave)
+    hdu = fits.BinTableHDU(Table({'WAVE': outwave[srt], 'FLUX': outflux[srt]}), name='FETEMPLATE')
+    for key in header:
+        if key not in hdu.header and not key.startswith(('TTYPE', 'TFORM')):
+            hdu.header[key] = (header[key], header.comments[key])
+    hdu.header[f'NQ_{name.upper()}'] = (len(train), f'number of quasars, {name} sample')
+    hdu.header[f'LUM_{name.upper()}'] = (minlum, 'minimum log10 luminosity at 5100 A [erg/s]')
+    hdu.writeto(outfile)
+    log.info(f'Wrote {outfile}')
+
+    if png:
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+        fig, axes = plt.subplots(2, 1, figsize=(12, 9), sharex=True)
+        for half in halves:
+            axes[0].plot(wave, half[0], color='orange', lw=0.8, label='two halves' if half is halves[0] else None)
+        axes[0].plot(wave, iron0, color='gray', label='before')
+        axes[0].plot(wave, iron, color='C0', label='after')
+        axes[0].set_ylabel('Iron template')
+        for label, color in zip(results, ('gray', 'C0')):
+            axes[1].plot(wave, np.where(masked, np.nan, results[label]), color=color, label=label)
+        axes[1].set_ylabel(f'Median residual / continuum of {len(test):,d} other quasars')
+        axes[1].set_xlabel(r'Rest wavelength ($\AA$)')
+        for ax in axes:
+            ax.axhline(0., color='k', lw=0.5)
+            for lo, hi in MASKED + config['masked']:
+                if hi > wave[0] and lo < wave[-1]:
+                    ax.axvspan(lo, hi, color='0.93')
+            ax.set_xlim(wave[0], wave[-1])
+            ax.legend()
+        fig.tight_layout()
+        fig.savefig(png)
+        plt.close(fig)
+
+
 def parse(args=None):
     parser = argparse.ArgumentParser(description='Measure the iron emission template of quasars from DESI spectra.')
     stage = parser.add_mutually_exclusive_group(required=True)
@@ -617,7 +833,9 @@ def parse(args=None):
     parser.add_argument('--spectra', help='Output of --extract.')
     parser.add_argument('--templates', help='Stellar template file, with the iron template to start from. '
                         'Defaults to the one in the catalog with --extract, or the current one with --derive.')
-    parser.add_argument('--minlum', type=float, default=44.7, help='Minimum log10 luminosity at 5100 A in erg/s.')
+    parser.add_argument('--extend', metavar='BASE', help='With --derive, extend this template with the spectra of the '
+                        'low or high sample.')
+    parser.add_argument('--minlum', type=float, help='Minimum log10 luminosity at 5100 A in erg/s.')
     parser.add_argument('--mp', type=int, default=1, help='Number of processes, for --extract.')
     parser.add_argument('--png', help='Make a figure, with --derive.')
     args = parser.parse_args(args)
@@ -638,8 +856,10 @@ def main(args=None):
         select_sample(args.qsocat, args.select, name=args.sample)
     elif args.extract:
         extract_spectra(args.catalog, args.samplefile, args.extract, templates=args.templates, mp=args.mp)
+    elif args.extend:
+        extend_template(args.spectra, args.extend, args.derive, templates=args.templates, minlum=args.minlum, png=args.png)
     else:
-        derive_template(args.spectra, args.derive, templates=args.templates, minlum=args.minlum, png=args.png)
+        derive_template(args.spectra, args.derive, templates=args.templates, minlum=args.minlum or 44.7, png=args.png)
 
 
 if __name__ == '__main__':
