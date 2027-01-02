@@ -82,7 +82,7 @@ described in the :ref:`data model<fastspec datamodel>` pages. To fit quasars, se
           --templates TEMPLATES
                                 Optional full path and filename to the templates. (default: None)
           --templateversion TEMPLATEVERSION
-                                Template version number. (default: 4.2.0)
+                                Template version number. (default: 4.3.0)
           --imf IMF             Initial mass function. (default: chabrier)
           --emlinesfile EMLINESFILE
                                 Table of all the known emission lines. (default: None)

@@ -33,10 +33,10 @@ Usage
       --update-dust $FTEMPLATES_DIR/2.2.0/ftemplates-chabrier-2.2.0.fits
 
   # only replace the AGN templates; does not need python-fsps
-  python bin/build-templates --version 4.2.0 \\
+  python bin/build-templates --version 4.3.0 \\
       --templatedir $DESI_ROOT/users/ioannis/fastspecfit/templates \\
       --origdir $DESI_ROOT/users/ioannis/fastspecfit/templates/original \\
-      --update-agn $FTEMPLATES_DIR/4.1.0/ftemplates-chabrier-4.1.0.fits
+      --update-agn $FTEMPLATES_DIR/4.2.0/ftemplates-chabrier-4.2.0.fits
 
 Input Files
 -----------
@@ -1045,7 +1045,7 @@ def _build_metallicity(logmet, agelims, imf):
 
 
 def build_components(imf='chabrier', logmets=LOGMETS, agelims=None, umin=1., te_grid=TE_GRID,
-                     te=None, include_agn=True, version='4.2.0', tag=None,
+                     te=None, include_agn=True, version='4.3.0', tag=None,
                      templatedir=None, origdir=None, mp=1):
     """Build a template file with separate components (version 4.0.0 and later).
 
