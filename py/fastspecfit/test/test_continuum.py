@@ -643,6 +643,15 @@ def test_quasar_solver(templates, maxwave):
     assert np.allclose(fitcoeff, coeff, rtol=0.02, atol=0.01)
     assert np.max(np.abs(resid)) < 0.5
 
+    # starting from the best fit, or dropping the host galaxy, does not need a new solver
+    assert np.allclose(solver.solve(specflux=specflux, start=params)[:3], params, rtol=1e-3)
+    if covered:
+        nohost = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=component.TAUV_BOUNDS,
+                              fe_sigma_bounds=solver.fe_sigma_bounds, fit_host=False)
+        fits = [s.solve(specflux=specflux) for s in (nohost, solver.without_host())]
+        assert np.allclose(fits[0][:3], fits[1][:3], rtol=1e-3)
+        assert np.allclose(fits[0][3], fits[1][3], rtol=1e-3)
+
 
 @pytest.mark.parametrize('hostflux', [0.2, 0.])
 def test_quasar_host(templates, hostflux):

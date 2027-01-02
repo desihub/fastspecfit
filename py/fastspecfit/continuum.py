@@ -3129,6 +3129,8 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     # and estimate the aperture correction.
     t0 = time.time()
     tauv_bounds = CTools.tauv_bounds
+    if redshift > component.TAUV_MAXREDSHIFT:
+        tauv_bounds = (tauv_bounds[0], tauv_bounds[0])
     specsolver, specfit, absorbed = fit_quasar_spectrum(
         CTools, component, specflux, specistd, tauv_bounds=tauv_bounds, absorbed=data['absorbed'])
     data['absorbed'] = absorbed

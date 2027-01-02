@@ -109,7 +109,7 @@ described in the :ref:`data model<fastspec datamodel>` pages. To fit quasars, se
                                 Minimum and maximum velocity dispersion in km/s, given as two space-separated values, e.g. --vdisp-bounds 50 500. (default: (50.0, 500.0))
           --tauv-bounds MIN MAX
                                 Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; equal values fix tau(V), e.g. --tauv-bounds
-                                0 0. If not set, use 0 2, or 0 1 for fastqso. (default: None)
+                                0 0. If not set, use 0 2, or 0 1 for fastqso, which always uses the minimum at z > 2.2. (default: None)
           --fit-dust-slope      Fit for the power-law slope of the dust attenuation curve, which is otherwise fixed at -0.7 (or -1.3 for quasars, which do not support this option). (default: False)
           --dust-slope-bounds MIN MAX
                                 Minimum and maximum slope of the dust attenuation curve, given as two space-separated values; implies --fit-dust-slope, except that equal values

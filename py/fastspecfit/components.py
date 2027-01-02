@@ -300,6 +300,7 @@ class QuasarContinuum(object):
     HOST_VDISP = 200.     # velocity dispersion, which is not fit [km/s]
     TAUV = 0.             # default V-band optical depth
     TAUV_BOUNDS = (0., 1.) # a factor of ~100 at 1500 A
+    TAUV_MAXREDSHIFT = 2.2 # tau(V) is degenerate with the slope at higher redshifts
     DUST_SLOPE = -1.3     # slope of the attenuation curve, similar to the SMC bar
     BALMER_EDGE = 3647.05 # vacuum [Angstrom]
     BALMER_TEMP = 15000.  # [K]

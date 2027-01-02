@@ -189,7 +189,8 @@ def add_fitting_options(parser):
                        help='Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; '
                        'equal values fix tau(V), e.g. --tauv-bounds 0 0. If not set, use '
                        f'{TAUV_BOUNDS[0]:g} {TAUV_BOUNDS[1]:g}, or '
-                       f'{QuasarContinuum.TAUV_BOUNDS[0]:g} {QuasarContinuum.TAUV_BOUNDS[1]:g} for fastqso.')
+                       f'{QuasarContinuum.TAUV_BOUNDS[0]:g} {QuasarContinuum.TAUV_BOUNDS[1]:g} for fastqso, '
+                       f'which always uses the minimum at z > {QuasarContinuum.TAUV_MAXREDSHIFT:g}.')
     group.add_argument('--fit-dust-slope', action='store_true',
                        help=f'Fit for the power-law slope of the dust attenuation curve, which is otherwise fixed at {DUST_SLOPE} '
                        f'(or {QuasarContinuum.DUST_SLOPE} for quasars, which do not support this option).')

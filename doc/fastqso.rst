@@ -42,11 +42,10 @@ Continuum Model
 The continuum is the sum of these components, none of which can be negative:
 
 * **Power law**, from the accretion disk.
-* **Iron emission**, from a template which was measured from DESI quasars at 1375-6240
+* **Iron emission**, from a template which was measured from DESI quasars at 1450-6240
   Angstroms, except under strong lines, and is from the literature at other wavelengths; see
-  :ref:`iron templates`. The UV
-  and optical iron (divided at 4000 Angstroms) are fit separately, but have the same width. It
-  is 1400 km/s (sigma), unless there is enough data to measure it, and cannot be smaller than
+  :ref:`iron templates`. The UV and optical iron (divided at 4000 Angstroms) are fit
+  separately, but have the same width. It is 1400 km/s (sigma), unless there is enough data to measure it, and cannot be smaller than
   the width of the lines in the template (700 km/s, or 2000 km/s before version 4.3.0).
 * **Balmer continuum**, blueward of 3647 Angstroms, with a fixed temperature (15,000 K) and
   optical depth. It includes the high-order Balmer lines (H9 and higher), which merge with
@@ -86,7 +85,9 @@ When using the results, note that:
   most quasars, so TAUV is not necessarily a measurement of the dust. It is also correlated with
   PL_SLOPE, which is the slope *before* attenuation, so do not interpret either one alone; in
   particular, PL_SLOPE cannot be compared with the slope of a power law without attenuation.
-  The fluxes are *not* corrected for it. Use ``--tauv-bounds 0 0`` for no attenuation.
+  The fluxes are *not* corrected for it. TAUV is zero at z > 2.2, where there is too little of
+  the spectrum redward of Lyman-alpha to separate it from PL_SLOPE. Use ``--tauv-bounds 0 0`` for
+  no attenuation at any redshift.
 * **Flux calibration.** Unlike in ``fastspec``, there is no :ref:`flux-calibration
   uncertainty<flux calibration notes>` by default, i.e., FLUXCAL is zero. The tilt would be
   degenerate with the slope of the power law and TAUV, and in bright quasars it can be much
@@ -172,7 +173,7 @@ The lines are the same as :ref:`in fastspec<emission line notes>`, including the
   pixels between Lya and CIV, so the smooth continuum can absorb part of its flux.
 * **Broad UV lines** have priors on their velocity shift and width which are centered on
   typical values for quasars, and narrower limits for the weak lines. HEII_1640 and ALIII_1857
-  are blended with CIV and CIII], and are often at one of their limits (57% and 38% of the
+  are blended with CIV and CIII], and are often at one of their limits (46% and 11% of the
   lines detected at 5 sigma in a test sample), so check their widths and velocity shifts.
 * **CIV_1549_WING**, an optional second component of CIV 1549, because the line is often
   asymmetric or more peaked than a Gaussian. It is tested like the :ref:`[OIII]
