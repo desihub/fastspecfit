@@ -10,6 +10,13 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 4.2.0 (not released yet)
 ------------------------
 
+* Extend the DESI iron template of ``fastqso`` to 1450-6240 Angstroms, with narrower
+  lines; see :ref:`iron templates`. Also, fit for the attenuation (TAUV) at z < 2.2,
+  measure the iron width of more quasars, and do not include the flux-calibration
+  uncertainty by default. The ``fastqso`` fluxes are no longer corrected for TAUV. Use
+  version 4.3.0 of the templates by default, which does not change the results of the
+  other modes [`PR #372`_].
+
 * Connect the smooth continuum of adjacent cameras in ``fastspec``, as in ``fastqso``,
   if there is a strong emission line where they overlap. Also, fit 30% faster (50% in
   ``fastphot``); merge samples with more than one survey; and read the random seeds from
@@ -53,6 +60,7 @@ Starting with 3.7.1, version numbers follow the :ref:`versioning policy
 .. _`PR #364`: https://github.com/desihub/fastspecfit/pull/364
 .. _`PR #365`: https://github.com/desihub/fastspecfit/pull/365
 .. _`PR #366`: https://github.com/desihub/fastspecfit/pull/366
+.. _`PR #372`: https://github.com/desihub/fastspecfit/pull/372
 
 4.1.0 (2026-12-29)
 ------------------

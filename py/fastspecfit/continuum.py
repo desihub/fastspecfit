@@ -5,6 +5,7 @@ Methods and tools for continuum-fitting.
 
 """
 import time
+from copy import copy
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -1689,8 +1690,8 @@ class QuasarSolver(ContinuumSolver):
     """Fit the continuum of one quasar.
 
     The nonlinear parameters are the slope of the power law, the V-band optical
-    depth, and the width of the iron lines; see :class:`ContinuumSolver`. By
-    default, only the slope is free.
+    depth, and the width of the iron lines; see :class:`ContinuumSolver`. Only the
+    slope is free unless the bounds on the other ones are given.
 
     W1 and W2 cannot constrain both the hot and the warm dust, so their ratio has a
     Gaussian prior, which is centered on the typical value and only matters if
@@ -1700,7 +1701,7 @@ class QuasarSolver(ContinuumSolver):
     degenerate with the power law, and biases its slope. For the same reason, the
     host galaxy needs enough data redward of 4000 A. If only the UV or the optical
     iron is well covered, then the other one is tied to it with the typical ratio
-    (see ``tied``).
+    (see ``tied``), which is the one before attenuation by dust.
 
     Parameters
     ----------
@@ -1721,14 +1722,13 @@ class QuasarSolver(ContinuumSolver):
     slope_bounds, tauv_bounds, fe_sigma_bounds : tuple or None, optional
         Bounds on the slope, tau(V), and the iron width in km/s; equal bounds fix
         them. tau(V) and the iron width default to ``None``, i.e., fixed at the
-        default values of ``component``; use ``TAUV_BOUNDS`` and
+        default values of ``component``; use ``component.TAUV_BOUNDS`` and
         :meth:`get_fe_sigma_bounds` to fit them.
     fit_host : bool, optional
         Fit the host galaxy, if there is enough data.
 
     """
     SLOPE_BOUNDS = (-3., 1.)
-    TAUV_BOUNDS = (0., 1.)          # a factor of ~100 at 1500 A
     FE_SIGMA_BOUNDS = (500., 6000.) # but not below the width of the template
     NFE_SIGMA = 9                   # number of nodes for the iron width
     DUST_RATIO_SCATTER = 1.         # relative to the typical ratio
@@ -1750,7 +1750,7 @@ class QuasarSolver(ContinuumSolver):
         if tauv_bounds is None:
             tauv_bounds = (component.TAUV, component.TAUV)
         if fe_sigma_bounds is None:
-            fe_sigma_bounds = (component.FE_SIGMA, component.FE_SIGMA)
+            fe_sigma_bounds = (component.fe_sigma, component.fe_sigma)
         self.fe_sigma_bounds = fe_sigma_bounds
         self.fixed_tauv = tauv_bounds[0] == tauv_bounds[1]
         self.fixed_fe_sigma = fe_sigma_bounds[0] == fe_sigma_bounds[1]
@@ -1800,10 +1800,13 @@ class QuasarSolver(ContinuumSolver):
         wave = [specwave] if len(specwave) > 0 else []
         if self.fit_dust:
             wave.append(CTools.phot_pre[1][objflamistd > 0.] / zp1)
-        rate = 0.5 * np.ptp(slope_bounds) * np.max(np.abs(np.log(np.hstack(wave) / component.PL_WAVE)))
-        tauv_rate = 0.5 * np.ptp(tauv_bounds) * CTools.templates.klambda(912., component.dust_slope)
+        wave = np.append(np.hstack(wave), component.PL_WAVE)
+        rate = 0.5 * np.ptp(slope_bounds) * np.max(np.abs(np.log(wave / component.PL_WAVE)))
+        # the attenuation is relative to the one where the coefficients are defined
+        klambda = CTools.templates.klambda(wave, component.dust_slope)
+        tauv_rate = 0.5 * np.ptp(tauv_bounds) * np.max(np.abs(klambda - klambda[-1]))
         params = [Parameter(slope_bounds, exponential_nodes(rate, tol=1e-5)),
-                  Parameter(tauv_bounds, exponential_nodes(tauv_rate)),
+                  Parameter(tauv_bounds, exponential_nodes(tauv_rate, tol=1e-5)),
                   Parameter(fe_sigma_bounds, self.NFE_SIGMA, log=True)]
         self.solver = VarProSolver(self._design, params)
         self._cache = {}
@@ -1829,12 +1832,29 @@ class QuasarSolver(ContinuumSolver):
             design.append(self._cache[key])
         design = np.hstack((np.vstack(design), self.penalty))
         if self.tied is not None:
-            i, j, ratio = self.tied
-            design[j] += ratio * design[i]
+            i, j, _ = self.tied
+            design[j] += self._tied_ratio(tauv) * design[i]
         return design[self.keep]
 
 
-    def solve(self, objflam=None, specflux=None, prior=0.):
+    def _tied_ratio(self, tauv):
+        """Ratio of the coefficients of the tied components, as observed."""
+        i, j, ratio = self.tied
+        ref = self.component.reference_transmission(tauv)
+        return ratio * ref[i] / ref[j]
+
+
+    def without_host(self):
+        """Return the solver without the host galaxy."""
+        host = self.component.names.index('HOST')
+        solver = copy(self)
+        solver.solver = self.solver.drop(np.count_nonzero(self.keep[:host]))
+        solver.keep = self.keep.copy()
+        solver.keep[host] = False
+        return solver
+
+
+    def solve(self, objflam=None, specflux=None, prior=0., start=None):
         """Fit one set of fluxes.
 
         Parameters
@@ -1846,6 +1866,10 @@ class QuasarSolver(ContinuumSolver):
             the typical ratio, in units of its width. The Monte Carlo realizations
             should use random values from a unit Gaussian; otherwise, their scatter
             does not include the uncertainty of the prior.
+        start : tuple of float or None, optional
+            Slope, tau(V), and iron width from which to start, e.g., the best fit for
+            the Monte Carlo realizations, which is much faster. Defaults to searching
+            the full range of the parameters.
 
         Returns
         -------
@@ -1866,8 +1890,8 @@ class QuasarSolver(ContinuumSolver):
         data = np.append(self._weighted_data(objflam, specflux), prior)
 
         # Solve for the coefficients again using the exact model.
-        params, _, chi2 = self.solver.solve(data)
-        if not self.fixed_fe_sigma:
+        params, _, chi2 = self.solver.solve(data, starts=None if start is None else [start])
+        if start is None and not self.fixed_fe_sigma:
             # The slope is well constrained and nearly independent of the iron
             # width, which can have more than one minimum, so try several widths.
             slope, tauv, _ = params
@@ -1880,8 +1904,8 @@ class QuasarSolver(ContinuumSolver):
         coeff = np.zeros(self.component.ncoeff)
         coeff[self.keep] = solve_nonnegative(design, data)
         if self.tied is not None:
-            i, j, ratio = self.tied
-            coeff[i] = ratio * coeff[j]
+            i, j, _ = self.tied
+            coeff[i] = self._tied_ratio(params[1]) * coeff[j]
 
         return (*params, coeff, self.component.model(coeff, *params),
                 (coeff[self.keep] @ design - data)[:-1])
@@ -2087,11 +2111,12 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
     """Preliminary fit of the spectrum of a quasar, without the photometry.
 
     This rejects absorption lines and measures the width of the iron lines, neither
-    of which has to be repeated when also fitting the photometry. Like the
-    velocity dispersion of the stars, the iron width is only measured if there is
-    enough rest-frame coverage, if it significantly improves the fit, and if the
-    best value is not at a bound. The host galaxy is also dropped unless it
-    significantly improves the fit.
+    of which has to be repeated when also fitting the photometry. The iron width is
+    only measured if there is enough rest-frame coverage, and if the fit is
+    significantly better than with the default width, or with the largest one, for which
+    the iron has almost no features. The best value can be at the lower bound (the width
+    of the template), but not at the upper one. The host galaxy is also dropped unless
+    it significantly improves the fit.
 
     Parameters
     ----------
@@ -2154,13 +2179,18 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
         free = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=tauv_bounds,
                             fe_sigma_bounds=(lo, hi))
         freefit = free.solve(specflux=specflux)
-        deltachi2 = fit[-1].dot(fit[-1]) - freefit[-1].dot(freefit[-1])
-        if deltachi2 > deltachi2min and 1.02 * lo < freefit[2] < 0.98 * hi:
-            solver, fit = free, freefit
+        if freefit[2] < 0.98 * hi:
+            chi2 = freefit[-1].dot(freefit[-1])
+            measured = fit[-1].dot(fit[-1]) - chi2 > deltachi2min
+            if not measured:
+                broad = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=tauv_bounds,
+                                     fe_sigma_bounds=(hi, hi)).solve(specflux=specflux)
+                measured = broad[-1].dot(broad[-1]) - chi2 > deltachi2min
+            if measured:
+                solver, fit = free, freefit
 
     if solver.keep[component.names.index('HOST')]:
-        nohost = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=tauv_bounds,
-                              fe_sigma_bounds=solver.fe_sigma_bounds, fit_host=False)
+        nohost = solver.without_host()
         nohostfit = nohost.solve(specflux=specflux)
         deltachi2 = nohostfit[-1].dot(nohostfit[-1]) - fit[-1].dot(fit[-1])
         if deltachi2 < host_deltachi2min:
@@ -3023,7 +3053,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFAULT,
                       rng=None, no_smooth_continuum=False, debug_plots=False,
                       smooth_knot_spacing=SMOOTH_KNOT_SPACING,
-                      fluxcal_uncertainty=FLUXCAL_UNCERTAINTY):
+                      fluxcal_uncertainty=0.):
     """Fit the continuum of a quasar to spectroscopy and broadband photometry.
 
     The optical photometry is only used for the aperture correction, because
@@ -3032,8 +3062,11 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
 
     Parameters
     ----------
-    redshift, objflam, objflamivar, CTools, nmonte, rng, no_smooth_continuum, debug_plots, smooth_knot_spacing, fluxcal_uncertainty
+    redshift, objflam, objflamivar, CTools, nmonte, rng, no_smooth_continuum, debug_plots, smooth_knot_spacing
         See :func:`continuum_fastspec`.
+    fluxcal_uncertainty : float, optional
+        See :func:`continuum_fastspec`. Defaults to zero, because the tilt is
+        degenerate with the slope of the power law and tau(V).
 
     Returns
     -------
@@ -3096,6 +3129,8 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     # and estimate the aperture correction.
     t0 = time.time()
     tauv_bounds = CTools.tauv_bounds
+    if redshift > component.TAUV_MAXREDSHIFT:
+        tauv_bounds = (tauv_bounds[0], tauv_bounds[0])
     specsolver, specfit, absorbed = fit_quasar_spectrum(
         CTools, component, specflux, specistd, tauv_bounds=tauv_bounds, absorbed=data['absorbed'])
     data['absorbed'] = absorbed
@@ -3108,7 +3143,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
 
     fe_sigma_ivar = 0.
     if not specsolver.fixed_fe_sigma and specflux_monte is not None:
-        fe_sigma_ivar = monte_ivar([specsolver.solve(specflux=flux)[2] for flux in specflux_monte],
+        fe_sigma_ivar = monte_ivar([specsolver.solve(specflux=flux, start=specfit[:3])[2] for flux in specflux_monte],
                                    min_sigma=MIN_SIGMA['quasar']['FE_SIGMA'], use_std=True)
 
     median_apercorr, apercorrs = CTools.aperture_correction(contmodel)
@@ -3141,9 +3176,9 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
                           fe_sigma_bounds=(fe_sigma, fe_sigma),
                           fit_host=specsolver.keep[names.index('HOST')])
 
-    def do_fit(objflam, specflux, prior=0.):
+    def do_fit(objflam, specflux, prior=0., start=None):
         slope, tauv, _, coeff, sedmodel, resid = solver.solve(
-            objflam=objflam, specflux=specflux * median_apercorr, prior=prior)
+            objflam=objflam, specflux=specflux * median_apercorr, prior=prior, start=start)
         powerlaw = coeff[0] * component.powerlaw(slope, tauv)[0]
         return slope, tauv, coeff, sedmodel, powerlaw, CTools.continuum_to_spectroscopy(sedmodel), resid
 
@@ -3168,8 +3203,9 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
 
     if specflux_monte is not None:
         prior_monte = rng.normal(size=nmonte)
+        best = (slope, tauv, fe_sigma)
         (slope_monte, tauv_monte, coeff_monte, sedmodel_monte, powerlaw_monte, desimodel_monte, _) = \
-            tuple(zip(*[do_fit(*args) for args in zip(objflam_monte, specflux_monte, prior_monte)]))
+            tuple(zip(*[do_fit(*args, start=best) for args in zip(objflam_monte, specflux_monte, prior_monte)]))
         continuummodel_monte = np.vstack(desimodel_monte)
 
         min_sigma = MIN_SIGMA['quasar']

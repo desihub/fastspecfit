@@ -104,7 +104,7 @@ class Templates(object):
     FE_NAMES = ('DESI', 'COMBINED') # default iron template, in order of preference
     FE_PIXKMS_BOUNDS = (1075., 7500.)
 
-    DEFAULT_TEMPLATEVERSION = '4.2.0'
+    DEFAULT_TEMPLATEVERSION = '4.3.0'
     DEFAULT_IMF = 'chabrier'
 
     def __init__(self, template_file=None, template_version=None, imf=None,

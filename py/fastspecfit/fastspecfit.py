@@ -401,8 +401,10 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
 
     if args.fluxcal_uncertainty is None:
         # The errors of the individual spectra average down in a stack, and
-        # are at different rest-frame wavelengths.
-        args.fluxcal_uncertainty = 0. if mode.stacked else FLUXCAL_UNCERTAINTY
+        # are at different rest-frame wavelengths. The continuum model of a quasar
+        # is flexible enough to be degenerate with the tilt.
+        notilt = mode.stacked or 'quasar' in mode.components
+        args.fluxcal_uncertainty = 0. if notilt else FLUXCAL_UNCERTAINTY
     args.tauv_bounds = get_tauv_bounds(args, mode)
     dust_slope_bounds = get_dust_slope_bounds(args, mode)
 

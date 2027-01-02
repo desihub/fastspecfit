@@ -884,7 +884,8 @@ down over the thousands of pixels in a spectrum. When fitting the spectrum and p
 together, we therefore include an uncertainty in the overall slope of the spectrum: a
 tilt which is linear in log-wavelength, with a one-sigma amplitude of 5% at 3600 and
 9800 Angstroms and zero near 5940 Angstroms. The value is in the FLUXCAL header keyword,
-and can be changed with ``--fluxcal-uncertainty``; it is zero by default in ``stackfit``.
+and can be changed with ``--fluxcal-uncertainty``; it is zero by default in
+``stackfit`` and ``fastqso``.
 An error in the normalization is absorbed by APERCORR, which is therefore the product of
 the aperture correction and any wavelength-independent calibration error.
 

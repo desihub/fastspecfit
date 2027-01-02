@@ -24,7 +24,7 @@ FLUXNORM = 1e17 # flux normalization factor for all DESI spectra [erg/s/cm2/A]
 MASSNORM = 1e10 # mass normalization factor
 NMONTE_DEFAULT = 50
 SMOOTH_KNOT_SPACING = 800. # smooth-continuum spline knot spacing [Angstrom]
-FLUXCAL_UNCERTAINTY = 0.05 # correlated (fractional) flux-calibration uncertainty; not used for stacks
+FLUXCAL_UNCERTAINTY = 0.05 # correlated (fractional) flux-calibration uncertainty; not used for stacks or quasars
 
 TINY = np.nextafter(0, 1, dtype=np.float32)
 SQTINY = np.sqrt(TINY)
@@ -620,7 +620,9 @@ def sigmaclip(c, low=3., high=3.):
         clo = mean - std * low
         chi = mean + std * high
 
-        if std == 0.: # don't mask everything
+        # Don't mask everything if the values are the same to within round-off, e.g., if
+        # a smooth model has been clipped until only its minimum is left.
+        if std <= 1e-7 * np.abs(mean):
             break
 
         n0 = n

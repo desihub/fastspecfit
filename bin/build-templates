@@ -33,10 +33,10 @@ Usage
       --update-dust $FTEMPLATES_DIR/2.2.0/ftemplates-chabrier-2.2.0.fits
 
   # only replace the AGN templates; does not need python-fsps
-  python bin/build-templates --version 4.2.0 \\
+  python bin/build-templates --version 4.3.0 \\
       --templatedir $DESI_ROOT/users/ioannis/fastspecfit/templates \\
       --origdir $DESI_ROOT/users/ioannis/fastspecfit/templates/original \\
-      --update-agn $FTEMPLATES_DIR/4.1.0/ftemplates-chabrier-4.1.0.fits
+      --update-agn $FTEMPLATES_DIR/4.2.0/ftemplates-chabrier-4.2.0.fits
 
 Input Files
 -----------
@@ -56,8 +56,8 @@ does not need its own copy):
   & Green (1992); from ``simqso/data`` in https://github.com/desihub/simqso.
 - ``park2022_table1.txt`` — iron template of Park et al. (2022); this is
   ``tab1.txt`` from https://github.com/DaeseongPark/Iron_Template.
-- ``fetemplate-desi-1.0.fits`` — iron template measured from DESI quasars, at
-  2260-5080 A.
+- ``fetemplate-desi-2.0.fits`` — iron template measured from DESI quasars, at
+  1425-6290 A.
 
 The iron templates are not needed with ``--no-agn``, ``--combined``, or
 ``--update-dust``.
@@ -490,7 +490,7 @@ def build_fe_templates(origdir, png=None):
     # edges of the segments of the combined template [Angstrom]
     uvsplit, optsplit = 2200., 3500.
     # where to join the DESI template to the combined one [Angstrom]
-    desilo, desihi = (2350., 2450.), (5000., 5070.)
+    desilo, desihi = (1425., 1450.), (6240., 6290.)
     fwhm_izw1 = 900. # width of the lines of I Zw 1, and about the same for Mrk 493 (P22) [km/s]
 
     raw = {}
@@ -510,13 +510,13 @@ def build_fe_templates(origdir, png=None):
     data = np.loadtxt(os.path.join(origdir, 'park2022_table1.txt'))
     raw['P22'] = (data[:, 0], data[:, 1])
 
-    data, hdr = fitsio.read(os.path.join(origdir, 'fetemplate-desi-1.0.fits'), 'FETEMPLATE', header=True)
+    data, hdr = fitsio.read(os.path.join(origdir, 'fetemplate-desi-2.0.fits'), 'FETEMPLATE', header=True)
     raw['DESI'] = (data['WAVE'].astype('f8'), data['FLUX'].astype('f8'))
     fwhm_desi = hdr['FWHM']
 
     references = {
-        'DESI': f'DESI quasars ({desilo[1]:.0f}-{desihi[0]:.0f} A), VW01 (<{uvsplit:.0f} A), '
-                f'T06 ({uvsplit:.0f}-{desilo[0]:.0f} A), and BG92 (>{desihi[1]:.0f} A)',
+        'DESI': f'DESI quasars ({desilo[1]:.0f}-{desihi[0]:.0f} A, except under strong lines), '
+                f'VW01 (<{desilo[0]:.0f} A), and BG92 (>{desihi[1]:.0f} A)',
         'COMBINED': f'VW01 (<{uvsplit:.0f} A), T06 (<{optsplit:.0f} A), and BG92',
         'VW01': 'Vestergaard & Wilkes (2001)',
         'VW01_NOFE3': 'Vestergaard & Wilkes (2001), without Fe III UV47',
@@ -1045,7 +1045,7 @@ def _build_metallicity(logmet, agelims, imf):
 
 
 def build_components(imf='chabrier', logmets=LOGMETS, agelims=None, umin=1., te_grid=TE_GRID,
-                     te=None, include_agn=True, version='4.2.0', tag=None,
+                     te=None, include_agn=True, version='4.3.0', tag=None,
                      templatedir=None, origdir=None, mp=1):
     """Build a template file with separate components (version 4.0.0 and later).
 

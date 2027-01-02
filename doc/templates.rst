@@ -32,10 +32,11 @@ that the nebular continuum, which only matters for the youngest template, is abo
 changes are small for most ELGs. The differences are larger for quasars, whose
 stellar properties are not reliable with either version.
 
-Version ``4.1.0`` has new iron templates and no longer has the AGN torus, and version
-``4.2.0``, which is the default, adds an iron template from DESI quasars (see :ref:`iron
-templates`). Everything else is identical to version 4.0.0, so the results of ``fastspec``
-and ``fastphot`` do not change. ``fastqso`` needs version 4.1.0 or later.
+Version ``4.1.0`` has new iron templates and no longer has the AGN torus. Version ``4.2.0``
+adds an iron template from DESI quasars at 2450-5000 Angstroms. Version ``4.3.0`` extends it to
+1450-6240 Angstroms, with narrower lines (see :ref:`iron templates`). Everything else is
+identical to version 4.0.0, so the results of ``fastspec`` and ``fastphot`` do not change.
+``fastqso`` needs version 4.1.0 or later.
 
 To use an older version, download it and use, for example, ``--templateversion
 2.3.0``. ``fastqa`` and ``build_models`` use the same version of the templates as
@@ -61,42 +62,55 @@ The docstring of ``bin/build-templates`` describes every extension.
 Iron Templates
 --------------
 
-``fastqso`` uses the ``DESI`` template. It was measured from the spectra of 3,672 luminous
-quasars at z = 0.6-0.95 in the Loa production, where nearly every spectrum covers all of
-2260-5080 Angstroms in the rest frame, i.e., both the UV and optical iron, the Balmer
-continuum, and H-beta. At other wavelengths, it is joined to templates from the literature,
-which are all from one narrow-line quasar, I Zw 1, and were broadened to the same width:
+``fastqso`` uses the ``DESI`` template. Starting with version 4.3.0 of the templates, it is from
+one fit to three samples of quasars in the Loa production:
 
-====================== ==========================================================
-Rest wavelength (A)    Source
-====================== ==========================================================
-1250-2200              Vestergaard & Wilkes (2001)
-2200-2350              Tsuzuki et al. (2006)
-2350-2450              Linear transition
-**2450-5000**          **DESI**
-5000-5070              Linear transition
-5070-7485              Boroson & Green (1992), scaled to the flux of the DESI
-                       template at 4434-4684 Angstroms
-====================== ==========================================================
+================= =============== ======================
+Redshift          Quasars         Rest wavelength (A)
+================= =============== ======================
+1.0-2.2           3,487           1425-3840
+0.6-0.95          3,672           2260-5080
+0.2-0.6           1,504           2260-6290
+================= =============== ======================
 
-In a fit of 3,737 quasars which were not used to make it, the median residuals at 2260-5080
-Angstroms decrease from about 4% of the continuum, with the templates from the literature, to
-0.5%. (This is without the smooth continuum.) Note that:
+Each quasar has its own power law, attenuation, Balmer continuum, host galaxy, and iron width, as
+in ``fastqso``, and they all share the shape of the iron emission. The lines of the template have
+a width of 700 km/s (sigma), which is narrower than in most quasars.
 
-* The lines have the average width of these quasars, 2000 km/s (sigma), so the template
-  cannot be used for narrower lines.
-* It is an average, and quasars have different ratios of UV to optical iron (by a factor of
+The iron cannot be measured under strong emission lines. In these ranges, the template is from
+the literature (see ``COMBINED``, below), scaled to match the DESI template on both sides:
+1470-1690 (C IV and He II), 1725-1775, 1835-1935 (C III]), 2308-2344, 2408-2438, 2745-2855
+(Mg II), 3112-3152, 3855-3885 ([Ne III]), 4350-4380 ([O III] 4363), 4810-5035 (H-beta and
+[O III]), 5740-5770, and 5800-5960 (He I and Na I) Angstroms. It is also from the literature
+blueward of 1425 and redward of 6290 Angstroms, with a linear transition at 1425-1450 and
+6240-6290 Angstroms. Those templates are all from one narrow-line quasar, I Zw 1.
+
+These are the median residuals, as a fraction of the continuum and without the smooth continuum,
+of quasars which were not used to make the template:
+
+====================== ========== =======
+Rest wavelength (A)    Literature DESI
+====================== ========== =======
+1425-2450 (z > 1)      3.3%       0.7%
+2450-5000 (z > 0.6)    3.0%       0.4%
+2450-5000 (z < 0.6)    3.0%       1.3%
+5000-6290 (z < 0.6)    1.6%       0.7%
+====================== ========== =======
+
+Note that:
+
+* **Width.** Quasars with iron lines narrower than 700 km/s (sigma) are fit with that width.
+* **It is an average.** Quasars have different ratios of UV to optical iron (by a factor of
   about four), so ``fastqso`` fits them separately, divided at 4000 Angstroms. The ratio in the
-  template is the median one.
-* The smooth part of the iron emission is nearly degenerate with the power law, so it still
-  depends on the templates from the literature, which were the starting point. It is uncertain
-  by about 10% of the mean UV iron, and so are the absolute iron fluxes. The structure on smaller
-  scales is uncertain by about 2%.
-* It is not an improvement outside of 2450-5000 Angstroms, i.e., for most of the spectrum of
-  quasars at z > 2.
-
-Possible improvements are a template from narrow-line quasars, and DESI spectra at other
-redshifts to extend it to about 1250 and 7000 Angstroms.
+  template is the median one. The iron at 1425-2200 Angstroms also varies relative to the rest of
+  the UV iron, but has the same amplitude in ``fastqso``.
+* **Uncertain level.** The smooth part of the iron emission is nearly degenerate with the power
+  law and its curvature. Blueward of 2300 Angstroms, the mean level is uncertain by up to a factor
+  of two, so do not interpret it, e.g., as a ratio of Fe II and Fe III. Elsewhere, it still
+  depends on the templates from the literature, which were the starting point, and is uncertain
+  by about 10% of the mean UV iron.
+* The iron at 5070-5600 Angstroms is about 30% weaker than in I Zw 1, relative to the iron at
+  4434-4684 Angstroms.
 
 The files also have the ``COMBINED`` template, which only uses the ones from the literature
 and was the default in version 4.1.0; each of its parts; and the templates of Salviander et
@@ -129,9 +143,9 @@ b'DL07')``::
 
   python -c "import fsps; print(fsps.StellarPopulation().libraries)"
 
-To build the default templates, which takes a few minutes::
+To build the templates, which takes a few minutes::
 
-  build-templates --version 4.2.0 --templatedir /path/to/templates \
+  build-templates --version 4.3.0 --templatedir /path/to/templates \
     --origdir /path/to/templates/original --mp 4
 
 where ``--origdir`` has the input files listed in the docstring of the script.
@@ -148,13 +162,15 @@ not need the iron templates.
 To replace only the iron templates of an existing file, which does not need
 ``python-fsps``, use ``--update-agn``::
 
-  build-templates --version 4.2.0 --templatedir /path/to/templates \
+  build-templates --version 4.3.0 --templatedir /path/to/templates \
     --origdir /path/to/templates/original \
-    --update-agn $FTEMPLATES_DIR/4.1.0/ftemplates-chabrier-4.1.0.fits
+    --update-agn $FTEMPLATES_DIR/4.2.0/ftemplates-chabrier-4.2.0.fits
 
-The DESI iron template is one of the input files, ``fetemplate-desi-1.0.fits``. It is made with
+The DESI iron template is one of the input files, ``fetemplate-desi-2.0.fits``. It is made with
 ``build-iron-templates``, which chooses the quasars, makes rest-frame spectra from a
 ``fastqso`` catalog of them, and measures the template; see its docstring for all the steps.
+Besides the template, this file has its statistical uncertainty (``ERR``) and whether it was
+measured at each wavelength (``MEASURED``).
 
 The unit tests on GitHub download the default templates, so a new version has to
 be installed in the public directory before it can become the default.
