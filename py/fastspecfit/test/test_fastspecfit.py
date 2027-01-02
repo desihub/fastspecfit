@@ -476,23 +476,32 @@ def test_qa_excluded_bands(fastphot_cuts_output, filenames, templates, outdir, m
     assert np.allclose(crosses, [] if older else [4.6, 22.], atol=1.) # W2 and W4 (micron)
 
 
-def test_missing_redrockfile(outdir, capsys):
-    """The fitting exits immediately if any input file is missing."""
+def test_wrong_files(filenames, outdir, capsys):
+    """The fitting exits immediately if the input or output files are wrong."""
     from fastspecfit.fastspecfit import fastphot
-    with pytest.raises(SystemExit) as err:
-        fastphot(args=['nonexistent/redrock-0.fits', '-o', str(outdir / 'missing.fits')])
-    assert err.value.code == 1
-    assert 'nonexistent/redrock-0.fits' in capsys.readouterr().out
+
+    catalog = outdir / 'fastphot-wrong.fits'
+    catalog.touch()
+    for infile, outfile, message in (
+            ('nonexistent/redrock-0.fits', outdir / 'wrong.fits', 'nonexistent/redrock-0.fits'),
+            (catalog, outdir / 'wrong.fits', 'use fastqa'),
+            (filenames['redrockfile'], outdir, 'not a directory')):
+        with pytest.raises(SystemExit) as err:
+            fastphot(args=[str(infile), '-o', str(outfile)])
+        assert err.value.code == 1
+        assert message in capsys.readouterr().out
 
 
-def test_qa_missing_redrockfile(fastphot_output, outdir, capsys):
-    """fastqa exits immediately if the redrock files cannot be found."""
+def test_qa_wrong_files(filenames, fastphot_output, outdir, capsys):
+    """fastqa exits immediately if the redrock files cannot be found, or if the
+    input is one of them instead of a catalog."""
     from fastspecfit.qa import fastqa
-    with pytest.raises(SystemExit) as err:
-        fastqa(args=[fastphot_output, '--redux_dir', str(outdir / 'nonexistent'),
-                     '--outdir', str(outdir / 'qa_missing')])
-    assert err.value.code == 1
-    assert '--redrockfiles' in capsys.readouterr().out
+    for infile, message in ((fastphot_output, '--redrockfiles'), (filenames['redrockfile'], 'use, e.g., fastspec')):
+        with pytest.raises(SystemExit) as err:
+            fastqa(args=[str(infile), '--redux_dir', str(outdir / 'nonexistent'),
+                         '--outdir', str(outdir / 'qa_wrong')])
+        assert err.value.code == 1
+        assert message in capsys.readouterr().out
 
 
 @pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")

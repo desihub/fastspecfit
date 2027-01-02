@@ -412,6 +412,15 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
     if missing:
         log.critical(f'{len(missing)}/{len(args.redrockfiles)} input file(s) not found, e.g., {missing[0]}')
         sys.exit(1)
+    if not mode.stacked:
+        wrong = [infile for infile in args.redrockfiles if args.redrockfile_prefix not in os.path.basename(infile)]
+        if wrong:
+            log.critical(f'{wrong[0]} is not a Redrock file ({args.redrockfile_prefix}*.fits). '
+                         f'To make figures from a {mode.name} catalog, use fastqa.')
+            sys.exit(1)
+    if os.path.isdir(args.outfile) or args.outfile.endswith('/'):
+        log.critical(f'--outfile must be a file, not a directory: {args.outfile}')
+        sys.exit(1)
 
     # check for mandatory environment variables
     envlist = []

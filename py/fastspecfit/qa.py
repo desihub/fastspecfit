@@ -2361,7 +2361,12 @@ def fastqa(args=None, comm=None):
 
     # NB: read_fastspecfit does not use any of the single-copy structures
     # allocated below.
-    catalog = read_fastspecfit(args.fastfitfile[0], read_absorption=True)
+    try:
+        catalog = read_fastspecfit(args.fastfitfile[0], read_absorption=True)
+    except OSError as err:
+        log.critical(f'{args.fastfitfile[0]} is not a FastSpecFit catalog ({err}). '
+                     'To fit a Redrock file, use, e.g., fastspec or fastphot.')
+        sys.exit(1) # exit without a traceback
     metadata, specphot, fastfit = catalog.meta, catalog.specphot, catalog.fastfit
     coadd_type, mode = catalog.coadd_type, catalog.mode
     fastphot = fastfit is None
