@@ -463,16 +463,23 @@ def test_gather_tractorphot_missing_brick(tmp_path):
     assert out['FLUX_R'][0] == 0.
 
 
-def test_gather_tractorphot_bad_photsys(legacysurveydir):
+def test_gather_tractorphot_other_survey(legacysurveydir):
+    """Targets from other surveys are matched by position, not by OBJID."""
+    from desitarget.targets import encode_targetid
     from fastspecfit.photometry import gather_tractorphot
 
+    # the OBJID is the one of OBJ_A, but the position is the one of OBJ_B; the
+    # second target is not near any source
     cat = Table({
-        'TARGETID': [1], 'TARGET_RA': [OBJ_A['RA']], 'TARGET_DEC': [OBJ_A['DEC']],
-        'BRICKNAME': [BRICK], 'BRICKID': [OBJ_A['BRICKID']], 'BRICK_OBJID': [OBJ_A['OBJID']],
-        'RELEASE': [OBJ_A['RELEASE']], 'PHOTSYS': ['X'],
+        'TARGETID': encode_targetid(objid=np.full(2, OBJ_A['OBJID']), brickid=np.full(2, OBJ_A['BRICKID']),
+                                    release=np.full(2, 7777)),
+        'TARGET_RA': [OBJ_B['RA'], 150.05], 'TARGET_DEC': [OBJ_B['DEC'], 2.05],
+        'BRICKNAME': [BRICK] * 2, 'BRICKID': [OBJ_A['BRICKID']] * 2, 'BRICK_OBJID': [OBJ_A['OBJID']] * 2,
+        'RELEASE': [7777] * 2, 'PHOTSYS': ['P', 'G'],
     })
-    with pytest.raises(ValueError):
-        gather_tractorphot(cat, legacysurveydir=legacysurveydir)
+    out = gather_tractorphot(cat, legacysurveydir=legacysurveydir)
+    assert list(out['OBJID']) == [OBJ_B['OBJID'], 0]
+    assert list(out['FLUX_R']) == [OBJ_B['FLUX_R'], 0.]
 
 
 # Rows of the actual DR10 and DR11 catalogs; see build_test_tractor.py.

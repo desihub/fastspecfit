@@ -1596,8 +1596,11 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
     assert(np.all(input_cat['BRICKNAME'] == input_cat['BRICKNAME'][0]))
     brick = input_cat['BRICKNAME'][0]
 
+    # Targets from other surveys (e.g., around M31) have PHOTSYS = 'P' or 'G', and
+    # their identifiers do not refer to Tractor sources, so match them by position.
+    photsys = input_cat['PHOTSYS']
     idr9 = np.where((input_cat['RELEASE'] > 0) * (input_cat['BRICKID'] > 0) *
-                    (input_cat['BRICK_OBJID'] > 0) * (input_cat['PHOTSYS'] != ''))[0]
+                    (input_cat['BRICK_OBJID'] > 0) * ((photsys == 'N') | (photsys == 'S')))[0]
     ipos = np.delete(np.arange(len(input_cat)), idr9)
 
     out = Table(np.hstack(np.repeat(datamodel, len(np.atleast_1d(input_cat)))))
@@ -1608,16 +1611,7 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
         assert(np.all(input_cat['PHOTSYS'][idr9] == input_cat['PHOTSYS'][idr9][0]))
 
         # find the catalog
-        photsys = input_cat['PHOTSYS'][idr9][0]
-
-        if photsys == 'S':
-            region = 'south'
-        elif photsys == 'N':
-            region = 'north'
-        else:
-            errmsg = f"Unrecognized PHOTSYS value '{photsys}'; expected 'N' or 'S'."
-            log.critical(errmsg)
-            raise ValueError(errmsg)
+        region = 'south' if input_cat['PHOTSYS'][idr9][0] == 'S' else 'north'
 
         #raslice = np.array(['{:06d}'.format(int(ra*1000))[:3] for ra in input_cat['RA']])
         tractorfile = os.path.join(legacysurveydir, region, 'tractor', brick[:3], f'tractor-{brick}.fits')
@@ -1737,7 +1731,8 @@ def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
     """Retrieve Tractor photometry for all objects in an input catalog.
 
     Matches using ``BRICKID``/``BRICK_OBJID`` when available; falls back to
-    positional matching within ``radius_match`` arcseconds.
+    positional matching within ``radius_match`` arcseconds, including for
+    targets whose ``PHOTSYS`` is not ``'N'`` or ``'S'``.
 
     Parameters
     ----------
