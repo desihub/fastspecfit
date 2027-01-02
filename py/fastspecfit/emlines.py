@@ -14,15 +14,60 @@ from enum import IntEnum
 from itertools import chain
 
 from astropy.table import Table, vstack
+from numba import jit
 from scipy.special import chdtri, erfc
 
 from fastspecfit.logger import log
 from fastspecfit.photometry import Photometry
 from fastspecfit.util import (C_LIGHT, TINY, SQTINY, F32MAX,
-                              FLUXNORM, monte_ivar, quantile, reduced_chi2, fsftime, _uid)
+                              FLUXNORM, monte_ivar, quantile, reduced_chi2, fsftime,
+                              sigmaclip, _uid)
 from fastspecfit.emline_fit import (EMLine_Solver,
     EMLine_MultiLines, EMLine_find_peak_amplitudes_and_fluxes,
     EMLine_build_model, EMLine_ParamsMapping)
+
+
+@jit(nopython=True, nogil=True, cache=True)
+def _measure_line(wave, dwaves, flux, ivar, nodata, flux_nolines, linezwave,
+                  linewidth, nsigma, nminpix):
+    """Boxcar flux of one line and the mean (sigma-clipped) continuum around it.
+
+    ``wave`` must be sorted, and ``linewidth`` is the Gaussian width in Angstroms.
+
+    Returns
+    -------
+    boxflux, cont : float
+        Zero if there are too few pixels.
+    s, e : int
+        Range of pixels within ``nsigma`` of the line, including any masked ones;
+        empty if too many are masked.
+
+    """
+    s = np.searchsorted(wave, linezwave - nsigma * linewidth, side='right')
+    e = np.searchsorted(wave, linezwave + nsigma * linewidth, side='right')
+    npix = e - s
+
+    # Are the pixels too heavily masked?
+    if npix == 0 or np.sum(nodata[s:e]) > 0.3 * npix or np.sum(ivar[s:e] == 0.) > 0.7 * npix:
+        return 0., 0., s, s
+    if npix < nminpix:
+        return 0., 0., s, e
+
+    boxflux = np.sum(flux[s:e] * dwaves[s:e])
+
+    # next, get the continuum level
+    slo = np.searchsorted(wave, linezwave - 10. * linewidth, side='right')
+    elo = np.searchsorted(wave, linezwave - 3. * linewidth, side='right')
+    shi = np.searchsorted(wave, linezwave + 3. * linewidth, side='right')
+    ehi = np.searchsorted(wave, linezwave + 10. * linewidth, side='right')
+    border = np.concatenate((flux_nolines[slo:elo][ivar[slo:elo] > 0.],
+                             flux_nolines[shi:ehi][ivar[shi:ehi] > 0.]))
+    cont = 0.
+    if len(border) >= nminpix: # require at least XX pixels to get the continuum level
+        clipped, _ = sigmaclip(border, 3., 3.)
+        cont = np.mean(clipped) if len(clipped) > 0 else np.mean(border)
+
+    return boxflux, cont, s, e
 
 
 class ParamType(IntEnum):
@@ -1150,39 +1195,6 @@ class EMFitTools(object):
         return np.where(np.isfinite(center), center, initials)
 
 
-    def summarize_linemodel(self, linemodel):
-        """Simple function to summarize an input linemodel."""
-
-        def _print(line_mask):
-            for line in np.where(line_mask)[0]:
-                line_name   = self.line_table['name'][line]
-                line_params = self.line_table['params'][line]
-
-                for param in line_params:
-                    param_name    = self.param_table['name'][param]
-                    param_isfixed = linemodel['fixed'][param]
-                    tiedtoparam   = linemodel['tiedtoparam'][param]
-
-                    if tiedtoparam == -1: # not tied
-                        print(f'{param_name:25s} ', end='')
-                        print('FIXED' if param_isfixed else 'free')
-                    else:
-                        source_name = self.param_table['name'][tiedtoparam]
-                        tiedfactor  = linemodel['tiedfactor'][param]
-                        print(f'{param_name:25s} tied to {source_name:25s} '
-                              f'with factor {tiedfactor:.4f}', end='')
-                        print(' and FIXED' if param_isfixed else '')
-
-        for title, line_mask in (('UV/QSO (broad) lines:', self.isBroad),
-                                 ('Broad Balmer lines:', self.isBalmerBroad),
-                                 ('Narrow lines:', self.isNarrow)):
-            print('-' * len(title))
-            print(title)
-            print('-' * len(title))
-            _print(line_mask)
-            print()
-
-
     def _initial_guesses_and_bounds(self, linepix, coadd_flux, contpix=None,
                                     initial_linesigma_broad=3000.,
                                     initial_linesigma_narrow=150.,
@@ -1572,9 +1584,7 @@ class EMFitTools(object):
         when the continuum is close to zero.
 
         """
-        from math import erf
-        from fastspecfit.util import (centers2edges, sigmaclip, quantile,
-                                      median, trapz)
+        from fastspecfit.util import centers2edges, median
 
         nline = len(self.line_table)
         nwave = len(emlinewave)
@@ -1615,21 +1625,6 @@ class EMFitTools(object):
                 linesigma_ang_window = linesigma_ang
 
             return linesigma, linesigma_ang, linesigma_ang_window
-
-
-        def get_continuum_pixels(emlinewave_s, linezwave, linesigma_ang_window):
-            """Compute the pixels belonging to the continuum.
-
-            """
-            slo, elo = get_boundaries(emlinewave_s,
-                                      linezwave - 10. * linesigma_ang_window,
-                                      linezwave - 3. * linesigma_ang_window)
-            shi, ehi = get_boundaries(emlinewave_s,
-                                      linezwave + 3. * linesigma_ang_window,
-                                      linezwave + 10. * linesigma_ang_window)
-            borderindx = np.hstack((slo + np.where(emlineivar_s[slo:elo] > 0.)[0],
-                                    shi + np.where(emlineivar_s[shi:ehi] > 0.)[0]))
-            return borderindx
 
 
         def get_profile_frac(linezwave, linesigma_ang_window):
@@ -1720,7 +1715,7 @@ class EMFitTools(object):
             linename = name.upper()
             line_amp, line_vshift, line_sigma = self.line_table['params'][iline]
 
-            def get_fluxes(values, parameters, obsamps, line_fluxes, emlineflux_s,
+            def get_fluxes(values, parameters, obsamps, emlineflux_s,
                            specflux_nolines_s, return_extras=False):
                 """ Get all the computed fluxes associated with the current line.  Return the
                 fluxes along with some intermediate quantities if return_extras is True.  (The
@@ -1734,51 +1729,24 @@ class EMFitTools(object):
                 linesigma, linesigma_ang, linesigma_ang_window = \
                     preprocess_linesigma(linesigma0, linezwave, role)
 
-                line_s, line_e = get_boundaries(emlinewave_s,
-                                                linezwave - nsigma * linesigma_ang_window,
-                                                linezwave + nsigma * linesigma_ang_window)
-
-                # all the pixels, including any (interpolated) masked pixels
-                patchindx = np.arange(line_s, line_e)
-
-                # default values to return if not computed below
-                emlineflux_patch = []
-                boxflux = 0.
-                flux = 0.
-                cont, clipflux = 0., []
+                boxflux, cont, line_s, line_e = _measure_line(
+                    emlinewave_s, dwaves, emlineflux_s, emlineivar_s, nodata_s,
+                    specflux_nolines_s, linezwave, linesigma_ang_window, nsigma, nminpix)
 
                 # Intrinsic line flux: integral of the log-Gaussian
                 # = sqrt(2*pi) * A * sigma * lambda*, independent of the resolution matrix.
                 # Computed from model parameters alone so it is available even when the
                 # local pixel window is heavily masked.
+                flux = 0.
                 if np.abs(obsamps[line_amp]) > TINY:
                     flux = np.sqrt(2. * np.pi) * parameters[line_amp] * linezwave * linesigma0 / C_LIGHT
-
-                # Are the pixels too heavily masked?
-                if (line_s == line_e or np.sum(nodata_s[line_s:line_e]) > 0.3 * (line_e - line_s) or
-                        np.sum(emlineivar_s[line_s:line_e] == 0.) > 0.7 * (line_e - line_s)):
-                    patchindx = [] # return null patch
-                else:
-                    if len(patchindx) >= nminpix: # magic number: require at least XX pixels centered on the line
-                        # boxcar integration of the flux
-                        dwaves_patch = dwaves[patchindx]
-                        emlineflux_patch = emlineflux_s[patchindx]
-                        boxflux = np.sum(emlineflux_patch * dwaves_patch)
-
-                        # next, get the continuum level
-                        borderindx = get_continuum_pixels(emlinewave_s, linezwave, linesigma_ang_window)
-                        if len(borderindx) >= nminpix: # require at least XX pixels to get the continuum level
-                            clipflux, _ = sigmaclip(specflux_nolines_s[borderindx], low=3., high=3.)
-                            if len(clipflux) == 0:
-                                clipflux = specflux_nolines_s[borderindx]
-                            cont = np.mean(clipflux)
 
                 # needed by all code, including Monte Carlo
                 res = (boxflux, flux, cont)
 
                 if return_extras:
                     # needed by non-Monte Carlo code
-                    extras = (linez, linesigma, linesigma_ang, patchindx, clipflux)
+                    extras = (linez, linesigma, np.arange(line_s, line_e))
                     return (res, extras)
                 else:
                     return res
@@ -1818,10 +1786,10 @@ class EMFitTools(object):
 
 
             (boxflux, flux, cont), extras = get_fluxes(
-                values, parameters, obsamps, line_fluxes, emlineflux_s,
+                values, parameters, obsamps, emlineflux_s,
                 specflux_nolines_s, return_extras=True)
 
-            (linez, linesigma, linesigma_ang, patchindx, clipflux) = extras
+            linez, linesigma, patchindx = extras
 
             if mostly_absorbed[iline]:
                 patchindx = []
@@ -1871,10 +1839,9 @@ class EMFitTools(object):
                         if sigma_ivar < F32MAX:
                             fastfit[f'{linename}_SIGMA_IVAR']  = sigma_ivar
                         if np.abs(obsamps[line_amp]) > TINY:
-                            flux_monte = [get_fluxes(vv, pp, oo, fl, lf, sfnl)[1] for vv, pp, oo, fl, lf, sfnl in
+                            flux_monte = [get_fluxes(*args)[1] for args in
                                           zip(values_monte, parameters_monte, obsamps_monte,
-                                              line_fluxes_monte, emlineflux_monte_s,
-                                              specflux_nolines_monte_s)]
+                                              emlineflux_monte_s, specflux_nolines_monte_s)]
                             flux_ivar = monte_ivar(flux_monte)
                             if flux_ivar < F32MAX:
                                 fastfit[f'{linename}_FLUX_IVAR'] = flux_ivar
@@ -1900,10 +1867,9 @@ class EMFitTools(object):
                 fastfit[f'{linename}_CONT'] = cont
 
                 if results_monte is not None:
-                    res = [get_fluxes(vv, pp, oo, fl, lf, sfnl) for  vv, pp, oo, fl, lf, sfnl in
+                    res = [get_fluxes(*args) for args in
                            zip(values_monte, parameters_monte, obsamps_monte,
-                               line_fluxes_monte, emlineflux_monte_s,
-                               specflux_nolines_monte_s)]
+                               emlineflux_monte_s, specflux_nolines_monte_s)]
                     boxflux_monte, flux_monte, cont_monte = tuple(zip(*res))
                     flux_monte = np.array(flux_monte)
                     cont_monte = np.array(cont_monte)
@@ -3328,8 +3294,11 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
         # Monte Carlo to get the uncertainties on the derived parameters.
         bestfit_initials = linemodel_pref['value'].value
 
+        # Avoid stepping on the original line model. One copy is enough because
+        # linefit replaces the values (and metadata) in each realization.
+        linemodel = linemodel_pref.copy()
+
         def get_results(emlineflux):
-            linemodel = linemodel_pref.copy() # avoid stepping on original line model
 
             # Intentional: the MC refits use the original param_bounds, not the
             # final-pass param_bounds_relax, even when the relaxed model was

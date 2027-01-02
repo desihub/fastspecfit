@@ -65,6 +65,23 @@ def _cross_gram(endpts1, vals1, endpts2, vals2, offset, G):
 
 
 @jit(nopython=True, nogil=True, cache=True)
+def _project(G, M):
+    """Compute ``M.T @ G @ M``, where ``G`` is symmetric and ``M`` is sparse."""
+    n, m = M.shape
+    rows, cols = np.nonzero(M)
+    GM = np.zeros((m, n)) # transposed
+    for k, i in zip(rows, cols):
+        v = M[k, i]
+        for j in range(n):
+            GM[i, j] += v * G[k, j]
+    H = np.zeros((m, m))
+    for i in range(m):
+        for k, j in zip(rows, cols):
+            H[i, j] += GM[i, k] * M[k, j]
+    return H
+
+
+@jit(nopython=True, nogil=True, cache=True)
 def bounded_quadratic(H, g, lo, hi, x0):
     """Minimize ``0.5 * x @ H @ x + g @ x`` subject to ``lo <= x <= hi``.
 
@@ -306,6 +323,11 @@ class VarProSolver(object):
         else:
             self.npatch = 0
 
+        # Map the linear parameters to the columns of the normal equations.
+        self.M = np.zeros((3*nline + self.npatch, self.ncoeff + self.npatch))
+        self.M[:nline, :self.ncoeff] = self.L
+        self.M[3*nline:, self.ncoeff:] = np.eye(self.npatch)
+
         self.lo, self.hi = np.array(lo, dtype=np.float64), np.array(hi, dtype=np.float64)
         self.nfev = 0
 
@@ -344,14 +366,8 @@ class VarProSolver(object):
         one of the limits of its ratio.
 
         """
-        nl = self.nline
-        I = np.r_[np.arange(nl), np.arange(3*nl, 3*nl + self.npatch)]
-        M = np.zeros((nl + self.npatch, self.ncoeff + self.npatch))
-        M[:nl, :self.ncoeff] = self.L
-        M[nl:, self.ncoeff:] = np.eye(self.npatch)
-
-        H = M.T @ G[np.ix_(I, I)] @ M
-        g = -(M.T @ b[I])
+        H = _project(G, self.M)
+        g = -(self.M.T @ b)
 
         def solve(lo, hi, x0):
             x = bounded_quadratic(H, g, lo, hi, x0)
@@ -384,12 +400,11 @@ class VarProSolver(object):
         amps = self.L @ x[:self.ncoeff]
 
         M = np.zeros((3*nl + self.npatch, nlin + self.nkin))
-        M[:nl, :self.ncoeff] = self.L
-        M[3*nl:, self.ncoeff:nlin] = np.eye(self.npatch)
-        M[nl:3*nl, nlin:] = np.tile(amps, 2)[:, np.newaxis] * self.K
+        M[:, :nlin] = self.M
+        M[nl:3*nl, nlin:] = np.hstack((amps, amps))[:, np.newaxis] * self.K
 
         model = np.hstack((amps, np.zeros(2*nl), x[self.ncoeff:]))
-        H = M.T @ G @ M
+        H = _project(G, M)
         g = M.T @ (G @ model - b)
 
         diag = np.arange(nlin, nlin + self.nkin)

@@ -64,7 +64,9 @@ As in ``fastspec``, a smooth continuum is then fit to the residuals, separately 
 camera. If an emission line or a trough covers the end of a camera, then the smooth continuum
 is a straight line across the masked pixels of both cameras, plus the difference in their flux
 calibrations. This is measured where the cameras overlap, because there the lines and the
-absorption are the same in both. (In ``fastspec``, it is held constant instead.)
+absorption are the same in both. If this difference is implausibly large (more than 25% of the
+continuum), e.g., because of bad pixels, then the cameras are not connected, and the smooth
+continuum is held constant in each one.
 
 When using the results, note that:
 

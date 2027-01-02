@@ -712,6 +712,17 @@ The algorithm operates per camera:
     model is held constant beyond the first and last unmasked pixel.
 \end{enumerate}
 
+If the masked region at the end of one camera reaches the next camera (e.g., if
+there is a strong emission line where they overlap), then holding the model
+constant can leave a spurious jump between them.  Instead, the smooth continuum is a
+straight line across the masked pixels of both cameras, plus the difference
+$\delta$ in their flux calibrations.  This is the weighted mean difference in flux
+at the wavelengths which the cameras have in common, including the masked ones,
+because the emission lines are the same in both.  It is shrunk toward zero
+assuming a typical size $\sigma_\delta$ of 5\% of the continuum.  If
+$|\delta|>5\sigma_\delta$, then most of these pixels are probably bad, so the
+cameras are not connected and the model is held constant, as above.
+
 Because the knots are fixed by the wavelength grid and the mask, the
 flexibility of the smooth continuum is set by the knot spacing alone and
 does not depend on the signal-to-noise ratio of the spectrum.

@@ -16,7 +16,7 @@ NONDEFAULT = {
     'emlinesfile': 'emlines.ecsv', 'constraintsfile': 'constraints.yaml',
     'cosmology': 'flatLCDM', 'omega_m': 0.25, 'mapdir': 'maps',
     'fphotodir': 'phot', 'fphotofile': 'phot.yaml',
-    'seed': 0, 'input_seeds': '3,4', 'nmonte': 0,
+    'seed': 0, 'nmonte': 0,
     'zmin': 0.1, 'vdisp_nominal': 200., 'vdisp_bounds': [0., 300.],
     'tauv_bounds': [0., 0.], 'fit_dust_slope': True, 'dust_slope_bounds': [-1., -0.5], 'vdisp_nbin': 8, 'broadlinefit': False,
     'optional_lines': False,
@@ -73,7 +73,7 @@ def test_forward_model_options():
 @pytest.mark.parametrize('kwargs', [
     {'tauv_bounds': [1., 0.]}, {'tauv_bounds': [-1., 0.]},
     {'dust_slope_bounds': [-0.4, -1.3]}, {'dust_slope_bounds': [-1., 0.5]},
-    {'smooth_knot_spacing': 0.}, {'fluxcal_uncertainty': -0.1}, {'input_seeds': '1,2', 'targetids': None}])
+    {'smooth_knot_spacing': 0.}, {'fluxcal_uncertainty': -0.1}])
 def test_check_fitting_options(kwargs):
     from fastspecfit.options import check_fitting_options
     args = _get_args()
@@ -82,6 +82,13 @@ def test_check_fitting_options(kwargs):
         setattr(args, key, val)
     with pytest.raises(ValueError):
         check_fitting_options(args)
+
+
+@pytest.mark.parametrize('option', ['--input-seeds', '--input-redshifts'])
+def test_inputs_require_targetids(option):
+    from fastspecfit.fastspecfit import parse
+    with pytest.raises(ValueError, match='requires targetids'):
+        parse(['redrock.fits', '-o=out.fits', f'{option}=1,2'])
 
 
 def test_dust_slope_bounds():

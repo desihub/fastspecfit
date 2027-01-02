@@ -14,7 +14,8 @@ from fastspecfit.options import add_fitting_options, add_version_option, check_f
 
 
 def run_fastspecfit(args, comm=None, mode='fastspec', specprod_dir=None, makeqa=False,
-                    sample=None, input_redshifts=False, outdir_data='.', mp_per_file=False):
+                    sample=None, input_redshifts=False, input_seeds=False, outdir_data='.',
+                    mp_per_file=False):
     """Run one of the fitting modes or fastqa across MPI ranks.
 
     Parameters
@@ -33,6 +34,8 @@ def run_fastspecfit(args, comm=None, mode='fastspec', specprod_dir=None, makeqa=
         Optional target sample table.
     input_redshifts : :class:`bool`, optional
         If ``True``, pass input redshifts from ``sample`` to the fitter.
+    input_seeds : :class:`bool`, optional
+        If ``True``, pass input random seeds from ``sample`` to the fitter.
     outdir_data : :class:`str`, optional
         Base output data directory.
     mp_per_file : :class:`bool`, optional
@@ -129,7 +132,8 @@ def run_fastspecfit(args, comm=None, mode='fastspec', specprod_dir=None, makeqa=
         fast = fitmode.get_qa() if args.makeqa else fitmode.get_driver()
 
         cmd, cmdargs, logfile = build_cmdargs(args, redrockfile, outfile, sample=sample,
-                                              mode=mode, input_redshifts=input_redshifts)
+                                              mode=mode, input_redshifts=input_redshifts,
+                                              input_seeds=input_seeds)
 
         if rank == 0:
             log.info(f'Rank {rank}: ntargets={ntarget}: {cmd} {cmdargs}')
@@ -173,7 +177,7 @@ def run_fastspecfit(args, comm=None, mode='fastspec', specprod_dir=None, makeqa=
     nfailed = 0
     if mp_per_file:
         pool_init = dict(init_sc_args=init_sc_args, sample=sample, rank=rank,
-                         mode=mode, input_redshifts=input_redshifts)
+                         mode=mode, input_redshifts=input_redshifts, input_seeds=input_seeds)
         perfile_pool = MPPool(args.mp, initializer=_perfile_init, init_argdict=pool_init)
         if args.mp <= 1:
             _perfile_init(**pool_init)
@@ -236,6 +240,8 @@ def main():
     data_group.add_argument('--night', default=None, type=str, nargs='*', help='Space-separated list of night(s) to process (ignored if coadd-type is cumulative).')
     data_group.add_argument('--samplefile', default=None, type=str, help='Full path to sample (FITS) file with {SURVEY,PROGRAM,TARGETID} and either HEALPIX or UNIQPIX.')
     data_group.add_argument('--input-redshifts', action='store_true', help='Only used with --samplefile; if set, fit with redshift "Z" values.')
+    data_group.add_argument('--input-seeds', action='store_true', help='Only used with --samplefile; if set, use the random seeds in '
+                            'the "SEED" column, e.g., to reproduce the Monte Carlo realizations of an existing catalog.')
     data_group.add_argument('--targetids', type=str, default=None, help='Comma-separated list of TARGETIDs to process.')
     data_group.add_argument('-n', '--ntargets', type=int, help='Number of targets to process in each file.')
     data_group.add_argument('--firsttarget', type=int, default=0, help='Index of first object to to process in each file, zero-indexed.')
@@ -282,8 +288,8 @@ def main():
     if args.healpix is not None and args.uniqpix is not None:
         parser.error('--healpix and --uniqpix are mutually exclusive.')
 
-    if args.input_seeds is not None and args.samplefile is not None:
-        parser.error('--input-seeds cannot be used with --samplefile.')
+    if args.input_seeds and args.samplefile is None:
+        parser.error('--input-seeds requires --samplefile.')
     check_fitting_options(args)
 
     # Normalize: store whichever pixel list was given back into args.healpix so
@@ -349,6 +355,8 @@ def main():
             readcols = ['SURVEY', 'PROGRAM', pixcol, 'TARGETID']
             if args.input_redshifts:
                 readcols.append('Z')
+            if args.input_seeds:
+                readcols.append('SEED')
             try:
                 sample = Table(fitsio.read(args.samplefile, columns=readcols))
                 log.info(f'Read {len(sample):,d} rows from {args.samplefile} (pixel column: {pixcol})')
@@ -400,7 +408,8 @@ def main():
 
         nfailed = run_fastspecfit(args, comm=comm, mode=args.mode, specprod_dir=specprod_dir,
                                   makeqa=args.makeqa, outdir_data=outdir_data, sample=sample,
-                                  input_redshifts=args.input_redshifts, mp_per_file=args.mp_per_file)
+                                  input_redshifts=args.input_redshifts, input_seeds=args.input_seeds,
+                                  mp_per_file=args.mp_per_file)
 
         if args.profile:
             profiler.disable()

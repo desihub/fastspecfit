@@ -12,7 +12,7 @@ import fitsio
 from astropy.table import Table
 
 from fastspecfit.logger import log
-from fastspecfit.util import trapz, read_table, C_LIGHT, FLUXNORM
+from fastspecfit.util import simpson, trapz, read_table, C_LIGHT, FLUXNORM
 
 # Ported from desitarget.io (see https://github.com/desihub/desitarget/issues/893)
 # to avoid desitarget.io's module-level desimodel import.
@@ -778,18 +778,20 @@ class Photometry(object):
             log.debug('Too little wavelength coverage to compute Dn(4000).')
             return dn4000, dn4000_ivar
 
+        # trim for speed
+        I = (restwave > 3850.-wpad) & (restwave < 4100.+wpad)
+        restwave, flam, flam2fnu = restwave[I], flam[I], flam2fnu[I]
+
         fnu = flam * flam2fnu # [erg/s/cm2/Hz]
 
         if flam_ivar is not None:
-            fnu_ivar = flam_ivar / flam2fnu**2
+            fnu_ivar = flam_ivar[I] / flam2fnu**2
         else:
             fnu_ivar = np.ones_like(flam) # uniform weights
 
         dwavemin = 1e-4  # minimum separation of distinct pixels [Angstrom]
 
         def _integrate(wave, flux, ivar, w1, w2):
-            from scipy import integrate
-            # trim for speed
             I = ((wave > w1-wpad) & (wave < w2+wpad))
             J = np.logical_and(I, ivar > 0.)
             if np.sum(I) == 0:
@@ -817,10 +819,8 @@ class Photometry(object):
             wave = np.hstack((w1, wave[I], w2))
             flux = np.hstack((f1, flux[I], f2))
             ivar = np.hstack((i1, ivar[I], i2))
-            #index_var = 1. / trapz(ivar, x=wave)
-            #index = trapz(flux*ivar, x=wave) * index_var
-            index_var = 1. / integrate.simpson(y=ivar, x=wave)
-            index = integrate.simpson(y=flux*ivar, x=wave) * index_var
+            index_var = 1. / simpson(ivar, wave)
+            index = simpson(flux*ivar, wave) * index_var
             # variance of the weighted mean: 1/sum(ivar), not 1/integral(ivar)
             index_var *= (w2 - w1) / np.sum(I)  # mean pixel width
             return index, index_var

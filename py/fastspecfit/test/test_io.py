@@ -41,198 +41,52 @@ def tile_tables():
     return meta, specphot
 
 
-@pytest.fixture(scope='module')
-def healpix_row():
-    """Single astropy Row with healpix columns for get_qa_filename tests."""
-    t = Table({
-        'SURVEY':   ['main'],
-        'PROGRAM':  ['bright'],
-        'HEALPIX':  [42],
-        'TARGETID': [999],
-    })
-    return t[0]
+# ── select ────────────────────────────────────────────────────────────────────
 
-
-@pytest.fixture(scope='module')
-def tile_row():
-    """Single astropy Row with tile/night columns."""
-    t = Table({
-        'TILEID':   [1234],
-        'NIGHT':    [20230101],
-        'EXPID':    [56789],
-        'TARGETID': [888],
-    })
-    return t[0]
-
-
-@pytest.fixture(scope='module')
-def stacked_row():
-    """Single astropy Row with STACKID column."""
-    t = Table({'STACKID': [7]})
-    return t[0]
-
-
-# ── select: healpix mode ──────────────────────────────────────────────────────
-
-class TestSelectHealpix:
-
-    def _call(self, meta, specphot, **kwargs):
-        from fastspecfit.io import select
-        return select(meta, specphot, coadd_type='healpix', **kwargs)
-
-    def test_no_filter_keeps_all(self, healpix_tables):
-        meta, sp = healpix_tables
-        out_meta, out_sp, out_ff = self._call(meta, sp)
-        assert len(out_meta) == len(meta)
-
-    def test_single_healpixel_filter(self, healpix_tables):
-        meta, sp = healpix_tables
-        out_meta, out_sp, _ = self._call(meta, sp, healpixels=['100'])
-        assert len(out_meta) == 2
-        assert np.all(out_meta['HEALPIX'] == 100)
-
-    def test_multiple_healpixels(self, healpix_tables):
-        meta, sp = healpix_tables
-        out_meta, out_sp, _ = self._call(meta, sp, healpixels=['100', '300'])
-        assert len(out_meta) == 3
-        assert set(out_meta['HEALPIX'].tolist()) == {100, 300}
-
-    def test_nonexistent_healpixel_returns_empty(self, healpix_tables):
-        meta, sp = healpix_tables
-        out_meta, out_sp, _ = self._call(meta, sp, healpixels=['9999'])
-        assert len(out_meta) == 0
-
-    def test_return_index_gives_array(self, healpix_tables):
-        meta, sp = healpix_tables
-        idx = self._call(meta, sp, healpixels=['200'], return_index=True)
-        assert isinstance(idx, np.ndarray)
-        assert np.all(meta['HEALPIX'][idx] == 200)
-
-    def test_fastfit_filtered_in_sync(self, healpix_tables):
-        meta, sp = healpix_tables
-        fastfit = Table({'VAL': np.arange(len(meta))})
-        out_meta, out_sp, out_ff = self._call(meta, sp, fastfit=fastfit,
-                                              healpixels=['100'])
-        assert len(out_ff) == len(out_meta)
-
-    def test_specphot_filtered_in_sync(self, healpix_tables):
-        meta, sp = healpix_tables
-        out_meta, out_sp, _ = self._call(meta, sp, healpixels=['300'])
-        assert len(out_sp) == len(out_meta)
-
-
-# ── select: tile mode ─────────────────────────────────────────────────────────
-
-class TestSelectTile:
-
-    def _call(self, meta, specphot, **kwargs):
-        from fastspecfit.io import select
-        return select(meta, specphot, coadd_type='cumulative', **kwargs)
-
-    def test_no_filter_keeps_all(self, tile_tables):
-        meta, sp = tile_tables
-        out_meta, out_sp, _ = self._call(meta, sp)
-        assert len(out_meta) == len(meta)
-
-    def test_tile_filter_only(self, tile_tables):
-        meta, sp = tile_tables
-        out_meta, _, _ = self._call(meta, sp, tiles=['1000'])
-        assert len(out_meta) == 2
-        assert np.all(out_meta['TILEID'] == 1000)
-
-    def test_night_filter_only(self, tile_tables):
-        meta, sp = tile_tables
-        out_meta, _, _ = self._call(meta, sp, nights=['20230101'])
-        assert len(out_meta) == 2
-        assert np.all(out_meta['NIGHT'] == 20230101)
-
-    def test_tile_and_night_filter(self, tile_tables):
-        meta, sp = tile_tables
-        out_meta, _, _ = self._call(meta, sp, tiles=['1000'], nights=['20230101'])
-        assert len(out_meta) == 2
-
-    def test_tile_and_night_no_intersection(self, tile_tables):
-        """Tile 2000 + night 20230101 don't overlap → empty result."""
-        meta, sp = tile_tables
-        out_meta, _, _ = self._call(meta, sp, tiles=['2000'], nights=['20230101'])
-        assert len(out_meta) == 0
-
-    def test_return_index_tile_filter(self, tile_tables):
-        meta, sp = tile_tables
-        idx = self._call(meta, sp, tiles=['2000'], return_index=True)
-        assert np.all(meta['TILEID'][idx] == 2000)
+@pytest.mark.parametrize('coadd_type, kwargs, expected', [
+    ('healpix', {}, [0, 1, 2, 3, 4]),
+    ('healpix', {'healpixels': ['100', '300']}, [0, 2, 3]),
+    ('healpix', {'healpixels': ['9999']}, []),
+    ('cumulative', {}, [0, 1, 2, 3]),
+    ('cumulative', {'tiles': ['1000']}, [0, 1]),
+    ('cumulative', {'nights': ['20230101', '20230303']}, [0, 1, 3]),
+    ('cumulative', {'tiles': ['2000'], 'nights': ['20230303']}, [3]),
+    ('cumulative', {'tiles': ['2000'], 'nights': ['20230101']}, [])])
+def test_select(healpix_tables, tile_tables, coadd_type, kwargs, expected):
+    """The same rows are selected from all the tables."""
+    from fastspecfit.io import select
+    meta, specphot = healpix_tables if coadd_type == 'healpix' else tile_tables
+    fastfit = Table({'VAL': np.arange(len(meta))})
+    out = select(meta, specphot, fastfit=fastfit, coadd_type=coadd_type, **kwargs)
+    for table, table0 in zip(out, (meta, specphot, fastfit)):
+        assert np.array_equal(table.as_array(), table0[expected].as_array())
+    index = select(meta, specphot, coadd_type=coadd_type, return_index=True, **kwargs)
+    assert np.array_equal(meta['TARGETID'][index], meta['TARGETID'][expected])
 
 
 # ── get_qa_filename ───────────────────────────────────────────────────────────
 
-class TestGetQaFilename:
+@pytest.mark.parametrize('coadd_type, kwargs, expected', [
+    ('healpix', {}, './fastspec-main-bright-42-999.png'),
+    ('custom', {}, './fastspec-main-bright-42-999.png'),
+    ('healpix', {'mode': 'fastphot'}, './fastphot-main-bright-42-999.png'),
+    ('healpix', {'outprefix': 'test', 'outdir': 'qa'}, 'qa/test-main-bright-42-999.png'),
+    ('cumulative', {}, './fastspec-1234-cumulative-999.png'),
+    ('pernight', {}, './fastspec-1234-20230101-999.png'),
+    ('perexp', {}, './fastspec-1234-20230101-56789-999.png'),
+    ('stacked', {}, './fastspec-stacked-7.png')])
+def test_get_qa_filename(coadd_type, kwargs, expected):
+    from fastspecfit.io import get_qa_filename
+    meta = Table({'SURVEY': ['main'], 'PROGRAM': ['bright'], 'HEALPIX': [42], 'TARGETID': [999],
+                  'TILEID': [1234], 'NIGHT': [20230101], 'EXPID': [56789], 'STACKID': [7]})
+    assert get_qa_filename(meta[0], coadd_type, **kwargs) == expected
+    assert get_qa_filename(meta[[0, 0]], coadd_type, **kwargs) == [expected, expected]
 
-    def _call(self, metadata, coadd_type, **kwargs):
-        from fastspecfit.io import get_qa_filename
-        return get_qa_filename(metadata, coadd_type, **kwargs)
 
-    def test_healpix_default_prefix(self, healpix_row):
-        fn = self._call(healpix_row, 'healpix')
-        assert fn.endswith('.png')
-        assert 'fastspec' in fn
-        assert 'main' in fn
-        assert 'bright' in fn
-        assert '42' in fn
-        assert '999' in fn
-
-    def test_custom_coadd_type_same_as_healpix(self, healpix_row):
-        fn_hp  = self._call(healpix_row, 'healpix')
-        fn_cus = self._call(healpix_row, 'custom')
-        assert fn_hp == fn_cus
-
-    def test_fastphot_prefix(self, healpix_row):
-        fn = self._call(healpix_row, 'healpix', mode='fastphot')
-        assert fn.startswith('./fastphot')
-
-    def test_custom_outprefix(self, healpix_row):
-        fn = self._call(healpix_row, 'healpix', outprefix='myprefix')
-        assert 'myprefix' in fn
-
-    def test_custom_outdir(self, healpix_row, tmp_path):
-        fn = self._call(healpix_row, 'healpix', outdir=str(tmp_path))
-        assert fn.startswith(str(tmp_path))
-
-    def test_cumulative(self, tile_row):
-        fn = self._call(tile_row, 'cumulative')
-        assert 'cumulative' in fn
-        assert '1234' in fn
-        assert '888' in fn
-
-    def test_pernight(self, tile_row):
-        fn = self._call(tile_row, 'pernight')
-        assert '20230101' in fn
-        assert '888' in fn
-
-    def test_perexp(self, tile_row):
-        fn = self._call(tile_row, 'perexp')
-        assert '56789' in fn
-        assert '888' in fn
-
-    def test_stacked(self, stacked_row):
-        fn = self._call(stacked_row, 'stacked')
-        assert 'stacked' in fn
-        assert '7' in fn
-
-    def test_unknown_coadd_type_raises(self, healpix_row):
-        with pytest.raises(ValueError):
-            self._call(healpix_row, 'bogus_type')
-
-    def test_table_input_returns_list(self, healpix_row):
-        """Passing a multi-row Table returns a list of filenames."""
-        t = Table({
-            'SURVEY':   ['main', 'sv3'],
-            'PROGRAM':  ['dark', 'bright'],
-            'HEALPIX':  [10, 20],
-            'TARGETID': [1, 2],
-        })
-        result = self._call(t, 'healpix')
-        assert isinstance(result, list)
-        assert len(result) == 2
+def test_get_qa_filename_unknown_coadd_type():
+    from fastspecfit.io import get_qa_filename
+    with pytest.raises(ValueError):
+        get_qa_filename(Table({'TARGETID': [1]})[0], 'bogus_type')
 
 
 # ── read_fastspec_table() ─────────────────────────────────────────────────────

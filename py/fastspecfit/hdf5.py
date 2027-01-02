@@ -103,10 +103,54 @@ def _check_columns(table, data, columns):
             _raise(f'Cannot combine {table} tables because {name} has type {values.dtype} and {dtype}.')
 
 
+def _targeting_columns():
+    from fastspecfit.io import TARGETINGBITS # avoid a circular import
+    return TARGETINGBITS['all']
+
+
+def match_targeting_columns(tables):
+    """Give all the tables the same targeting columns.
+
+    Only the SV surveys have all the targeting columns (e.g.,
+    ``SV1_DESI_TARGET``), so add the missing ones, filled with zeros, i.e., not a
+    target. Any other difference between the tables is not changed.
+
+    Parameters
+    ----------
+    tables : :class:`list` of :class:`astropy.table.Table`
+        Input tables, which are not modified.
+
+    Returns
+    -------
+    :class:`list` of :class:`astropy.table.Table`
+
+    """
+    colnames = [set(table.colnames) for table in tables]
+    if all(names == colnames[0] for names in colnames):
+        return tables
+
+    # use the order of the columns in the most complete table
+    full = tables[np.argmax([len(names) for names in colnames])]
+    targeting = [name for name in full.colnames if name in _targeting_columns()]
+
+    out = []
+    for table, names in zip(tables, colnames):
+        missing = [name for name in targeting if name not in names]
+        if missing:
+            table = table.copy(copy_data=False)
+            for name in missing:
+                table[name] = np.zeros(len(table), full[name].dtype)
+            order = [name for name in full.colnames if name in table.colnames]
+            table = table[order + [name for name in table.colnames if name not in full.colnames]]
+        out.append(table)
+    return out
+
+
 def concatenate_tables(tables, name):
     """Concatenate tables which must have the same columns.
 
-    Unlike :func:`astropy.table.vstack`, missing columns are not allowed.
+    Unlike :func:`astropy.table.vstack`, missing columns are not allowed, except for
+    targeting columns; see :func:`match_targeting_columns`.
 
     Parameters
     ----------
@@ -120,7 +164,8 @@ def concatenate_tables(tables, name):
     :class:`astropy.table.Table`
 
     """
-    data = [{col: _native(col, table[col]) for col in table.colnames} for table in tables]
+    data = [{col: _native(col, table[col]) for col in table.colnames}
+            for table in match_targeting_columns(tables)]
     columns = {col: (values.dtype, values.shape[1:]) for col, values in data[0].items()}
     for data1 in data[1:]:
         _check_columns(name, data1, columns)
@@ -159,6 +204,8 @@ class _TableWriter:
                                    self.units.get(name, table[name].unit), index)
                             for index, name in enumerate(table.colnames) if name in data}
         else:
+            if set(data) != set(self.columns):
+                self._match_targeting_columns(data, table)
             _check_columns(self.group.name.strip('/'), data, self.columns)
 
         self.buffer.append(data)
@@ -166,19 +213,43 @@ class _TableWriter:
         if self.nbuffer >= CHUNK:
             self._flush(self.nbuffer - self.nbuffer % CHUNK)
 
+    def _match_targeting_columns(self, data, table):
+        """Like :func:`match_targeting_columns`, but for the rows in ``data`` and
+        all the previous ones, some of which are already in the file."""
+        targeting = _targeting_columns()
+        for name in set(self.columns) - set(data):
+            if name in targeting:
+                data[name] = np.zeros(len(table), self.columns[name][0])
+
+        new = [name for name in table.colnames if name in data and
+               name not in self.columns and name in targeting]
+        if not new:
+            return
+        nwritten = len(self.group[next(iter(self.columns))]) if len(self.group) > 0 else 0
+        for name in new:
+            dtype = data[name].dtype
+            for previous in self.buffer:
+                previous[name] = np.zeros(len(next(iter(previous.values()))), dtype)
+            if nwritten > 0:
+                # values which are not written are zero
+                self._create(name, dtype, (CHUNK,)).resize(nwritten, axis=0)
+            self.columns[name] = (dtype, (), self.units.get(name, table[name].unit), None)
+
+        # use the order of the columns in this table, which is more complete
+        order = [name for name in table.colnames if name in self.columns]
+        order += [name for name in self.columns if name not in order]
+        self.columns = {name: self.columns[name][:3] + (index,) for index, name in enumerate(order)}
+
     def _flush(self, nrow):
         """Write the first ``nrow`` buffered rows."""
         remainder, chunks = {}, []
-        for name, (_, shape, unit, index) in self.columns.items():
+        for name, (_, shape, _, _) in self.columns.items():
             values = np.concatenate([data[name] for data in self.buffer])
             remainder[name] = values[nrow:].copy() # do not keep all of values in memory
             values = values[:nrow]
 
             if name not in self.group:
                 dset = self._create(name, values.dtype, (max(min(nrow, CHUNK), 1),) + shape)
-                dset.attrs['index'] = index
-                if unit is not None:
-                    dset.attrs['unit'] = str(unit)
             else:
                 dset = self.group[name]
                 if values.dtype.kind == 'S' and values.dtype.itemsize > dset.dtype.itemsize:
@@ -220,6 +291,10 @@ class _TableWriter:
         # also create the columns of a table without any rows
         if self.nbuffer > 0 or (self.columns is not None and len(self.group) == 0):
             self._flush(self.nbuffer)
+        for name, (_, _, unit, index) in (self.columns or {}).items():
+            self.group[name].attrs['index'] = index
+            if unit is not None:
+                self.group[name].attrs['unit'] = str(unit)
 
 
 class CatalogWriter:

@@ -279,6 +279,40 @@ def test_merge_units(catalog_tree):
             assert h5file[table][col].attrs['unit'] == units[col]
 
 
+@pytest.mark.filterwarnings("ignore::astropy.units.UnitsWarning")
+@pytest.mark.parametrize('ext', ['fits', 'h5'])
+def test_merge_targeting_columns(make_catalog, tmp_path, monkeypatch, ext):
+    """Merge surveys with different targeting columns; see issue #357."""
+    from fastspecfit import hdf5
+    from fastspecfit.io import TARGETINGBITS, read_fastspecfit, write_fastspecfit
+    from fastspecfit.mpi import _domerge
+
+    monkeypatch.setattr(hdf5, 'CHUNK', 8) # some of the rows are already written
+    names = {'main': ['DESI_TARGET'], 'sv1': ['DESI_TARGET', 'SV1_DESI_TARGET'],
+             'sv3': ['DESI_TARGET', 'SV1_DESI_TARGET', 'SV3_DESI_TARGET']}
+    assert set(names['sv3']) <= set(TARGETINGBITS['all'])
+    infiles, metas = {}, {}
+    for isurvey, (survey, columns) in enumerate(names.items()):
+        tables = make_catalog(11, survey, first=100*isurvey)
+        for icol, col in enumerate(columns):
+            tables[0].add_column(2**(40 + icol) + np.arange(11), name=col, index=4 + icol)
+        infiles[survey] = str(tmp_path / f'{survey}.fits')
+        write_fastspecfit(*tables, outfile=infiles[survey], specprod='test', coadd_type='healpix')
+        metas[survey] = tables[0]
+
+    for order in (('main', 'sv1', 'sv3'), ('sv3', 'sv1', 'main'), ('sv1', 'sv3', 'main')):
+        mergefile = str(tmp_path / f'{"-".join(order)}.{ext}')
+        _domerge([infiles[survey] for survey in order], mergefile=mergefile, specprod='test', coadd_type='healpix')
+        meta = read_fastspecfit(mergefile).meta
+        assert np.array_equal(meta['TARGETID'], np.hstack([metas[survey]['TARGETID'] for survey in order]))
+        assert [col for col in meta.colnames if col in names['sv3']] == names['sv3']
+        for col in names['sv3']:
+            expected = [metas[survey][col] if col in names[survey] else np.zeros(11, int) for survey in order]
+            assert np.array_equal(meta[col], np.hstack(expected)), (order, col)
+        if ext == 'h5':
+            assert hdf5.check_file(mergefile) == []
+
+
 def test_merge_nside(catalog_tree):
     """Only the large FITS catalogs are divided by healpixel."""
     from fastspecfit.mpi import merge_fastspecfit

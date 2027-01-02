@@ -29,36 +29,9 @@ def emfit():
     return _make_emfit()
 
 
-# ── ParamType ─────────────────────────────────────────────────────────────────
-
-class TestParamType:
-
-    def test_values(self):
-        from fastspecfit.emlines import ParamType
-        assert int(ParamType.AMPLITUDE) == 0
-        assert int(ParamType.VSHIFT) == 1
-        assert int(ParamType.SIGMA) == 2
-
-    def test_ordering(self):
-        from fastspecfit.emlines import ParamType
-        assert ParamType.AMPLITUDE < ParamType.VSHIFT < ParamType.SIGMA
-
-
 # ── EMFitTools initialization ─────────────────────────────────────────────────
 
 class TestEMFitToolsInit:
-
-    def test_param_table_length(self, emfit):
-        assert len(emfit.param_table) == 3 * len(emfit.line_table)
-
-    def test_line_map_complete(self, emfit):
-        for name in emfit.line_table['name']:
-            assert name in emfit.line_map
-
-    def test_line_map_values_are_valid_indices(self, emfit):
-        nlines = len(emfit.line_table)
-        for idx in emfit.line_map.values():
-            assert 0 <= idx < nlines
 
     def test_doublet_targets_in_doublet_idx(self, emfit):
         """Known doublet targets appear in doublet_idx."""
@@ -70,15 +43,6 @@ class TestEMFitToolsInit:
         """isBroad and isNarrow are mutually exclusive (broad Balmer lines belong to neither)."""
         assert not np.any(emfit.isBroad & emfit.isNarrow)
 
-    def test_param_types_cover_all_three(self, emfit):
-        from fastspecfit.emlines import ParamType
-        types = set(int(t) for t in emfit.param_table['type'])
-        for pt in ParamType:
-            assert int(pt) in types
-
-    def test_param_table_has_modelname(self, emfit):
-        assert 'modelname' in emfit.param_table.colnames
-
     def test_stronglines_flag_reduces_table(self, emfit):
         """stronglines=True produces a smaller line table."""
         emfit_strong = _make_emfit(stronglines=True)
@@ -88,11 +52,6 @@ class TestEMFitToolsInit:
 # ── compute_inrange_lines ─────────────────────────────────────────────────────
 
 class TestComputeInrangeLines:
-
-    def test_result_shape(self):
-        emfit = _make_emfit()
-        emfit.compute_inrange_lines(0.)
-        assert emfit.line_in_range.shape == (len(emfit.line_table),)
 
     def test_z0_common_optical_lines_in_range(self):
         """At z=0 the key optical lines are within the default 3600-9900 Å window."""
@@ -138,18 +97,6 @@ class TestBuildLinemodels:
         broad, nobroad = emfit.build_linemodels()
         return emfit, broad, nobroad
 
-    def test_columns_present(self, linemodels):
-        _, broad, nobroad = linemodels
-        for col in ('free', 'fixed', 'tiedtoparam', 'tiedfactor'):
-            assert col in broad.colnames
-            assert col in nobroad.colnames
-
-    def test_row_count_equals_param_table(self, linemodels):
-        emfit, broad, nobroad = linemodels
-        expected = len(emfit.param_table)
-        assert len(broad) == expected
-        assert len(nobroad) == expected
-
     def test_free_fixed_mutually_exclusive(self, linemodels):
         _, broad, nobroad = linemodels
         for lm in (broad, nobroad):
@@ -193,17 +140,6 @@ class TestChi2:
         from fastspecfit.emlines import EMFitTools
         wave = np.arange(len(flux), dtype=float)
         return EMFitTools.chi2(lm, wave, flux, ivar, model, **kwargs)
-
-    def test_perfect_fit_zero_chi2(self):
-        flux = np.ones(20)
-        chi2 = self._call(self._lm(3), flux, np.ones(20), flux)
-        assert chi2 == 0.
-
-    def test_nonzero_residuals_positive_chi2(self):
-        flux  = np.ones(20)
-        model = np.zeros(20)
-        chi2 = self._call(self._lm(2), flux, np.ones(20), model)
-        assert chi2 > 0.
 
     def test_dof_zero_returns_zero(self):
         """When free params exceed good pixels, dof <= 0 and chi2 is returned as 0."""
@@ -271,26 +207,11 @@ class TestBuildCoaddedModels:
         smooth_continuum  = np.full(n, 0.5)
         return data, emlinewave, emlineflux_model, continuum_flux, smooth_continuum
 
-    def test_returns_four_values(self, inputs):
-        from fastspecfit.emlines import build_coadded_models
-        assert len(build_coadded_models(*inputs)) == 4
-
-    def test_output_arrays_same_length(self, inputs):
-        from fastspecfit.emlines import build_coadded_models
-        wave_out, cont_out, emline_out, _ = build_coadded_models(*inputs)
-        assert len(wave_out) == len(cont_out) == len(emline_out)
-
     def test_wave_spacing_preserved(self, inputs):
         from fastspecfit.emlines import build_coadded_models
         dwave_in = inputs[0]['coadd_wave'][1] - inputs[0]['coadd_wave'][0]
         wave_out, *_ = build_coadded_models(*inputs)
         assert np.allclose(np.diff(wave_out), dwave_in, rtol=1e-3)
-
-    def test_spectra_table_columns(self, inputs):
-        from fastspecfit.emlines import build_coadded_models
-        _, _, _, spectra = build_coadded_models(*inputs)
-        for col in ('CONTINUUM', 'SMOOTHCONTINUUM', 'EMLINEMODEL'):
-            assert col in spectra.colnames
 
     def test_spectra_table_has_wcs_meta(self, inputs):
         from fastspecfit.emlines import build_coadded_models

@@ -91,6 +91,7 @@ def parse(options=None, rank=0):
     target_group.add_argument('--firsttarget', type=int, default=0, help='Index of first object to to process in each file, zero-indexed.')
     target_group.add_argument('--targetids', type=str, default=None, help='Comma-separated list of TARGETIDs to process.')
     target_group.add_argument('--input-redshifts', type=str, default=None, help='Comma-separated list of input redshifts corresponding to the (required) --targetids input.')
+    target_group.add_argument('--input-seeds', type=str, default=None, help='Comma-separated list of input random-number seeds corresponding to the (required) --targetids input.')
 
     data_group = parser.add_argument_group('Data locations')
     data_group.add_argument('--redux_dir', type=str, default=None, help='Optional full path $DESI_SPECTRO_REDUX.')
@@ -116,6 +117,11 @@ def parse(options=None, rank=0):
         log.info(f'fastspec {" ".join(options)}')
 
     check_fitting_options(args)
+    for option in ('input_redshifts', 'input_seeds'):
+        if getattr(args, option) is not None and args.targetids is None:
+            errmsg = f'{option} requires targetids.'
+            log.critical(errmsg)
+            raise ValueError(errmsg)
 
     return args
 
