@@ -30,8 +30,8 @@ There is no smooth continuum, which would otherwise absorb some of the iron. The
 also accounts for the curvature of the continuum from other causes. Without it, the iron at
 1690-2300 A depends on the redshifts of the quasars, by up to an order of magnitude.
 
-The template is not measured under the strongest broad lines, where it is from the
-literature, scaled to match both sides; see the ``MEASURED`` column. It starts from
+The template is not measured under the strongest broad lines and near [NeIII] and [OIII], where
+it is from the literature, scaled to match both sides; see the ``MEASURED`` column. It starts from
 ``COMBINED``, which still matters for the smooth part of the iron emission, because this is
 nearly degenerate with the power law.
 
@@ -127,11 +127,12 @@ ABSORPTION_MINWAVE = 1260. # [Angstrom]
 HBETA_WAVE = 4862.71
 BLENDED = {'HDELTA': (4102.90, 0.19), 'HEPSILON': (3971.20, 0.13), 'H8': (3890.17, 0.12)}
 
-# Do not use the pixels near narrow lines, MgII, H-beta, and lines which are not fit
-# by fastqso (CII] 2326, [NeIV] 2423, and OIII 3133).
+# Do not use the pixels near narrow lines, MgII, H-beta, [NeIII] and [OIII] (which can have
+# broad wings), and lines which are not fit by fastqso (CII] 2326, [NeIV] 2423, and OIII 3133).
 NARROW_LINES = (3346.8, 3426.9, 3728.5, 3869.9, 3968.6, 4364.4, 4960.3, 5008.2)
 NARROW_WIDTH = 900. # [km/s]
-MASKED = ((2308., 2344.), (2408., 2438.), (2745., 2855.), (3112., 3152.), (4810., 4915.))
+MASKED = ((2308., 2344.), (2408., 2438.), (2745., 2855.), (3112., 3152.), (3855., 3885.),
+          (4350., 4380.), (4810., 5035.))
 
 # Widths (sigma) of the iron lines of each quasar to choose from. The first one is the
 # width of the lines of the template. [km/s]
@@ -760,7 +761,7 @@ def derive_template(spectra, outfile, templates=None, minlum=None, png=None, mp=
                  f'{sample.minlum}, and {np.sum(holdout):,d} to test the template.')
     del samples
 
-    # Interpolate across the narrow lines, but use the literature under the broad ones.
+    # Interpolate across the narrow lines, but use the literature under the other ones.
     narrow = get_masked(wave, ())
     measured = (wave > RANGE[0]) & (wave < RANGE[1]) & ((nobj > MINQUASARS) | narrow)
     for lo, hi in MASKED:
