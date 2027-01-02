@@ -21,7 +21,7 @@ from fastspecfit.photometry import Photometry, release_to_photsys, desitarget_re
 from fastspecfit.cosmo import DEFAULT_COSMOLOGY
 from fastspecfit.util import (
     FLUXCAL_UNCERTAINTY, SMOOTH_KNOT_SPACING, ZWarningMask, fsftime, read_table,
-    round_mantissa, _uid)
+    round_mantissa)
 from fastspecfit.templates import VDISP_NOMINAL, VDISP_BOUNDS, TAUV_BOUNDS, DUST_SLOPE
 
 
@@ -224,7 +224,7 @@ def one_spectrum(specdata, meta, uncertainty_floor=0.01, RV=3.1,
         for icam, camera in enumerate(specdata['cameras']):
             # Check whether the camera is fully masked.
             if np.sum(specdata['ivar0'][icam]) == 0:
-                log.warning(f'Dropping fully masked camera {camera} [{_uid(specdata)}].')
+                log.warning(f'Dropping fully masked camera {camera} [{specdata["uniqueid"]}].')
             else:
                 ivar = specdata['ivar0'][icam]
                 mask = specdata['mask0'][icam].astype(bool)
@@ -238,7 +238,7 @@ def one_spectrum(specdata, meta, uncertainty_floor=0.01, RV=3.1,
                 ivar[mask] = 0.
 
                 if np.all(ivar == 0.):
-                    log.warning(f'Dropping fully masked camera {camera} [{_uid(specdata)}].')
+                    log.warning(f'Dropping fully masked camera {camera} [{specdata["uniqueid"]}].')
                 else:
                     res = specdata['res0'][icam]
                     ## interpolate over pixels where the resolution matrix is masked
@@ -393,7 +393,7 @@ def one_stacked_spectrum(specdata, meta, debug_plots=False):
     for icam, camera in enumerate(specdata['cameras']):
         # Check whether the camera is fully masked.
         if np.sum(specdata['ivar0'][icam]) == 0:
-            log.warning(f'Dropping fully masked camera {camera} [{_uid(specdata)}].')
+            log.warning(f'Dropping fully masked camera {camera} [{specdata["uniqueid"]}].')
         else:
             ivar = specdata['ivar0'][icam]
             mask = specdata['mask0'][icam]
@@ -407,7 +407,7 @@ def one_stacked_spectrum(specdata, meta, debug_plots=False):
             ivar[mask] = 0.
 
             if np.all(ivar == 0.):
-                log.warning(f'Dropping fully masked camera {camera} [{_uid(specdata)}].')
+                log.warning(f'Dropping fully masked camera {camera} [{specdata["uniqueid"]}].')
             else:
                 cameras.append(camera)
                 npixpercamera.append(len(specdata['wave0'][icam])) # number of pixels in this camera

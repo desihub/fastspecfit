@@ -21,7 +21,7 @@ from fastspecfit.util import (
     C_LIGHT, F32MAX, FLUXCAL_UNCERTAINTY, FLUXNORM, MASSNORM, NMONTE_DEFAULT,
     SMOOTH_KNOT_SPACING,
     quantile, median, percentile_sigma, monte_ivar, var2ivar, trapz_rebin, trapz_rebin_pre,
-    _trapz_rebin_batch, sigmaclip, fsftime, _uid)
+    _trapz_rebin_batch, sigmaclip, fsftime)
 from fastspecfit.varpro import Parameter, VarProSolver, exponential_nodes, solve_nonnegative
 
 
@@ -877,7 +877,7 @@ class ContinuumTools(object):
 
         redshift = self.data['redshift']
         if redshift <= 0.0:
-            log.warning(f'Input redshift not defined, zero, or negative [{_uid(self.data)}].')
+            log.warning(f'Input redshift not defined, zero, or negative [{self.data["uniqueid"]}].')
             return lums, cfluxes
 
         templatewave = self.templates.wave
@@ -1407,7 +1407,7 @@ class ContinuumTools(object):
                 median_apercorr = median(apercorrs[I])
 
                 if median_apercorr <= 0.:
-                    log.warning(f'Aperture correction not well-defined [{_uid(data)}]; adopting 1.0.')
+                    log.warning(f'Aperture correction not well-defined [{data["uniqueid"]}]; adopting 1.0.')
                     median_apercorr = 1.
                 else:
                     log.info(f'Median aperture correction {median_apercorr:.3f} ' + \
@@ -1640,7 +1640,7 @@ class ContinuumSolver(object):
             data.append(flux * istd)
             nbad = np.count_nonzero(~np.isfinite(data[-1]))
             if nbad > 0:
-                errmsg = f'{nbad} non-finite {name} value(s) [{_uid(self.CTools.data)}].'
+                errmsg = f'{nbad} non-finite {name} value(s) [{self.CTools.data["uniqueid"]}].'
                 log.critical(errmsg)
                 raise ValueError(errmsg)
         if self.specistd is not None and self.calvec is not None:
@@ -2944,7 +2944,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 
         if np.all(coeff == 0.):
             if not _warned_zero_coeff[0]:
-                log.warning(f'Continuum coefficients are all zero [{_uid(data)}].')
+                log.warning(f'Continuum coefficients are all zero [{data["uniqueid"]}].')
                 _warned_zero_coeff[0] = True
             sedmodel = np.zeros(templates.npix)
             sedmodel_nolines = np.zeros(templates.npix)
@@ -2981,7 +2981,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
         if calvec is not None:
             # best-fitting tilt given the model; resid is (model - data)
             caltilt = -fluxcal_uncertainty * calvec.dot(resid[:npix]) / np.sqrt(1. + calvec.dot(calvec))
-            log.info(f'Flux-calibration tilt {100.*caltilt:.2f}% (prior {100.*fluxcal_uncertainty:.2f}%) [{_uid(data)}].')
+            log.info(f'Flux-calibration tilt {100.*caltilt:.2f}% (prior {100.*fluxcal_uncertainty:.2f}%) [{data["uniqueid"]}].')
 
     log.debug(fsftime('fit_fastspec', time.time()-t0,
                       context=f'nage={nage}, chi2_cont={fitstats.get("CHI2_CONT", 0.):.1f}, ndof_cont={ndof_cont:.0f}, '
@@ -3016,7 +3016,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 
     dn4000, dn4000_ivar = Photometry.get_dn4000(
         specwave, specflux, flam_ivar=specivar_nolinemask,
-        redshift=redshift, rest=False, uniqueid=_uid(data))
+        redshift=redshift, rest=False, uniqueid=data['uniqueid'])
 
     # Get the smooth continuum.
     t0 = time.time()
@@ -3114,7 +3114,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     phot_fitted = (objflamivar > 0.) & (CTools.phot_pre[1] > component.MIN_PHOTWAVE)
 
     if np.count_nonzero(specivar) < QuasarSolver.MINPIX:
-        log.warning(f'Too few pixels to fit the continuum [{_uid(data)}].')
+        log.warning(f'Too few pixels to fit the continuum [{data["uniqueid"]}].')
         smoothcontinuum, _, smoothstats = CTools.no_smooth_continuum()
         apercorr, apercorrs = CTools.aperture_correction(np.zeros(nwave))
         return ContinuumFit(
@@ -3138,7 +3138,7 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
     fe_sigma, contmodel = specfit[2], specfit[4]
     specistd = specsolver.specistd
 
-    log.info(f'Rejected {nabsorbed:,d} pixels with absorption [{_uid(data)}].')
+    log.info(f'Rejected {nabsorbed:,d} pixels with absorption [{data["uniqueid"]}].')
     log.debug(fsftime('fit_quasar_spectrum', time.time()-t0))
 
     fe_sigma_ivar = 0.
@@ -3441,7 +3441,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
 
     redshift = data['redshift']
     if redshift <= 0.:
-        log.warning(f'Input redshift not defined, zero, or negative [{_uid(data)}].')
+        log.warning(f'Input redshift not defined, zero, or negative [{data["uniqueid"]}].')
 
     if fitstack:
         FLUXNORM = 1.
@@ -3453,7 +3453,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
 
     bad = ~np.isfinite(objflam)
     if np.any(bad):
-        log.warning(f'Masking {np.sum(bad):,d} photometric band(s) with non-finite flux [{_uid(data)}].')
+        log.warning(f'Masking {np.sum(bad):,d} photometric band(s) with non-finite flux [{data["uniqueid"]}].')
         objflam[bad] = 0.
         objflamivar[bad] = 0.
 
@@ -3463,7 +3463,7 @@ def continuum_specfit(data, fastfit, specphot, templates, igm, phot,
         lambda_eff = data['photometry']['lambda_eff'].value
         opt = ((lambda_eff > 3e3) & (lambda_eff < 1e4))
         if np.all(objflamivar[opt] == 0.):
-            log.warning(f'All optical bands are masked; masking all photometry [{_uid(data)}].')
+            log.warning(f'All optical bands are masked; masking all photometry [{data["uniqueid"]}].')
             objflamivar[:] = 0.
 
     # Instantiate the continuum tools class.

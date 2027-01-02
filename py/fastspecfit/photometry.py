@@ -1586,6 +1586,17 @@ def _copy_tractor(out, rows, tractor, tractorfile):
             out[col][rows] = tractor[col]
 
 
+def _has_tractor_ids(cat):
+    """Do the identifiers of each target refer to a Tractor source?
+
+    Targets from other surveys (e.g., around M31) have ``PHOTSYS = 'P'`` or
+    ``'G'``, and identifiers which are not from Tractor.
+
+    """
+    return np.asarray((cat['RELEASE'] > 0) & (cat['BRICKID'] > 0) & (cat['BRICK_OBJID'] > 0) &
+                      ((cat['PHOTSYS'] == 'N') | (cat['PHOTSYS'] == 'S')))
+
+
 def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racolumn, deccolumn,
                                  datamodel, restrict_region):
     """Retrieve Tractor photometry for targets sharing a single brick."""
@@ -1596,12 +1607,9 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
     assert(np.all(input_cat['BRICKNAME'] == input_cat['BRICKNAME'][0]))
     brick = input_cat['BRICKNAME'][0]
 
-    # Targets from other surveys (e.g., around M31) have PHOTSYS = 'P' or 'G', and
-    # their identifiers do not refer to Tractor sources, so match them by position.
-    photsys = input_cat['PHOTSYS']
-    idr9 = np.where((input_cat['RELEASE'] > 0) * (input_cat['BRICKID'] > 0) *
-                    (input_cat['BRICK_OBJID'] > 0) * ((photsys == 'N') | (photsys == 'S')))[0]
-    ipos = np.delete(np.arange(len(input_cat)), idr9)
+    # match the other targets by position
+    has_ids = _has_tractor_ids(input_cat)
+    idr9, ipos = np.where(has_ids)[0], np.where(~has_ids)[0]
 
     out = Table(np.hstack(np.repeat(datamodel, len(np.atleast_1d(input_cat)))))
     out['TARGETID'] = input_cat['TARGETID']
@@ -1850,7 +1858,9 @@ def gather_tractorphot(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC',
 
     if has_release:
         _, _, check_release, _, _, _ = decode_targetid(input_cat['TARGETID'])
-        bug = np.where(out['RELEASE'] != check_release)[0]
+        # nothing would change for targets already matched by position on the same brick
+        newbrick = input_cat['BRICKNAME'] != brickname(input_cat[racolumn], input_cat[deccolumn])
+        bug = np.where((out['RELEASE'] != check_release) & (_has_tractor_ids(input_cat) | newbrick))[0]
         if len(bug) > 0:
             input_cat['BRICKNAME'][bug] = brickname(input_cat[racolumn][bug], input_cat[deccolumn][bug])
             input_cat['RELEASE'][bug] = 0

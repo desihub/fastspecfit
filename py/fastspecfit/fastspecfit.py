@@ -556,10 +556,6 @@ def fastspec(args=None, comm=None, mode='fastspec', verbose=False, mp_pool=None)
             seeds = [1] * ntargets
 
         nobj = len(meta)
-        if args.outfile:
-            _outbase = os.path.basename(args.outfile).replace('.fits.gz', '').replace('.fits', '')
-            for d in data:
-                d['outfile_base'] = _outbase
 
         fitargs = [{
             'iobj':                iobj,

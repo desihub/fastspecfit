@@ -21,7 +21,7 @@ from fastspecfit.logger import log
 from fastspecfit.photometry import Photometry
 from fastspecfit.util import (C_LIGHT, TINY, SQTINY, F32MAX,
                               FLUXNORM, monte_ivar, quantile, reduced_chi2, fsftime,
-                              sigmaclip, _uid)
+                              sigmaclip)
 from fastspecfit.emline_fit import (EMLine_Solver,
     EMLine_MultiLines, EMLine_find_peak_amplitudes_and_fluxes,
     EMLine_build_model, EMLine_ParamsMapping)
@@ -818,13 +818,11 @@ class EMFitTools(object):
         If ``True``, restrict to strong lines only. Defaults to ``False``.
 
     """
-    def __init__(self, emline_table, constraints, uniqueid=None, outfile_base='',
-                 stronglines=False):
+    def __init__(self, emline_table, constraints, uniqueid=None, stronglines=False):
 
         self.line_table  = emline_table
         self.constraints = constraints
         self.uniqueid    = uniqueid
-        self.outfile_base = outfile_base
 
         # restrict to just strong lines and assign to patches
         if stronglines:
@@ -1429,8 +1427,7 @@ class EMFitTools(object):
             free_params = bestparams[isFree]
 
             if not converged:
-                _loguid = f'{self.uniqueid},{self.outfile_base}' if self.outfile_base else str(self.uniqueid)
-                log.warning(f'optimizer failed to converge [{_loguid}]')
+                log.warning(f'optimizer failed to converge [{self.uniqueid}]')
 
             if continuum_patches is not None:
                 continuum_patches['slope']     = bestpatches[:nPatches]
@@ -3041,8 +3038,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
 
     tall = time.time()
 
-    EMFit = EMFitTools(emline_table, constraints, uniqueid=data['uniqueid'],
-                       outfile_base=data.get('outfile_base', ''))
+    EMFit = EMFitTools(emline_table, constraints, uniqueid=data['uniqueid'])
 
     redshift = data['redshift']
     camerapix = data['camerapix']
@@ -3430,7 +3426,7 @@ def emline_specfit(data, fastfit, specphot, continuummodel, smooth_continuum,
         dn4000_nolines, _ = Photometry.get_dn4000(wave_out, flux_out_nolines,
                                                   flam_ivar=data['coadd_ivar'],
                                                   redshift=redshift, rest=False,
-                                                  uniqueid=_uid(data))
+                                                  uniqueid=data['uniqueid'])
         log.info(f'Dn(4000)={dn4000_nolines:.3f} in the emission-line subtracted spectrum.')
         specphot['DN4000'] = dn4000_nolines
 
