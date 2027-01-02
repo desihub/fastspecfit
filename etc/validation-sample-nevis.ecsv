@@ -1,0 +1,33 @@
+# %ECSV 1.0
+# ---
+# datatype:
+# - {name: SUBSET, datatype: string}
+# - {name: SURVEY, datatype: string}
+# - {name: PROGRAM, datatype: string}
+# - {name: UNIQPIX, datatype: int64}
+# - {name: RA, datatype: float64}
+# - {name: DEC, datatype: float64}
+# - {name: EBV, datatype: float64}
+# - {name: NTILE, datatype: int64}
+# - {name: NTILE_1B, datatype: int64}
+# - {name: NTARGETS, datatype: int64}
+# meta: !!omap
+# - comments: ['Uniqpix pixels of the FastSpecFit validation sample of the 1b tiles, from nevis.', Written by build-mini-specprod --select
+#       with seed=1 and mintargets=500., 'SUBSET is the reason each pixel was chosen:', '  1b: one pixel per cell of declination and E(B-V),
+#       separately in dark and bright', '  m31: includes targets from another survey (PHOTSYS=''P'')', 'NTILE is the number of tiles,
+#       NTILE_1B is how many of them are dark1b or bright1b,', and NTARGETS is the number of targets to fit.]
+# schema: astropy-2.0
+SUBSET SURVEY PROGRAM UNIQPIX RA DEC EBV NTILE NTILE_1B NTARGETS
+1b main dark 34365 11.953 -1.194 0.0269 14 3 2580
+1b main dark 35369 322.734 -4.78 0.0422 13 3 2398
+1b main dark 34554 9.141 7.181 0.027 13 3 2325
+1b main dark 16897 34.453 10.807 0.0743 13 2 2363
+1b main dark 32416 279.0 64.199 0.0436 12 2 2205
+1b main dark 31709 283.026 61.944 0.0578 10 3 2616
+1b main bright 43126 163.828 -7.181 0.0281 9 3 1274
+1b main bright 61413 224.297 -4.78 0.0859 10 3 1208
+1b main bright 20957 149.766 25.944 0.0278 10 3 1217
+1b main bright 47821 236.953 3.583 0.0981 12 5 1224
+1b main bright 27849 223.977 57.4 0.0127 12 6 1132
+1b main bright 28225 216.711 61.944 0.0166 9 4 1056
+m31 main bright 4768 5.625 37.169 0.0614 63 63 361

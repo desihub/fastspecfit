@@ -42,10 +42,15 @@ small table; nothing is copied. The sample has three parts (see
            full survey (based on select_test_tiles in desihub/rrevaluator)
     sv1    the sv1-dark pixels with the most targets, for more QSOs
 
+Starting with Matterhorn, the spectra are in uniqpix pixels, and the sample is
+instead of the bright1b and dark1b tiles, which are not in Loa (see
+``select_1b_pixels``).
+
 Examples
 --------
 # Choose the pixels of a validation sample (see etc/validation-sample-loa.ecsv):
 build-mini-specprod --select validation-sample-loa.ecsv --specprod loa
+build-mini-specprod --select validation-sample-nevis.ecsv --specprod nevis
 
 # Healpix/uniqpix sample (samplefile has SURVEY, PROGRAM, TARGETID, HEALPIX or UNIQPIX):
 build-mini-specprod --samplefile sample.fits --specprod loa --output-specprod loa-mini \\
@@ -489,6 +494,98 @@ def select_validation_pixels(reduxdir, specprod, mintargets=500, nsv1=20, seed=1
     return sample
 
 
+def select_1b_pixels(reduxdir, specprod, mintargets=500, seed=1):
+    """Choose the uniqpix pixels of a validation sample of the 1b tiles.
+
+    The targets of these tiles are in the ``dark`` and ``bright`` programs. The
+    pixels of the two programs are chosen separately, one in each combination of
+    three ranges of declination and low or high E(B-V), plus one near M31.
+
+    Parameters
+    ----------
+    reduxdir : :class:`str`
+        Full path to the spectroscopic production.
+    specprod : :class:`str`
+        Name of the spectroscopic production.
+    mintargets : :class:`int`, optional
+        Minimum number of targets in a pixel, except for the one near M31.
+    seed : :class:`int`, optional
+        Random seed.
+
+    Returns
+    -------
+    :class:`astropy.table.Table`
+        One row per file, with the reason it was chosen in ``SUBSET``.
+
+    """
+    import healpy as hp
+    from desiutil.dust import SFDMap
+    from fastspecfit.mpi import get_ntargets_one
+
+    NSIDE = 64          # nearly all the pixels
+    M31PIXEL = 4768     # main-bright pixel (nside=32) with many PHOTSYS='P' targets
+    DECBINS = [-90., 0., 32.375, 90.] # the last one is the north
+
+    rng = np.random.default_rng(seed)
+    dustmap = SFDMap(mapdir=os.path.join(os.environ['DUST_DIR'], 'maps'))
+
+    tiles = Table(read_table(os.path.join(reduxdir, f'tiles-{specprod}.fits')))
+    faprogram = np.char.strip(np.asarray(tiles['FAPRGRM']).astype(str))
+
+    def pixel_file(prefix, program, pixel, suffix):
+        return os.path.join(reduxdir, 'spectra', 'main', program, str(pixel // 100), str(pixel),
+                            f'{prefix}-main-{program}-{pixel}.{suffix}')
+
+    def one_row(subset, program, pixel, ntargets):
+        nside = 2**(int(np.log2(pixel / 4)) // 2)
+        ra, dec = hp.pix2ang(nside, pixel - 4 * nside**2, nest=True, lonlat=True)
+        tileids = np.unique(Table.read(pixel_file('pixexp', program, pixel, 'csv'))['TILEID'])
+        is1b = np.isin(tileids, tiles['TILEID'][faprogram == f'{program}1b'])
+        return (subset, 'main', program, pixel, round(float(ra), 3), round(float(dec), 3),
+                round(float(dustmap.ebv(ra, dec)), 4), len(tileids), int(np.sum(is1b)), ntargets)
+
+    rows = []
+    for program in ('dark', 'bright'):
+        pixels = [os.path.basename(pixdir) for pixdir in
+                  glob(os.path.join(reduxdir, 'spectra', 'main', program, '*', '*'))]
+        pixels = np.array(sorted(int(pixel) for pixel in pixels if pixel.isdigit()))
+        pixels = pixels[(pixels >= 4 * NSIDE**2) & (pixels < 16 * NSIDE**2)]
+        ra, dec = hp.pix2ang(NSIDE, pixels - 4 * NSIDE**2, nest=True, lonlat=True)
+
+        # keep the pixels whose centers are in two or more 1b tiles
+        tiles1b = tiles[faprogram == f'{program}1b']
+        cosdist = hp.ang2vec(ra, dec, lonlat=True) @ hp.ang2vec(tiles1b['TILERA'], tiles1b['TILEDEC'], lonlat=True).T
+        keep = np.sum(cosdist > np.cos(np.radians(1.6)), axis=1) >= 2
+        pixels, ra, dec = pixels[keep], ra[keep], dec[keep]
+        ebv = dustmap.ebv(ra, dec)
+
+        for decmin, decmax in zip(DECBINS[:-1], DECBINS[1:]):
+            inbin = (dec >= decmin) & (dec < decmax)
+            dusty = ebv > np.median(ebv[inbin])
+            for cell in (inbin & ~dusty, inbin & dusty):
+                for pixel in rng.permutation(pixels[cell]).tolist():
+                    ntargets = int(get_ntargets_one(pixel_file('redrock', program, pixel, 'fits'), None, None))
+                    if ntargets >= mintargets:
+                        rows.append(one_row('1b', program, pixel, ntargets))
+                        break
+
+    ntargets = int(get_ntargets_one(pixel_file('redrock', 'bright', M31PIXEL, 'fits'), None, None))
+    rows.append(one_row('m31', 'bright', M31PIXEL, ntargets))
+
+    sample = Table(rows=rows, names=('SUBSET', 'SURVEY', 'PROGRAM', 'UNIQPIX', 'RA', 'DEC', 'EBV',
+                                     'NTILE', 'NTILE_1B', 'NTARGETS'))
+    sample.meta['comments'] = [
+        f'Uniqpix pixels of the FastSpecFit validation sample of the 1b tiles, from {specprod}.',
+        f'Written by build-mini-specprod --select with seed={seed} and mintargets={mintargets}.',
+        'SUBSET is the reason each pixel was chosen:',
+        '  1b: one pixel per cell of declination and E(B-V), separately in dark and bright',
+        "  m31: includes targets from another survey (PHOTSYS='P')",
+        'NTILE is the number of tiles, NTILE_1B is how many of them are dark1b or bright1b,',
+        'and NTARGETS is the number of targets to fit.',
+    ]
+    return sample
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     task = parser.add_mutually_exclusive_group(required=True)
@@ -512,10 +609,12 @@ def main():
     reduxdir = os.path.join(desi_root, 'spectro', 'redux', args.specprod)
 
     if args.select:
-        sample = select_validation_pixels(reduxdir, args.specprod, seed=args.seed)
-        for subset in ('sv3', 'main', 'sv1'):
+        isuniqpix = os.path.isdir(os.path.join(reduxdir, 'spectra')) # Matterhorn and later
+        select, pixcol = (select_1b_pixels, 'UNIQPIX') if isuniqpix else (select_validation_pixels, 'HEALPIX')
+        sample = select(reduxdir, args.specprod, seed=args.seed)
+        for subset in dict.fromkeys(sample['SUBSET'].tolist()):
             these = sample[sample['SUBSET'] == subset]
-            print(f'{subset}: {len(set(these["HEALPIX"]))} pixels, {len(these)} files, {np.sum(these["NTARGETS"]):,d} targets')
+            print(f'{subset}: {len(set(these[pixcol]))} pixels, {len(these)} files, {np.sum(these["NTARGETS"]):,d} targets')
         print(f'Writing {args.select}')
         sample.write(args.select, format='ascii.ecsv', overwrite=True)
         return
