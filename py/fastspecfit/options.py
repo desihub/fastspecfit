@@ -188,7 +188,8 @@ def add_fitting_options(parser):
     group.add_argument('--tauv-bounds', type=float, default=None, nargs=2, metavar=('MIN', 'MAX'),
                        help='Minimum and maximum V-band optical depth, given as two space-separated values, e.g. --tauv-bounds 0 2; '
                        'equal values fix tau(V), e.g. --tauv-bounds 0 0. If not set, use '
-                       f'{TAUV_BOUNDS[0]:g} {TAUV_BOUNDS[1]:g}, or fix tau(V) at zero for quasars.')
+                       f'{TAUV_BOUNDS[0]:g} {TAUV_BOUNDS[1]:g}, or '
+                       f'{QuasarContinuum.TAUV_BOUNDS[0]:g} {QuasarContinuum.TAUV_BOUNDS[1]:g} for fastqso.')
     group.add_argument('--fit-dust-slope', action='store_true',
                        help=f'Fit for the power-law slope of the dust attenuation curve, which is otherwise fixed at {DUST_SLOPE} '
                        f'(or {QuasarContinuum.DUST_SLOPE} for quasars, which do not support this option).')
@@ -234,7 +235,7 @@ def get_tauv_bounds(args, mode='fastspec'):
     if args.tauv_bounds is not None:
         return tuple(args.tauv_bounds)
     if 'quasar' in get_mode(mode).components:
-        return (QuasarContinuum.TAUV, QuasarContinuum.TAUV)
+        return QuasarContinuum.TAUV_BOUNDS
     return tuple(TAUV_BOUNDS)
 
 

@@ -254,10 +254,11 @@ class QuasarContinuum(object):
       coefficients are the bolometric fluxes.
 
     All the coefficients are observed-frame fluxes, before absorption by the
-    intergalactic medium and dust. The dust attenuates everything but its own
-    emission and the host galaxy, and energy is not conserved, since the dust which
-    emits is not necessarily along the line of sight. There is no attenuation by default,
-    because it is almost degenerate with the slope of the power law.
+    intergalactic medium. The dust attenuates everything but its own emission and the
+    host galaxy, and energy is not conserved, since the dust which emits is not
+    necessarily along the line of sight. The coefficients are not corrected for this
+    attenuation, because tau(V) is partly degenerate with the slope of the power law,
+    and also represents the intrinsic curvature of the continuum.
 
     Parameters
     ----------
@@ -289,14 +290,16 @@ class QuasarContinuum(object):
     """
     PL_WAVE = 3000.       # reference wavelength [Angstrom]
     FE_FWHM = 900.        # intrinsic width of the lines of I Zw 1 [km/s]
-    FE_SIGMA = 2000.      # default width, including the intrinsic one [km/s]
+    FE_SIGMA = 1400.      # default width, including the intrinsic one [km/s]
     FE_EDGE = 4000.       # between the UV and optical iron [Angstrom]
-    FE_OPT_RANGE = (4434., 4684.) # where the flux of the optical iron is defined
+    # where the fluxes of the UV and optical iron are defined
+    FE_UV_RANGE, FE_OPT_RANGE = (2250., 2650.), (4434., 4684.)
     # reference wavelength of the host galaxy, and another one which is near H-beta [Angstrom]
     HOST_WAVE, HOST_WAVE2 = 4200., 5100.
     HOST_AGE = 6.         # default stellar population [Gyr]
     HOST_VDISP = 200.     # velocity dispersion, which is not fit [km/s]
     TAUV = 0.             # default V-band optical depth
+    TAUV_BOUNDS = (0., 1.) # a factor of ~100 at 1500 A
     DUST_SLOPE = -1.3     # slope of the attenuation curve, similar to the SMC bar
     BALMER_EDGE = 3647.05 # vacuum [Angstrom]
     BALMER_TEMP = 15000.  # [K]
@@ -329,6 +332,8 @@ class QuasarContinuum(object):
         self.transmission = transmission
         self.fewave = fewave
         self.fe_fwhm = fe_fwhm
+        # the lines cannot be narrower than in the template
+        self.fe_sigma = max(self.FE_SIGMA, fe_fwhm / np.sqrt(8. * np.log(2.)))
         self.slope_break = slope_break
         self.dust_slope = dust_slope
 
@@ -350,6 +355,12 @@ class QuasarContinuum(object):
             self.waverange[name] = tuple(fewave[flux > 0.][[0, -1]])
 
         self.klambda = Templates.klambda(wave)
+
+        # wavelengths and weights which define each of the iron fluxes
+        self._ferange = []
+        for (lo, hi), flux in zip((self.FE_UV_RANGE, self.FE_OPT_RANGE), self.feflux):
+            I = (fewave > lo) & (fewave < hi)
+            self._ferange.append((Templates.klambda(fewave[I]), flux[I] / np.sum(flux[I])))
 
         if hostflux is None:
             hostflux, self.hostweights, self.host_ratio = np.zeros_like(wave), np.zeros(0), 0.
@@ -394,10 +405,29 @@ class QuasarContinuum(object):
         return self._broaden(flux, self.BALMER_FWHM / np.sqrt(8. * np.log(2.))) / model(self.PL_WAVE)
 
 
-    def _attenuate(self, flux, tauv):
-        """Attenuate one or more spectra by dust, in place."""
+    def reference_transmission(self, tauv):
+        """Fraction of the light transmitted by dust where the coefficient of each
+        component is defined.
+
+        Returns
+        -------
+        :class:`numpy.ndarray` [ncoeff]
+
+        """
+        ref = np.ones(self.ncoeff)
+        if tauv > 0.:
+            ref[[0, 3]] = transmission(tauv, Templates.klambda(np.array([self.PL_WAVE])), self.dust_slope)
+            ref[1:3] = [weight @ transmission(tauv, klambda, self.dust_slope)
+                        for klambda, weight in self._ferange]
+        return ref
+
+
+    def _attenuate(self, flux, tauv, I):
+        """Attenuate the components with indices ``I`` by dust, in place, without
+        changing the meaning of their coefficients."""
         if tauv > 0.:
             flux *= transmission(tauv, self.klambda, self.dust_slope)
+            flux /= self.reference_transmission(tauv)[I, np.newaxis]
         return flux
 
 
@@ -407,7 +437,7 @@ class QuasarContinuum(object):
         if tauv == 0.:
             return self._fixed
         flux = self._fixed.copy()
-        self._attenuate(flux[0], tauv)
+        self._attenuate(flux[:1], tauv, slice(3, 4))
         return flux
 
 
@@ -430,7 +460,7 @@ class QuasarContinuum(object):
         breakwave, dslope = self.slope_break
         if dslope != 0.:
             flux *= np.maximum(self.wave / breakwave, 1.)**-dslope
-        return self._attenuate(flux * self.transmission, tauv)[np.newaxis, :]
+        return self._attenuate((flux * self.transmission)[np.newaxis, :], tauv, slice(0, 1))
 
 
     def iron(self, sigma, tauv=TAUV):
@@ -452,7 +482,7 @@ class QuasarContinuum(object):
         """
         kernel = np.sqrt(max(sigma**2 - self.fe_fwhm**2 / (8. * np.log(2.)), 0.))
         flux = np.array([self._broaden(flux, kernel) for flux in self.feflux])
-        return self._attenuate(flux * self.transmission / (1. + self.redshift), tauv)
+        return self._attenuate(flux * self.transmission / (1. + self.redshift), tauv, slice(1, 3))
 
 
     def columns(self, slope, tauv, fe_sigma):

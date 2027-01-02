@@ -605,7 +605,7 @@ def test_quasar_solver(templates, maxwave):
     """Recover the parameters of a simulated quasar. Do not fit the Balmer
     continuum if the spectrum does not extend redward of the high-order lines, which
     merge with it at the edge; neither is the host galaxy, and the optical iron is tied
-    to the UV iron."""
+    to the UV iron. The coefficients are fluxes as observed, i.e., after attenuation."""
     from types import SimpleNamespace
     from fastspecfit.continuum import QuasarSolver, build_quasar_component
     from fastspecfit.igm import Inoue14
@@ -616,14 +616,19 @@ def test_quasar_solver(templates, maxwave):
     assert component.names == ['PL', 'FE_UV', 'FE_OPT', 'BALMER', 'HOST', 'HOT', 'WARM']
     covered = maxwave > component.waverange['BALMER'][1]
     balmer, host = 0.3 * covered, 0.2 * covered
-    fe_opt = 200. * component.fe_ratio * (1.5 if covered else 1.)
+    truth = (-0.5, 0.2, 3000.)
+    ref = component.reference_transmission(truth[1])
+    fe_opt = 200. * component.fe_ratio * ref[2] / ref[1] * (1.5 if covered else 1.)
     flux = component.fixed()[0] / component.transmission
     near = (T.wave > 3550.) & (T.wave < 3750.)
     assert np.ptp(flux[near]) < 0.05 * np.max(flux[near])
     # a template with the same width as the emission is not broadened
     assert np.all(np.isfinite(component.iron(component.fe_fwhm / np.sqrt(8. * np.log(2.)))))
-    truth = (-0.5, 0., 3000.)
     coeff = np.array([1., 200., fe_opt, balmer, host, 0., 0.])
+    powerlaw, (iron, _) = component.powerlaw(*truth[:2])[0], component.iron(0., truth[1])
+    assert np.isclose(np.interp(component.PL_WAVE, T.wave, powerlaw), 1., rtol=1e-3)
+    I = (T.wave > component.FE_UV_RANGE[0]) & (T.wave < component.FE_UV_RANGE[1])
+    assert np.isclose(np.trapezoid(iron[I], 2. * T.wave[I]), 1., rtol=0.01)
 
     wave = np.arange(3600., 2. * maxwave, 0.8)
     def to_spectrum(phi):
@@ -631,7 +636,7 @@ def test_quasar_solver(templates, maxwave):
     CTools = SimpleNamespace(data={'wave': [wave]}, templates=T, continuum_to_spectroscopy_batch=to_spectrum)
     specflux = to_spectrum([component.model(coeff, *truth)])[0]
 
-    solver = QuasarSolver(CTools, component, np.full(len(wave), 100.),
+    solver = QuasarSolver(CTools, component, np.full(len(wave), 100.), tauv_bounds=component.TAUV_BOUNDS,
                           fe_sigma_bounds=QuasarSolver.get_fe_sigma_bounds(component))
     *params, fitcoeff, _, resid = solver.solve(specflux=specflux)
     assert np.allclose(params, truth, rtol=0.01, atol=0.01)
@@ -660,7 +665,7 @@ def test_quasar_host(templates, hostflux):
     data = {'wave': [wave], 'ivar': [np.full(len(wave), 400.)], 'camerapix': np.array([[0, len(wave)]])}
     CTools = SimpleNamespace(data=data, templates=T, continuum_to_spectroscopy_batch=to_spectrum,
                              continuum_to_spectroscopy=lambda flux: to_spectrum(flux)[0])
-    specflux = to_spectrum(component.model(coeff, -0.5, 0., component.FE_SIGMA))[0]
+    specflux = to_spectrum(component.model(coeff, -0.5, 0., component.fe_sigma))[0]
     specflux += np.random.default_rng(1).normal(size=len(wave)) / 20.
     solver, fit, _ = fit_quasar_spectrum(CTools, component, specflux, np.full(len(wave), 20.))
     assert solver.keep[ihost] == (hostflux > 0.)
@@ -668,7 +673,7 @@ def test_quasar_host(templates, hostflux):
 
     # rebuild the model from the columns of a catalog, with two populations
     specphot = {component.COLUMNS[name]: val for name, val in zip(component.names, coeff)}
-    specphot.update(PL_SLOPE=-0.5, TAUV=0., FE_SIGMA=component.FE_SIGMA, DUST_SLOPE=component.dust_slope,
+    specphot.update(PL_SLOPE=-0.5, TAUV=0., FE_SIGMA=component.fe_sigma, DUST_SLOPE=component.dust_slope,
                     HOST_COEFF=hostflux * np.array([0., 0., 0.25, 0.75, 0.]))
     restwave, spectra = _quasar_spectra(specphot, 0.8, {'templates': T, 'igm': igm}, 1e17)
     young, old = [build_quasar_component(T, 0.8, igm, hostweights=np.eye(5)[i]).fixed()[1] for i in (2, 3)]

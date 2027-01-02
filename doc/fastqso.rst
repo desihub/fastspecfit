@@ -46,8 +46,8 @@ The continuum is the sum of these components, none of which can be negative:
   Angstroms, except under strong lines, and is from the literature at other wavelengths; see
   :ref:`iron templates`. The UV
   and optical iron (divided at 4000 Angstroms) are fit separately, but have the same width. It
-  is 2000 km/s (sigma), unless there is enough data to measure it, and cannot be smaller,
-  because this is the width of the lines in the template.
+  is 1400 km/s (sigma), unless there is enough data to measure it, and cannot be smaller than
+  the width of the lines in the template (700 km/s, or 2000 km/s before version 4.3.0).
 * **Balmer continuum**, blueward of 3647 Angstroms, with a fixed temperature (15,000 K) and
   optical depth. It includes the high-order Balmer lines (H9 and higher), which merge with
   it at the edge (see `Kovačević et al. 2014`_). Their strengths relative to the continuum
@@ -81,8 +81,12 @@ When using the results, note that:
   intergalactic medium. The smooth continuum is also added, but it is an extrapolation.
 * **Absorption** is masked when fitting the continuum and the emission lines; see
   :ref:`fastqso absorption`.
-* **Attenuation.** There is none by default, i.e., TAUV is zero, because it is almost
-  degenerate with the slope of the power law. Use ``--tauv-bounds`` to fit for it.
+* **Attenuation.** Everything except the host galaxy and the dust emission is attenuated, with
+  TAUV between zero and one. A power law alone cannot describe the curvature of the continuum of
+  most quasars, so TAUV is not necessarily a measurement of the dust. It is also correlated with
+  PL_SLOPE, which is the slope *before* attenuation, so do not interpret either one alone; in
+  particular, PL_SLOPE cannot be compared with the slope of a power law without attenuation.
+  The fluxes are *not* corrected for it. Use ``--tauv-bounds 0 0`` for no attenuation.
 * **Flux calibration.** Unlike in ``fastspec``, there is no :ref:`flux-calibration
   uncertainty<flux calibration notes>` by default, i.e., FLUXCAL is zero. The tilt would be
   degenerate with the slope of the power law and TAUV, and in bright quasars it can be much
@@ -91,7 +95,7 @@ When using the results, note that:
 * **Iron without enough data.** The UV iron needs 500 good pixels at 2200-3600 Angstroms, and
   the optical iron needs the same at 4434-4684 and 5100-5400 Angstroms, which is usually not the
   case at z > 1.2. Otherwise, it is tied to the other one with the typical ratio,
-  FE_OPT_FLUX / FE_UV_FLUX = 0.19, and its inverse variance is zero.
+  FE_OPT_FLUX / FE_UV_FLUX = 0.13 before attenuation, and its inverse variance is zero.
 * **Host galaxy.** There are no young stars, because they are nearly degenerate with the power
   law, so this is not a measurement of the stellar population. The age is also fixed, although
   these stars are older than the universe at high redshift. The aperture correction is the same
@@ -108,16 +112,17 @@ SPECPHOT Columns
 ================
 
 These columns replace the ones for the stars, i.e., COEFF and all the columns after it. All
-the fluxes are in the observed frame, corrected for Galactic extinction, and scaled to the
-total flux using the aperture correction. They do not include the absorption by dust and
-the intergalactic medium.
+the fluxes are in the observed frame, corrected for Galactic extinction and for absorption by
+the intergalactic medium, and scaled to the total flux using the aperture correction. They are
+not corrected for the attenuation by dust in the quasar (TAUV). To do so, multiply, e.g.,
+PL_FLUX by ``exp(TAUV * (3000 / 5500)**DUST_SLOPE)``.
 
 .. rst-class:: columns
 
 ==================== ======= ============================= ============================================
 Name                 Type    Units                         Description
 ==================== ======= ============================= ============================================
-            PL_SLOPE float32                               Slope of the power law, :math:`\alpha`, where :math:`F_{\nu} \propto \nu^{\alpha}`.
+            PL_SLOPE float32                               Slope of the power law before attenuation, :math:`\alpha`, where :math:`F_{\nu} \propto \nu^{\alpha}`.
        PL_SLOPE_IVAR float32                               Inverse variance of PL_SLOPE.
              PL_FLUX float32  1e-17 erg / (Angstrom cm2 s) Flux density of the power law at 3000 Angstroms in the rest frame.
         PL_FLUX_IVAR float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of PL_FLUX.
@@ -137,8 +142,8 @@ BALMERCONT_FLUX_IVAR float32 1e+34 cm4 Angstrom2 s2 / erg2 Inverse variance of B
    HOTDUST_FLUX_IVAR float32          1e+34 cm4 s2 / erg2  Inverse variance of HOTDUST_FLUX.
        WARMDUST_FLUX float32           1e-17 erg / (cm2 s) Bolometric flux of the warm (400 K) dust.
   WARMDUST_FLUX_IVAR float32          1e+34 cm4 s2 / erg2  Inverse variance of WARMDUST_FLUX.
-                TAUV float32                               *V*-band dust optical depth.
-           TAUV_IVAR float32                               Inverse variance of TAUV; zero if it is fixed (the default).
+                TAUV float32                               *V*-band optical depth, or curvature of the continuum; see :ref:`fastqso continuum`.
+           TAUV_IVAR float32                               Inverse variance of TAUV; zero if it is fixed.
        HOST_COEFF[5] float32  1e-17 erg / (Angstrom cm2 s) Contribution of each stellar template to HOST_FLUX_4200 (only one is used for now).
           DUST_SLOPE float32                               Power-law slope of the dust attenuation curve, which is always fixed.
        NPIX_ABSORBED   int32                               Number of masked pixels with absorption; see :ref:`fastqso absorption`.

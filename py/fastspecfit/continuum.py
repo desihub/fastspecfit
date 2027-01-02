@@ -1689,8 +1689,8 @@ class QuasarSolver(ContinuumSolver):
     """Fit the continuum of one quasar.
 
     The nonlinear parameters are the slope of the power law, the V-band optical
-    depth, and the width of the iron lines; see :class:`ContinuumSolver`. By
-    default, only the slope is free.
+    depth, and the width of the iron lines; see :class:`ContinuumSolver`. Only the
+    slope is free unless the bounds on the other ones are given.
 
     W1 and W2 cannot constrain both the hot and the warm dust, so their ratio has a
     Gaussian prior, which is centered on the typical value and only matters if
@@ -1700,7 +1700,7 @@ class QuasarSolver(ContinuumSolver):
     degenerate with the power law, and biases its slope. For the same reason, the
     host galaxy needs enough data redward of 4000 A. If only the UV or the optical
     iron is well covered, then the other one is tied to it with the typical ratio
-    (see ``tied``).
+    (see ``tied``), which is the one before attenuation by dust.
 
     Parameters
     ----------
@@ -1721,14 +1721,13 @@ class QuasarSolver(ContinuumSolver):
     slope_bounds, tauv_bounds, fe_sigma_bounds : tuple or None, optional
         Bounds on the slope, tau(V), and the iron width in km/s; equal bounds fix
         them. tau(V) and the iron width default to ``None``, i.e., fixed at the
-        default values of ``component``; use ``TAUV_BOUNDS`` and
+        default values of ``component``; use ``component.TAUV_BOUNDS`` and
         :meth:`get_fe_sigma_bounds` to fit them.
     fit_host : bool, optional
         Fit the host galaxy, if there is enough data.
 
     """
     SLOPE_BOUNDS = (-3., 1.)
-    TAUV_BOUNDS = (0., 1.)          # a factor of ~100 at 1500 A
     FE_SIGMA_BOUNDS = (500., 6000.) # but not below the width of the template
     NFE_SIGMA = 9                   # number of nodes for the iron width
     DUST_RATIO_SCATTER = 1.         # relative to the typical ratio
@@ -1750,7 +1749,7 @@ class QuasarSolver(ContinuumSolver):
         if tauv_bounds is None:
             tauv_bounds = (component.TAUV, component.TAUV)
         if fe_sigma_bounds is None:
-            fe_sigma_bounds = (component.FE_SIGMA, component.FE_SIGMA)
+            fe_sigma_bounds = (component.fe_sigma, component.fe_sigma)
         self.fe_sigma_bounds = fe_sigma_bounds
         self.fixed_tauv = tauv_bounds[0] == tauv_bounds[1]
         self.fixed_fe_sigma = fe_sigma_bounds[0] == fe_sigma_bounds[1]
@@ -1829,9 +1828,16 @@ class QuasarSolver(ContinuumSolver):
             design.append(self._cache[key])
         design = np.hstack((np.vstack(design), self.penalty))
         if self.tied is not None:
-            i, j, ratio = self.tied
-            design[j] += ratio * design[i]
+            i, j, _ = self.tied
+            design[j] += self._tied_ratio(tauv) * design[i]
         return design[self.keep]
+
+
+    def _tied_ratio(self, tauv):
+        """Ratio of the coefficients of the tied components, as observed."""
+        i, j, ratio = self.tied
+        ref = self.component.reference_transmission(tauv)
+        return ratio * ref[i] / ref[j]
 
 
     def solve(self, objflam=None, specflux=None, prior=0.):
@@ -1880,8 +1886,8 @@ class QuasarSolver(ContinuumSolver):
         coeff = np.zeros(self.component.ncoeff)
         coeff[self.keep] = solve_nonnegative(design, data)
         if self.tied is not None:
-            i, j, ratio = self.tied
-            coeff[i] = ratio * coeff[j]
+            i, j, _ = self.tied
+            coeff[i] = self._tied_ratio(params[1]) * coeff[j]
 
         return (*params, coeff, self.component.model(coeff, *params),
                 (coeff[self.keep] @ design - data)[:-1])
@@ -2087,11 +2093,12 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
     """Preliminary fit of the spectrum of a quasar, without the photometry.
 
     This rejects absorption lines and measures the width of the iron lines, neither
-    of which has to be repeated when also fitting the photometry. Like the
-    velocity dispersion of the stars, the iron width is only measured if there is
-    enough rest-frame coverage, if it significantly improves the fit, and if the
-    best value is not at a bound. The host galaxy is also dropped unless it
-    significantly improves the fit.
+    of which has to be repeated when also fitting the photometry. The iron width is
+    only measured if there is enough rest-frame coverage, and if the fit is
+    significantly better than with the default width, or with the largest one, for which
+    the iron has almost no features. The best value can be at the lower bound (the width
+    of the template), but not at the upper one. The host galaxy is also dropped unless
+    it significantly improves the fit.
 
     Parameters
     ----------
@@ -2154,9 +2161,15 @@ def fit_quasar_spectrum(CTools, component, specflux, specistd, maxiter=5, deltac
         free = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=tauv_bounds,
                             fe_sigma_bounds=(lo, hi))
         freefit = free.solve(specflux=specflux)
-        deltachi2 = fit[-1].dot(fit[-1]) - freefit[-1].dot(freefit[-1])
-        if deltachi2 > deltachi2min and 1.02 * lo < freefit[2] < 0.98 * hi:
-            solver, fit = free, freefit
+        if freefit[2] < 0.98 * hi:
+            chi2 = freefit[-1].dot(freefit[-1])
+            measured = fit[-1].dot(fit[-1]) - chi2 > deltachi2min
+            if not measured:
+                broad = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=tauv_bounds,
+                                     fe_sigma_bounds=(hi, hi)).solve(specflux=specflux)
+                measured = broad[-1].dot(broad[-1]) - chi2 > deltachi2min
+            if measured:
+                solver, fit = free, freefit
 
     if solver.keep[component.names.index('HOST')]:
         nohost = QuasarSolver(CTools, component, solver.specistd, tauv_bounds=tauv_bounds,
