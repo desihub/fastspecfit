@@ -52,7 +52,7 @@ Defined in `pyproject.toml` and implemented in `py/fastspecfit/fastspecfit.py`:
 
 - `fastspec` — full spectrophotometric fitting (continuum + emission lines)
 - `fastphot` — photometry-only continuum fitting
-- `fastqso` — like `fastspec`, but with a continuum model and line list for quasars (experimental; see `doc/fastqso.rst` and issue #360)
+- `fastqso` — like `fastspec`, but with a continuum model and line list for quasars (experimental; see `doc/fastqso.rst` and issue #370)
 - `stackfit` — fit stacked/coadded spectra
 - `fastqa` — generate QA figures from output catalogs
 - `mpi-fastspecfit` (bin script) — MPI parallel execution across many files

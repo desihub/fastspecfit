@@ -11,7 +11,7 @@ Fastqso Data Model
 
 .. important::
 
-   ``fastqso`` is experimental, so its models and columns may change. See `issue #360`_
+   ``fastqso`` is experimental, so its models and columns may change. See `issue #370`_
    for the known problems and next steps.
 
 ``fastqso`` is like ``fastspec``, but with a continuum model and line list for quasars
@@ -261,4 +261,4 @@ When using the results, note that:
 .. _`Hernán-Caballero et al. 2016`: https://arxiv.org/abs/1605.04867
 .. _`Kovačević et al. 2014`: https://scixplorer.org/abs/2014AdSpR..54.1347K/abstract
 .. _`PyNeb`: https://github.com/Morisset/PyNeb_devel
-.. _`issue #360`: https://github.com/desihub/fastspecfit/issues/360
+.. _`issue #370`: https://github.com/desihub/fastspecfit/issues/370
