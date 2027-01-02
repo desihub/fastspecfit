@@ -129,7 +129,7 @@ described in the :ref:`data model<fastspec datamodel>` pages. To fit quasars, se
                                 Minimum fractional uncertainty to add in quadrature to the formal inverse variance spectrum. (default: 0.01)
           --fluxcal-uncertainty FLUXCAL_UNCERTAINTY
                                 Fractional uncertainty of the flux calibration at 3600 and 9800 Angstroms, modeled as a linear tilt of the whole spectrum in the joint fit to the
-                                spectrum and photometry; zero for none. If not set, use 0.05, or zero for stacked spectra. (default: None)
+                                spectrum and photometry; zero for none. If not set, use 0.05, or zero for stacked spectra and fastqso. (default: None)
 
         Output:
           --write-models        Write the best-fitting model spectra to a MODELS extension. (default: False)

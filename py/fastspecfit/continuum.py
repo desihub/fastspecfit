@@ -3023,7 +3023,7 @@ def continuum_fastspec(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEF
 def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFAULT,
                       rng=None, no_smooth_continuum=False, debug_plots=False,
                       smooth_knot_spacing=SMOOTH_KNOT_SPACING,
-                      fluxcal_uncertainty=FLUXCAL_UNCERTAINTY):
+                      fluxcal_uncertainty=0.):
     """Fit the continuum of a quasar to spectroscopy and broadband photometry.
 
     The optical photometry is only used for the aperture correction, because
@@ -3032,8 +3032,11 @@ def continuum_fastqso(redshift, objflam, objflamivar, CTools, nmonte=NMONTE_DEFA
 
     Parameters
     ----------
-    redshift, objflam, objflamivar, CTools, nmonte, rng, no_smooth_continuum, debug_plots, smooth_knot_spacing, fluxcal_uncertainty
+    redshift, objflam, objflamivar, CTools, nmonte, rng, no_smooth_continuum, debug_plots, smooth_knot_spacing
         See :func:`continuum_fastspec`.
+    fluxcal_uncertainty : float, optional
+        See :func:`continuum_fastspec`. Defaults to zero, because the tilt is
+        degenerate with the slope of the power law and tau(V).
 
     Returns
     -------

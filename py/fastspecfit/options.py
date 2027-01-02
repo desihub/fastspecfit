@@ -210,7 +210,7 @@ def add_fitting_options(parser):
     group.add_argument('--fluxcal-uncertainty', type=float, default=None,
                        help='Fractional uncertainty of the flux calibration at 3600 and 9800 Angstroms, modeled as a linear tilt '
                        'of the whole spectrum in the joint fit to the spectrum and photometry; zero for none. If not set, use '
-                       f'{FLUXCAL_UNCERTAINTY}, or zero for stacked spectra.')
+                       f'{FLUXCAL_UNCERTAINTY}, or zero for stacked spectra and fastqso.')
 
     group = parser.add_argument_group('Output')
     group.add_argument('--write-models', action='store_true', help='Write the best-fitting model spectra to a MODELS extension.')

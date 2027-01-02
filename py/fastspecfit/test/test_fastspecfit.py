@@ -186,6 +186,7 @@ def test_fastqso(fastqso_output):
     from fastspecfit.io import read_fastspecfit
     header = fitsio.read_header(fastqso_output)
     assert header['FITMODE'] == 'fastqso'
+    assert header['FLUXCAL'] == 0. # not the default of fastspec
     assert getdep(header, 'CONSTRAINTS_FILE').endswith('emline-constraints-qso.yaml')
     specphot, lines = [fitsio.read(fastqso_output, ext) for ext in ('SPECPHOT', 'FASTSPEC')]
     assert 'VDISP' not in specphot.dtype.names

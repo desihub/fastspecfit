@@ -83,6 +83,11 @@ When using the results, note that:
   :ref:`fastqso absorption`.
 * **Attenuation.** There is none by default, i.e., TAUV is zero, because it is almost
   degenerate with the slope of the power law. Use ``--tauv-bounds`` to fit for it.
+* **Flux calibration.** Unlike in ``fastspec``, there is no :ref:`flux-calibration
+  uncertainty<flux calibration notes>` by default, i.e., FLUXCAL is zero. The tilt would be
+  degenerate with the slope of the power law and TAUV, and in bright quasars it can be much
+  larger than the nominal 5%, which biases these parameters and has to be corrected by the
+  smooth continuum. Use ``--fluxcal-uncertainty`` to include it.
 * **Iron without enough data.** The UV iron needs 500 good pixels at 2200-3600 Angstroms, and
   the optical iron needs the same at 4434-4684 and 5100-5400 Angstroms, which is usually not the
   case at z > 1.2. Otherwise, it is tied to the other one with the typical ratio,
