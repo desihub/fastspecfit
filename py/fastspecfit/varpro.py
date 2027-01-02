@@ -178,13 +178,21 @@ class VarProSolver(object):
         phi = np.array([design(*[p.value(u[i]) for p, u, i in zip(self.params, self.unodes, indx)])
                         for indx in np.ndindex(self.shape)])
         nnodes, ntemplates, ndata = phi.shape
+        phi = phi.reshape(-1, ndata)
+
+        # If a template does not depend on all the parameters, then it is the same at
+        # many of the nodes, so only keep the first one (in order, for reproducibility).
+        unique = {}
+        same = np.array([unique.setdefault((i % ntemplates, hash(row.tobytes())), len(unique))
+                         for i, row in enumerate(phi)])
+        first = np.unique(same, return_index=True)[1]
+        phi = phi[first]
 
         # Normalize the templates and find an orthonormal basis using a pivoted
         # Cholesky decomposition: phi = lower @ basis.
-        self.norm = np.sqrt(np.max(np.sum(phi**2, axis=-1), axis=0))
+        self.norm = np.sqrt(np.max(np.sum(phi**2, axis=-1)[same].reshape(nnodes, ntemplates), axis=0))
         self.norm[self.norm == 0.] = 1.
-        phi /= self.norm[:, np.newaxis]
-        phi = phi.reshape(-1, ndata)
+        phi /= self.norm[first % ntemplates, np.newaxis]
         chol, piv, nbasis, _ = dpstrf(phi @ phi.T, lower=1, tol=self.COMPRESS_TOL)
         chol = np.tril(chol)[:, :nbasis]
         piv -= 1
@@ -193,7 +201,7 @@ class VarProSolver(object):
         lower[piv] = chol
 
         # Chebyshev coefficients of the compressed templates
-        nodes = lower.reshape(self.shape + (ntemplates, nbasis))
+        nodes = lower[same].reshape(self.shape + (ntemplates, nbasis))
         cheb = nodes
         for axis, (u, n) in enumerate(zip(self.unodes, self.shape)):
             inv = np.linalg.inv(chebyshev.chebvander(u, n - 1))
@@ -242,6 +250,33 @@ class VarProSolver(object):
         cheb = np.tensordot(T, self.cheb, (0, index))
         nodes = cheb
         for axis, (u, n) in enumerate(zip(solver.unodes, solver.shape)):
+            V = chebyshev.chebvander(u, n - 1)
+            nodes = np.moveaxis(np.tensordot(V, nodes, (1, axis)), 0, axis)
+        solver._set_nodes(nodes, cheb)
+        return solver
+
+
+    def drop(self, index):
+        """Return the solver without one of the templates.
+
+        Parameters
+        ----------
+        index : int
+            Which template to drop.
+
+        Returns
+        -------
+        :class:`VarProSolver`
+            Solver for the remaining templates.
+
+        """
+        solver = object.__new__(type(self))
+        solver.params, solver.unodes, solver.shape = self.params, self.unodes, self.shape
+        solver.basis = self.basis
+        solver.norm = np.delete(self.norm, index)
+        cheb = np.delete(self.cheb, index, axis=-2)
+        nodes = cheb
+        for axis, (u, n) in enumerate(zip(self.unodes, self.shape)):
             V = chebyshev.chebvander(u, n - 1)
             nodes = np.moveaxis(np.tensordot(V, nodes, (1, axis)), 0, axis)
         solver._set_nodes(nodes, cheb)

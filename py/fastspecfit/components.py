@@ -344,6 +344,7 @@ class QuasarContinuum(object):
         self.fe_ratio = trapz(feflux[inrange], x=fewave[inrange])
         optical = fewave >= self.FE_EDGE
         self.feflux = [feflux * ~optical, feflux * optical / self.fe_ratio]
+        self._iron = {} # iron emission with each width, before attenuation
         self.names = ['PL', 'FE_UV', 'FE_OPT', 'BALMER', 'HOST', 'HOT', 'WARM']
         self.ncoeff = len(self.names)
 
@@ -480,9 +481,13 @@ class QuasarContinuum(object):
             ``FE_UV`` and ``FE_OPT``.
 
         """
-        kernel = np.sqrt(max(sigma**2 - self.fe_fwhm**2 / (8. * np.log(2.)), 0.))
-        flux = np.array([self._broaden(flux, kernel) for flux in self.feflux])
-        return self._attenuate(flux * self.transmission / (1. + self.redshift), tauv, slice(1, 3))
+        if sigma not in self._iron:
+            if len(self._iron) >= 16: # enough for the nodes of QuasarSolver
+                self._iron.clear()
+            kernel = np.sqrt(max(sigma**2 - self.fe_fwhm**2 / (8. * np.log(2.)), 0.))
+            flux = np.array([self._broaden(flux, kernel) for flux in self.feflux])
+            self._iron[sigma] = flux * self.transmission / (1. + self.redshift)
+        return self._attenuate(self._iron[sigma].copy(), tauv, slice(1, 3))
 
 
     def columns(self, slope, tauv, fe_sigma):
