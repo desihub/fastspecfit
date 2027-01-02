@@ -77,6 +77,13 @@ def test_stats():
     xgood, mask = sigmaclip(xx)
     assert(np.all(mask))
 
+    # Smooth functions with a flat minimum, which are clipped until the remaining
+    # values only differ by round-off; do not clip all of them.
+    xx1 = np.linspace(-1., 1., 235)
+    for x0, power, offset in ((0.19, 3, 1.29), (0.22, 3, 2.5), (-0.06, 4, 1.91)):
+        xgood, _ = sigmaclip(offset + 0.1 * np.abs(xx1 - x0)**power, 2., 2.)
+        assert(len(xgood) > 1)
+
     q1, q2 = quantile(xx, np.asarray([0.1, 0.9]))
     assert(np.isclose(q1, 3.4) & np.isclose(q2, 30.6))
 

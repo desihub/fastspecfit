@@ -620,7 +620,9 @@ def sigmaclip(c, low=3., high=3.):
         clo = mean - std * low
         chi = mean + std * high
 
-        if std == 0.: # don't mask everything
+        # Don't mask everything if the values are the same to within round-off, e.g., if
+        # a smooth model has been clipped until only its minimum is left.
+        if std <= 1e-7 * np.abs(mean):
             break
 
         n0 = n
