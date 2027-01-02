@@ -532,7 +532,7 @@ def test_validation_sample():
 
 def test_iron_template(templates, tmp_path):
     """Recover the iron template and the fluxes of the blended lines from simulated
-    quasars with different continua, and then extend the template to the red."""
+    quasars with different continua and widths of the iron lines."""
     from astropy.table import Table
     from fastspecfit.continuum import get_host_templates
     from fastspecfit.components import QuasarContinuum
@@ -542,73 +542,59 @@ def test_iron_template(templates, tmp_path):
 
     nobj, rng = 300, np.random.default_rng(1)
     grid = np.mean(script['GRID'].reshape(-1, script['NBIN']), axis=1)
-    T = Templates(template_file=templates, iron_template='DESI')
+    T = Templates(template_file=templates, iron_template='COMBINED')
     hostflux, hostweights = get_host_templates(T)
-    component = QuasarContinuum(grid, 0., np.ones_like(grid), T.fewave, T.fe['DESI'], fe_fwhm=T.fe_fwhm['DESI'],
+    # The truth is about as different from the starting point as the real template.
+    factor = 1. + 0.3 * np.sin(60. * np.log(T.fewave))
+    component = QuasarContinuum(grid, 0., np.ones_like(grid), T.fewave, T.fe['COMBINED'] * factor,
+                                fe_fwhm=T.fe_fwhm['COMBINED'],
                                 hostflux=np.array([np.interp(grid, T.wave, flux) for flux in hostflux]),
                                 hostweights=hostweights)
-    uviron, optiron = component.iron(component.FE_SIGMA)
     balmer, host = component.fixed()[:2]
+    klambda = T.klambda(grid, component.DUST_SLOPE)
 
     table = Table({'PL_SLOPE': rng.uniform(-0.8, 0.2, nobj), 'HBETA_MODELAMP': rng.uniform(0.3, 0.6, nobj),
                    'HBETA_VSHIFT': rng.normal(0., 200., nobj), 'HBETA_SIGMA': rng.uniform(1500., 2500., nobj)})
-    table['NORM'], table['LOGL5100'], table['HOLDOUT'] = 1., 45., np.arange(nobj) % 2 == 0
-    truth, results, red_results = {'HDELTA': 0.25, 'HEPSILON': 0.15, 'H8': 0.1}, [], []
-    red = grid > 5070.
-    for row in table:
-        optcoeff = rng.uniform(20., 60.)
+    table['Z'], table['NORM'], table['LOGL5100'] = 0.75, 1., 45.
+    table['HOLDOUT'] = np.arange(nobj) % 2 == 0
+    truth, results = {'HDELTA': 0.25, 'HEPSILON': 0.15, 'H8': 0.1}, []
+    irons = [component.iron(sigma) for sigma in (1000., 2000.)]
+    for i, row in enumerate(table):
+        uviron, optiron = irons[i // 2 % 2]
         flux = ((grid / 3000.)**(-2. - row['PL_SLOPE']) + rng.uniform(100., 300.) * uviron +
-                optcoeff * optiron + rng.uniform(0., 0.2) * balmer + rng.uniform(0., 0.1) * host)
+                rng.uniform(20., 60.) * optiron + rng.uniform(0., 0.2) * balmer)
+        flux *= np.exp(-rng.uniform(0., 0.3) * klambda)
+        flux += rng.uniform(0., 0.1) * host
         for line, ratio in truth.items():
             linewave = script['BLENDED'][line][0]
             velocity = C_LIGHT * np.log(grid / linewave) - row['HBETA_VSHIFT']
             amp = ratio * row['HBETA_MODELAMP'] * script['HBETA_WAVE'] / linewave
             flux += amp * np.exp(-0.5 * (velocity / row['HBETA_SIGMA'])**2)
-        result = {'FLUX': flux + rng.normal(0., 0.02, len(grid)), 'IVAR': np.full(len(grid), 2500.)}
-        results.append(result)
-        # weaker iron in the red
-        red_results.append({'FLUX': result['FLUX'] - 0.5 * optcoeff * optiron * red, 'IVAR': result['IVAR']})
+        results.append({'FLUX': flux + rng.normal(0., 0.02, len(grid)), 'IVAR': np.full(len(grid), 2500.)})
     spectra, outfile = str(tmp_path / 'spectra.fits'), str(tmp_path / 'iron.fits')
     script['write_spectra'](spectra, table, results)
-    script['derive_template'](spectra, outfile, templates=templates)
+    script['derive_template']([spectra], outfile, templates=templates, mp=2)
 
     result = Table.read(outfile)
     for line, ratio in truth.items():
         assert result.meta[f'{line[:6]}_R'] == pytest.approx(ratio, abs=0.02)
     # Much closer to the truth than the template that it started from, except for smooth
-    # changes, which are nearly degenerate with the power law, and the masked pixels.
+    # changes, which are nearly degenerate with the power law and dust.
+    wave, measured = np.array(result['WAVE']), np.array(result['MEASURED'])
+    assert np.all(result['ERR'][measured] > 0.) and np.all(result['FLUX'] >= 0.)
+    assert not np.any(measured[(wave > 2750.) & (wave < 2850.)]) # MgII
+    good = measured & (wave > 2450.) & (wave < 4000.) # one amplitude
     def shape(flux):
-        return flux / np.mean(flux[result['WAVE'] < 2650.])
-    wave = np.array(result['WAVE'])
-    good = (wave > 2450.) & (wave < 4000.) # one amplitude
-    for lo, hi in script['MASKED']:
-        good &= (wave < lo) | (wave > hi)
-    true, start = [shape(np.interp(result['WAVE'], T.fewave, flux)) for flux in (
-        T.fe['DESI'], script['gaussian_filter1d'](T.fe['COMBINED'], 2000. / T.FE_PIXKMS))]
+        return flux / np.mean(flux[good])
+    iron0 = QuasarContinuum(wave, 0., np.ones_like(wave), T.fewave, T.fe['COMBINED'],
+                            fe_fwhm=T.fe_fwhm['COMBINED']).iron(script['WIDTHS'][0])[0]
+    true, start = shape(np.interp(wave, grid, component.iron(script['WIDTHS'][0])[0])), shape(iron0)
     smooth = (wave / 3000.)**-1.7
-    terms = np.stack((true, smooth, smooth * np.log(wave / 3000.)), axis=1)[good]
+    terms = np.stack((true, smooth, smooth * np.log(wave / 3000.), smooth * np.log(wave / 3000.)**2), axis=1)[good]
     def rms(flux):
         diff = (flux - true)[good]
         return np.std(diff - terms @ np.linalg.lstsq(terms, diff, rcond=None)[0])
-    assert rms(shape(result['FLUX'])) < 0.25 * rms(start)
-
-    # Only the new range changes, and is closer to the truth than the starting point.
-    redspectra, extended = str(tmp_path / 'red.fits'), str(tmp_path / 'extended.fits')
-    with pytest.raises(ValueError, match='mid sample'):
-        script['extend_template'](spectra, outfile, extended, templates=templates)
-    script['write_spectra'](redspectra, table, red_results, name='low')
-    script['extend_template'](redspectra, outfile, extended, templates=templates)
-    final = Table.read(extended)
-    wave2, flux2 = np.array(final['WAVE']), np.array(final['FLUX'])
-    fixed = wave2 < 5000.
-    assert np.array_equal(flux2[fixed], result['FLUX'][wave < 5000.])
-    assert wave2[-1] > 6200. and np.all(flux2[~fixed] >= 0.)
-    def red_ratio(wave, flux):
-        I, J = (wave > 5100.) & (wave < 5500.), (wave > 4434.) & (wave < 4684.)
-        return np.mean(flux[I]) / np.mean(flux[J])
-    # the mean level is partly degenerate with the continuum
-    true, start = 0.5 * red_ratio(T.fewave, T.fe['DESI']), red_ratio(T.fewave, T.fe['COMBINED'])
-    assert abs(red_ratio(wave2, flux2) - true) < 0.5 * abs(start - true)
+    assert rms(shape(np.array(result['FLUX']))) < 0.25 * rms(start)
 
 
 def test_update_dust(tmp_path):

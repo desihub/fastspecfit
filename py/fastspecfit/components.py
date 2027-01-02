@@ -297,7 +297,7 @@ class QuasarContinuum(object):
     HOST_AGE = 6.         # default stellar population [Gyr]
     HOST_VDISP = 200.     # velocity dispersion, which is not fit [km/s]
     TAUV = 0.             # default V-band optical depth
-    DUST_SLOPE = -1.2     # slope of the attenuation curve, similar to the SMC bar
+    DUST_SLOPE = -1.3     # slope of the attenuation curve, similar to the SMC bar
     BALMER_EDGE = 3647.05 # vacuum [Angstrom]
     BALMER_TEMP = 15000.  # [K]
     BALMER_TAU = 1.       # optical depth at the edge

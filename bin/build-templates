@@ -57,7 +57,7 @@ does not need its own copy):
 - ``park2022_table1.txt`` — iron template of Park et al. (2022); this is
   ``tab1.txt`` from https://github.com/DaeseongPark/Iron_Template.
 - ``fetemplate-desi-2.0.fits`` — iron template measured from DESI quasars, at
-  1350-6290 A.
+  1425-6290 A.
 
 The iron templates are not needed with ``--no-agn``, ``--combined``, or
 ``--update-dust``.
@@ -490,7 +490,7 @@ def build_fe_templates(origdir, png=None):
     # edges of the segments of the combined template [Angstrom]
     uvsplit, optsplit = 2200., 3500.
     # where to join the DESI template to the combined one [Angstrom]
-    desilo, desihi = (1350., 1375.), (6240., 6290.)
+    desilo, desihi = (1425., 1450.), (6240., 6290.)
     fwhm_izw1 = 900. # width of the lines of I Zw 1, and about the same for Mrk 493 (P22) [km/s]
 
     raw = {}
