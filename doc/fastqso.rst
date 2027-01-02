@@ -42,8 +42,9 @@ Continuum Model
 The continuum is the sum of these components, none of which can be negative:
 
 * **Power law**, from the accretion disk.
-* **Iron emission**, from a template which was measured from DESI quasars at 2450-5000
-  Angstroms and is from the literature at other wavelengths; see :ref:`iron templates`. The UV
+* **Iron emission**, from a template which was measured from DESI quasars at 1375-6240
+  Angstroms, except under strong lines, and is from the literature at other wavelengths; see
+  :ref:`iron templates`. The UV
   and optical iron (divided at 4000 Angstroms) are fit separately, but have the same width. It
   is 2000 km/s (sigma), unless there is enough data to measure it, and cannot be smaller,
   because this is the width of the lines in the template.
@@ -85,7 +86,7 @@ When using the results, note that:
 * **Iron without enough data.** The UV iron needs 500 good pixels at 2200-3600 Angstroms, and
   the optical iron needs the same at 4434-4684 and 5100-5400 Angstroms, which is usually not the
   case at z > 1.2. Otherwise, it is tied to the other one with the typical ratio,
-  FE_OPT_FLUX / FE_UV_FLUX = 0.18, and its inverse variance is zero.
+  FE_OPT_FLUX / FE_UV_FLUX = 0.19, and its inverse variance is zero.
 * **Host galaxy.** There are no young stars, because they are nearly degenerate with the power
   law, so this is not a measurement of the stellar population. The age is also fixed, although
   these stars are older than the universe at high redshift. The aperture correction is the same
