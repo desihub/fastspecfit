@@ -4,13 +4,19 @@
 This makes ``fetemplate-desi-1.0.fits``, which is an input of ``build-templates``.
 There are four steps, and each one writes a file which is the input of the next:
 
-1. ``--select`` chooses luminous quasars at z=0.6-0.95, where DESI covers at least
-   2260-5080 A (rest), i.e., both the UV and optical iron, the Balmer continuum,
-   and H-beta. A random half (``HOLDOUT``) is only used to test the template.
+1. ``--select`` chooses luminous quasars. A random half (``HOLDOUT``) is only used to
+   test the template. There are three samples (``--sample``); see ``SAMPLES``:
+
+   * ``mid`` (default), at z=0.6-0.95, where DESI covers at least 2260-5080 A (rest),
+     i.e., both the UV and optical iron, the Balmer continuum, and H-beta;
+   * ``low``, at z=0.2-0.6, to extend the template to 7000 A; and
+   * ``high``, at z=1.0-2.2, to extend it to 1250 A.
+
 2. ``mpi-fastspecfit --mode fastqso`` fits them, to get the emission lines.
-3. ``--extract`` subtracts the emission lines, moves the spectra to the rest frame,
-   and rejects the ones with, e.g., strong absorption or CaII K from the host galaxy.
-4. ``--derive`` fits all the spectra at once. Every quasar has its own power law, UV
+3. ``--extract`` subtracts the emission lines, masks the absorption, moves the
+   spectra to the rest frame, and rejects the ones with, e.g., broad absorption lines or
+   CaII K from the host galaxy.
+4. ``--derive`` fits all the spectra at once (only the ``mid`` sample, for now). Every quasar has its own power law, UV
    and optical iron (split at 4000 A), Balmer continuum, and host galaxy, and they
    share the shape of the iron emission and the relative fluxes of the broad
    H-delta, H-epsilon, and H8 lines, which are blended with each other and the iron.
@@ -60,9 +66,44 @@ SEED = 363
 
 # The rest-frame spectra have pixels of PIXKMS, and are then averaged by NBIN.
 PIXKMS, NBIN = 75., 4 # [km/s]
-GRID = np.exp(np.arange(np.log(2000.), np.log(5400.), PIXKMS / C_LIGHT))
-GRID = GRID[:len(GRID) // NBIN * NBIN]
-WAVELIM = (2260., 5080.) # covered by nearly all the quasars [Angstrom]
+# 2000 A is always the edge of a pixel, so all the files have the same wavelengths.
+GRID = 2000. * np.exp(np.arange(-550 * NBIN, 1280 * NBIN) * PIXKMS / C_LIGHT) # 1153-7197 A
+
+# Quasars for different parts of the template.
+SAMPLES = {
+    'mid': {
+        'redshift': (0.6, 0.95),
+        'rmag': 20.,                # faintest magnitude
+        'minlum_phot': 44.5,        # minimum log10 L(5100), from the photometry
+        'maxnum': None,             # maximum number in each 0.1 of redshift
+        'wavelim': (2260., 5080.),  # covered by nearly all the quasars [Angstrom]
+        'quality': (3400., 4100.),  # where the coverage and S/N are measured [Angstrom]
+        'norm': (3000., 5100.),     # where the spectra are normalized [Angstrom]
+        'minlum': 44.2,             # the same as minlum_phot, for the fitted power law
+        'minslope': -1.5,           # of the power law
+        'balmer': True,             # solve for the BLENDED lines, which requires H-beta
+        'maxabsorbed': 150,         # maximum number of absorbed pixels ...
+        'broad_absorption': True,   # ... and whether they can be from a broad trough
+        'host': False,              # keep quasars with CaII K from the host galaxy
+    },
+    # These are fainter and redder, and all of them have light from the host galaxy.
+    'low': {
+        'redshift': (0.2, 0.6), 'rmag': 20., 'minlum_phot': 44., 'maxnum': 2000,
+        'wavelim': (2260., 7050.), 'quality': (3400., 4100.), 'norm': (3000., 5100.),
+        'minlum': 43.7, 'minslope': -2., 'balmer': True, 'maxabsorbed': 150,
+        'broad_absorption': True, 'host': True,
+    },
+    'high': {
+        'redshift': (1., 2.2), 'rmag': 19.5, 'minlum_phot': 45., 'maxnum': 2000,
+        'wavelim': (1230., 4050.), 'quality': (2000., 2900.), 'norm': (2600., 3050.),
+        'minlum': 44.7, 'minslope': -1.5, 'balmer': False, 'maxabsorbed': 150,
+        'broad_absorption': False, 'host': False,
+    },
+}
+
+# Ignore absorption blueward of this wavelength when selecting quasars, because
+# Ly-alpha itself is sometimes masked by mistake (#370).
+ABSORPTION_MINWAVE = 1260. # [Angstrom]
 
 # Broad lines with shared fluxes relative to H-beta, and initial values of the ratios.
 HBETA_WAVE = 4862.71
@@ -95,23 +136,46 @@ def _flux_to_lum5100(table):
     return loglum, rmag
 
 
-def select_sample(qsocat, outfile):
-    """Choose quasars from a catalog, and write a file for ``mpi-fastspecfit --samplefile``."""
+def select_sample(qsocat, outfile, name='mid'):
+    """Choose quasars from a catalog, and write a file for ``mpi-fastspecfit --samplefile``.
+
+    Parameters
+    ----------
+    qsocat : :class:`str`
+        Quasar catalog.
+    outfile : :class:`str`
+        Output file. The ``SAMPLE`` keyword is the name of the sample.
+    name : :class:`str`, optional
+        One of ``SAMPLES``.
+
+    """
+    config = SAMPLES[name]
+    zmin, zmax = config['redshift']
     table = Table(fitsio.read(qsocat))
     loglum, rmag = _flux_to_lum5100(table)
 
     def text(col):
         return np.char.strip(np.array(table[col]).astype(str))
 
-    keep = ((table['Z'] > 0.6) & (table['Z'] < 0.95) & (np.abs(table['Z'] - table['Z_RR']) < 0.01) &
+    keep = ((table['Z'] > zmin) & (table['Z'] < zmax) & (np.abs(table['Z'] - table['Z_RR']) < 0.01) &
             (table['ZWARN'] == 0) & (text('SPECTYPE') == 'QSO') & (text('MORPHTYPE') == 'PSF') &
             (table['COADD_FIBERSTATUS'] == 0) & (table['MASKBITS'] == 0) & (table['EBV'] < 0.1) &
-            (rmag < 20.) & (loglum > 44.5))
+            (rmag < config['rmag']) & (loglum > config['minlum_phot']))
+
+    rng = np.random.default_rng(SEED)
+    if config['maxnum'] is not None:
+        # similar numbers at all redshifts, and therefore wavelengths
+        zbin = np.floor(np.round((table['Z'] - zmin) / 0.1, 6)).astype(int)
+        for ibin in np.unique(zbin[keep]):
+            I = np.flatnonzero(keep & (zbin == ibin))
+            if len(I) > config['maxnum']:
+                keep[rng.permutation(I)[config['maxnum']:]] = False
 
     sample = table[keep]['TARGETID', 'Z', 'SURVEY', 'PROGRAM', 'HPXPIXEL']
     sample.rename_column('HPXPIXEL', 'HEALPIX')
-    sample['HOLDOUT'] = np.random.default_rng(SEED).random(len(sample)) < 0.5
+    sample['HOLDOUT'] = rng.random(len(sample)) < 0.5
     sample.sort(['HEALPIX', 'TARGETID'])
+    sample.meta['SAMPLE'] = name
     sample.write(outfile)
     log.info(f'Wrote {len(sample):,d} quasars to {outfile}')
 
@@ -122,7 +186,7 @@ def broad_line(wave, linewave, vshift, sigma):
     return np.exp(-0.5 * (velocity / np.maximum(np.atleast_1d(sigma), 100.)[:, np.newaxis])**2)
 
 
-def reduce_spectrum(flux, lines, continuum, ivar, hbeta, blended):
+def reduce_spectrum(flux, lines, continuum, ivar, hbeta, blended, config=SAMPLES['mid']):
     """Measure the properties of one rest-frame spectrum, and average its pixels.
 
     Parameters
@@ -133,14 +197,16 @@ def reduce_spectrum(flux, lines, continuum, ivar, hbeta, blended):
         Velocity shift and width of broad H-beta in km/s.
     blended : :class:`dict`
         Fitted amplitudes of the ``BLENDED`` lines, which are not subtracted.
+    config : :class:`dict`, optional
+        Settings of the sample; see ``SAMPLES``.
 
     Returns
     -------
     :class:`dict`
-        ``COVERAGE``, the fraction of good pixels at 3400-4100 A; ``CAK`` and
-        ``CAK_ERR``, the depth of CaII K; ``SNR``, the signal-to-noise ratio of the
-        continuum per Angstrom; ``NORM``, the normalization of the spectrum; and
-        ``FLUX`` and ``IVAR`` [len(GRID) // NBIN].
+        ``COVERAGE``, the fraction of good pixels in the ``quality`` range of the sample;
+        ``CAK`` and ``CAK_ERR``, the depth of CaII K, or NaN without data; ``SNR``, the
+        signal-to-noise ratio of the continuum per Angstrom; ``NORM``, the
+        normalization of the spectrum; and ``FLUX`` and ``IVAR`` [len(GRID) // NBIN].
 
     """
     nolines = flux - lines
@@ -155,14 +221,15 @@ def reduce_spectrum(flux, lines, continuum, ivar, hbeta, blended):
     side = 0.5 * (blue + red)
 
     result = {}
-    mid = (GRID > 3400.) & (GRID < 4100.)
+    mid = (GRID > config['quality'][0]) & (GRID < config['quality'][1])
     good = mid & (ivar > 0.)
     result['COVERAGE'] = np.count_nonzero(good) / np.count_nonzero(mid)
     result['CAK'] = 1. - center / side
     result['CAK_ERR'] = np.sqrt(var + 0.25 * (bluevar + redvar)) / np.abs(side)
     pixsize = np.median(GRID[mid]) * PIXKMS / C_LIGHT # [Angstrom]
     result['SNR'] = np.median(continuum[good] * np.sqrt(ivar[good] / pixsize)) if np.any(good) else 0.
-    norm = np.median(continuum[(GRID > 3000.) & (GRID < 5100.)])
+    I = (GRID > config['norm'][0]) & (GRID < config['norm'][1]) & (ivar > 0.)
+    norm = np.median(continuum[I]) if np.any(I) else np.nan
     result['NORM'] = norm
 
     for line, amp in blended.items():
@@ -180,16 +247,18 @@ _catalog = None # one copy per process
 def _init_extract(catalog):
     global _catalog
     from fastspecfit.io import read_fastspecfit
-    _catalog = read_fastspecfit(catalog)
+    _catalog = read_fastspecfit(catalog, read_absorption=True)
 
 
 def _extract_coadd(args):
     """Extract the quasars in one coadd file."""
     from desispec.io import read_spectra
     from desiutil.dust import dust_transmission
+    from fastspecfit.continuum import ABSORPTION_BITS
+    from fastspecfit.io import select_absorption
     from fastspecfit.models import build_models
 
-    coaddfile, rows, templates = args
+    coaddfile, rows, templates, config = args
     targetids = np.asarray(_catalog.meta['TARGETID'][rows])
     coadd = read_spectra(coaddfile, targetids=targetids, skip_hdus=['EXP_FIBERMAP', 'SCORES', 'RESOLUTION'])
 
@@ -199,6 +268,8 @@ def _extract_coadd(args):
         zp1 = 1. + _catalog.meta['Z'][row]
         fast = _catalog.fastfit[row]
         model = build_models(_catalog, int(row), templates=templates)
+        absorption = select_absorption(_catalog.absorption, _catalog.meta[row])
+        nabsorbed = 0
 
         sums, ivar = np.zeros((3, len(GRID))), np.zeros(len(GRID))
         for cam in coadd.bands:
@@ -206,6 +277,10 @@ def _extract_coadd(args):
             trans = dust_transmission(wave, coadd.fibermap['EBV'][ispec])
             camflux = coadd.flux[cam][ispec] / trans
             camivar = coadd.ivar[cam][ispec] * (coadd.mask[cam][ispec] == 0) * trans**2
+            for wavemin, wavemax in absorption.iterrows('WAVEMIN', 'WAVEMAX'):
+                absorbed = (wave > wavemin - 0.1) & (wave < wavemax + 0.1) # rounded to single precision
+                nabsorbed += np.count_nonzero(absorbed & (camivar > 0.) & (wave > ABSORPTION_MINWAVE * zp1))
+                camivar[absorbed] = 0.
             pix = np.floor(np.log(wave / zp1 / GRID[0]) * C_LIGHT / PIXKMS + 0.5).astype(int)
             I = (pix >= 0) & (pix < len(GRID)) & (camivar > 0.)
             ivar += np.bincount(pix[I], camivar[I], len(GRID))
@@ -214,27 +289,34 @@ def _extract_coadd(args):
                 sums[i] += np.bincount(pix[I], (camivar * spec)[I], len(GRID))
         spectra = np.where(ivar > 0., sums / np.where(ivar > 0., ivar, 1.), 0.)
 
-        amps = {line: fast[f'{line}_BROAD_MODELAMP'] for line in BLENDED}
+        amps = {line: fast[f'{line}_BROAD_MODELAMP'] for line in BLENDED} if config['balmer'] else {}
         hbeta = fast['HBETA_BROAD_VSHIFT'], fast['HBETA_BROAD_SIGMA']
-        results.append((row, reduce_spectrum(*spectra, ivar, hbeta, amps)))
+        result = reduce_spectrum(*spectra, ivar, hbeta, amps, config)
+        result['NABSORBED'] = nabsorbed
+        result['BROADABS'] = np.any((absorption['TYPEBITS'] & ABSORPTION_BITS['BROAD'] > 0) &
+                                    (absorption['WAVEMAX'] > ABSORPTION_MINWAVE * zp1))
+        results.append((row, result))
     return results
 
 
 def extract_spectra(catalog, samplefile, outfile, templates=None, mp=1):
     """Make the rest-frame spectra, without emission lines, of the quasars which are
-    suitable for measuring the iron emission."""
+    suitable for measuring the iron emission. The sample is from the ``SAMPLE`` keyword of
+    ``samplefile``."""
     import multiprocessing
     from fastspecfit.io import read_fastspecfit
 
     cat = read_fastspecfit(catalog)
     meta, specphot, fastfit = cat.meta, cat.specphot, cat.fastfit
+    sample = Table.read(samplefile)
+    config = SAMPLES[sample.meta.get('SAMPLE', 'mid')]
     redux = os.path.join(os.environ['DESI_SPECTRO_REDUX'], cat.header['SPECPROD'].strip())
 
     groups = {}
     for row, (survey, program, pixel) in enumerate(zip(meta['SURVEY'], meta['PROGRAM'], meta['HEALPIX'])):
         groups.setdefault((str(survey).strip(), str(program).strip(), int(pixel)), []).append(row)
     jobs = [(os.path.join(redux, 'healpix', survey, program, str(pixel // 100), str(pixel),
-                          f'coadd-{survey}-{program}-{pixel}.fits'), rows, templates)
+                          f'coadd-{survey}-{program}-{pixel}.fits'), rows, templates, config)
             for (survey, program, pixel), rows in groups.items()]
 
     results = [None] * len(meta)
@@ -244,37 +326,39 @@ def extract_spectra(catalog, samplefile, outfile, templates=None, mp=1):
                 results[row] = result
 
     table = Table({'TARGETID': meta['TARGETID'], 'Z': meta['Z']})
-    for col in ('COVERAGE', 'SNR', 'CAK', 'CAK_ERR', 'NORM'):
+    for col in ('COVERAGE', 'SNR', 'CAK', 'CAK_ERR', 'NORM', 'NABSORBED', 'BROADABS'):
         table[col] = [result[col] for result in results]
     table['LOGL5100'] = specphot['LOGL_5100'] + np.log10(3.828e43) # from 1e10 Lsun to erg/s
     table['PL_SLOPE'] = specphot['PL_SLOPE']
     for col in ('MODELAMP', 'VSHIFT', 'SIGMA'):
         table[f'HBETA_{col}'] = fastfit[f'HBETA_BROAD_{col}']
-    sample = Table(fitsio.read(samplefile))
     holdout = dict(zip(sample['TARGETID'].tolist(), sample['HOLDOUT'].tolist()))
     table['HOLDOUT'] = [holdout[targetid] for targetid in table['TARGETID'].tolist()]
 
     rchi2 = specphot['CHI2'] / np.maximum(specphot['NDATA_LINE'], 1)
     keep = np.ones(len(table), bool)
-    for label, good in (('spectrum at 3400-4100 A', table['COVERAGE'] > 0.8),
+    quality = '{:.0f}-{:.0f} A'.format(*config['quality'])
+    for label, good in ((f'spectrum at {quality}', (table['COVERAGE'] > 0.8) & (table['NORM'] > 0.)),
                         ('power law', specphot['PL_FLUX'] > 0.),
-                        ('log L(5100) > 44.2', table['LOGL5100'] > 44.2),
+                        (f'log L(5100) > {config["minlum"]}', table['LOGL5100'] > config['minlum']),
                         ('S/N > 5 per Angstrom', table['SNR'] > 5.),
-                        ('no CaII K', ~((table['CAK'] > 0.05) & (table['CAK'] > 3. * table['CAK_ERR']))),
-                        ('fewer than 150 absorbed pixels', specphot['NPIX_ABSORBED'] < 150),
+                        ('no CaII K', config['host'] | ~((table['CAK'] > 0.05) & (table['CAK'] > 3. * table['CAK_ERR']))),
+                        (f'fewer than {config["maxabsorbed"]} absorbed pixels', table['NABSORBED'] < config['maxabsorbed']),
+                        ('no broad absorption lines', config['broad_absorption'] | ~table['BROADABS']),
                         ('reduced chi2 < 4', (rchi2 > 0.) & (rchi2 < 4.)),
-                        ('power-law slope > -1.5', specphot['PL_SLOPE'] > -1.5),
-                        ('broad H-beta', table['HBETA_MODELAMP'] > 0.)):
+                        (f'power-law slope > {config["minslope"]}', specphot['PL_SLOPE'] > config['minslope']),
+                        ('broad H-beta', (not config['balmer']) | (table['HBETA_MODELAMP'] > 0.))):
         keep &= np.asarray(good)
         log.info(f'{np.count_nonzero(keep):6,d} quasars after requiring {label}')
 
-    write_spectra(outfile, table[keep], [result for result, good in zip(results, keep) if good])
+    write_spectra(outfile, table[keep], [result for result, good in zip(results, keep) if good],
+                  wavelim=config['wavelim'])
 
 
-def write_spectra(outfile, table, results):
+def write_spectra(outfile, table, results, wavelim=SAMPLES['mid']['wavelim']):
     """Write the output of :func:`extract_spectra`, at the wavelengths of the template."""
     wave = np.mean(GRID.reshape(-1, NBIN), axis=1)
-    I = (wave > WAVELIM[0]) & (wave < WAVELIM[1])
+    I = (wave > wavelim[0]) & (wave < wavelim[1])
     flux, ivar = [np.array([result[key][I] for result in results], dtype='f4') for key in ('FLUX', 'IVAR')]
     hdus = [fits.PrimaryHDU(), fits.BinTableHDU(table, name='METADATA'), fits.ImageHDU(wave[I], name='WAVE'),
             fits.ImageHDU(flux, name='FLUX'), fits.ImageHDU(ivar, name='IVAR')]
@@ -527,6 +611,7 @@ def parse(args=None):
                        'Requires --catalog and --samplefile.')
     stage.add_argument('--derive', metavar='FILE', help='Measure the template, and write this file. Requires --spectra.')
     parser.add_argument('--qsocat', help='Quasar catalog.')
+    parser.add_argument('--sample', choices=list(SAMPLES), default='mid', help='Sample to choose, with --select.')
     parser.add_argument('--catalog', help='Merged fastqso catalog of the selected quasars.')
     parser.add_argument('--samplefile', help='Output of --select.')
     parser.add_argument('--spectra', help='Output of --extract.')
@@ -550,7 +635,7 @@ def parse(args=None):
 def main(args=None):
     args = parse(args)
     if args.select:
-        select_sample(args.qsocat, args.select)
+        select_sample(args.qsocat, args.select, name=args.sample)
     elif args.extract:
         extract_spectra(args.catalog, args.samplefile, args.extract, templates=args.templates, mp=args.mp)
     else:
